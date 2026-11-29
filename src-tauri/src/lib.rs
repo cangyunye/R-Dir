@@ -3145,9 +3145,11 @@ async fn find_files(
     max_depth: Option<usize>,
     glob: bool,
     case_sensitive: bool,
+    is_dir: Option<bool>,
+    exts: Option<Vec<String>>,
 ) -> Result<Vec<FindEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        find::find_files(&pattern, &dir, show_hidden, max_depth, glob, case_sensitive)
+        find::find_files(&pattern, &dir, show_hidden, max_depth, glob, case_sensitive, is_dir, exts)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3183,6 +3185,7 @@ async fn index_search(
     glob: bool,
     regex: bool,
     is_dir: Option<bool>,
+    exts: Option<Vec<String>>,
     show_hidden: Option<bool>,
 ) -> Result<Vec<indexer::IndexHit>, String> {
     let ix = indexer::ensure(
@@ -3204,6 +3207,7 @@ async fn index_search(
             glob,
             regex,
             is_dir,
+            exts,
             show_hidden,
         )
     })

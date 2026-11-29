@@ -491,7 +491,8 @@ impl Indexer {
     }
 
     /// 查询（构建中返回空结果，前端据 status 显示「索引构建中」）。
-    /// `show_hidden = false` 过滤 `.` 开头条目（与 fd/当前层隐藏灯同语义）
+    /// `show_hidden = false` 过滤 `.` 开头条目（与 fd/当前层隐藏灯同语义）；
+    /// `exts` 扩展名白名单（搜索面板「类型」下拉，fd 同契约），截断前生效
     pub fn query(
         &self,
         query: &str,
@@ -499,6 +500,7 @@ impl Indexer {
         glob: bool,
         regex: bool,
         is_dir: Option<bool>,
+        exts: Option<Vec<String>>,
         show_hidden: bool,
     ) -> Result<Vec<IndexHit>, String> {
         let mode = if glob {
@@ -511,7 +513,7 @@ impl Indexer {
         let st = self.state.read().unwrap().clone();
         match st.as_ref() {
             None => Ok(Vec::new()),
-            Some(s) => s.query(query, mode, case_sensitive, is_dir, show_hidden),
+            Some(s) => s.query(query, mode, case_sensitive, is_dir, exts, show_hidden),
         }
     }
 
@@ -816,13 +818,14 @@ pub fn search_checked(
     glob: bool,
     regex: bool,
     is_dir: Option<bool>,
+    exts: Option<Vec<String>>,
     show_hidden: bool,
 ) -> Result<Vec<IndexHit>, String> {
     if !plugins::plugin_enabled(plugins_state, "index-search") {
         return Err("INDEX_DISABLED|全盘索引未启用：请在 设置 → 插件 中开启".into());
     }
     indexer.sync_enabled(plugins_state);
-    indexer.query(query, case_sensitive, glob, regex, is_dir, show_hidden)
+    indexer.query(query, case_sensitive, glob, regex, is_dir, exts, show_hidden)
 }
 
 #[cfg(test)]
@@ -984,7 +987,7 @@ mod tests {
         std::fs::write(root.join("外部新增.txt"), "x").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("外部新增", false, false, false, None, false).unwrap();
+            let hits = idx.query("外部新增", false, false, false, None, None, false).unwrap();
             if hits.len() == 1 {
                 break;
             }
@@ -998,7 +1001,7 @@ mod tests {
         std::fs::write(sub.join("深层.txt"), "y").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("深层", false, false, false, None, false).unwrap();
+            let hits = idx.query("深层", false, false, false, None, None, false).unwrap();
             if hits.len() == 1 {
                 break;
             }
@@ -1010,7 +1013,7 @@ mod tests {
         std::fs::remove_file(root.join("外部新增.txt")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("外部新增", false, false, false, None, false).unwrap();
+            let hits = idx.query("外部新增", false, false, false, None, None, false).unwrap();
             if hits.is_empty() {
                 break;
             }

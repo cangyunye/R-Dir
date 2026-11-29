@@ -26,6 +26,7 @@ use crate::sep_of;
 use globset::GlobBuilder;
 use regex::Regex;
 use serde::Serialize;
+use std::collections::HashSet;
 
 /// 结果上限（对齐主程序 find 的展示上限）
 pub const MAX_HITS: usize = 500;
@@ -41,6 +42,25 @@ pub enum MatchMode {
     Glob,
     /// 正则整名匹配（语法错误返回 Err 给 UI）
     Regex,
+}
+
+/// 扩展名白名单判定（查询期类型过滤）：白名单只匹配非目录——目录没有
+/// 「扩展名」，名字带点的目录（如 photo.png.dir/）也不得命中；条目扩展名取
+/// 名字末个点之后（点起名/点收尾不算），与前端 SearchPanel `extensionOf` 同语义，
+/// ASCII 大小写不敏感（白名单入库时已小写化）。无约束（None）恒过。
+fn ext_ok(is_dir: bool, name: &str, ext_set: Option<&HashSet<String>>) -> bool {
+    let Some(allowed) = ext_set else {
+        return true;
+    };
+    if is_dir {
+        return false;
+    }
+    match name.rfind('.') {
+        Some(i) if i > 0 && i + 1 < name.len() => {
+            allowed.iter().any(|a| a.eq_ignore_ascii_case(&name[i + 1..]))
+        }
+        _ => false,
+    }
 }
 
 /// 一条查询结果
@@ -151,18 +171,33 @@ impl EngineState {
     /// 「隐藏灯」同一语义）；注意这与索引期的隐藏/文件类型过滤（设置 →
     /// 全盘索引配置，见 `Exclusions`）相互独立——被索引期过滤掉的条目
     /// 天然查不到，查询期过滤只在出口做。
+    /// 查询。`case_sensitive` 对 Contains 生效；Glob/Regex 自带大小写语义。
+    /// gram 层恒为不区分大小写（归一在 add/query 两侧一致完成）。
+    /// `show_hidden = false` 时过滤文件名 `.` 开头的条目（与 fd / 当前层
+    /// 「隐藏灯」同一语义）；注意这与索引期的隐藏/文件类型过滤（设置 →
+    /// 全盘索引配置，见 `Exclusions`）相互独立——被索引期过滤掉的条目
+    /// 天然查不到，查询期过滤只在出口做。
+    /// `exts` 扩展名白名单（搜索面板「类型」下拉，fd 同契约）：小写无点后缀，
+    /// 在 MAX_HITS 截断前生效，选「图片」等类型不会漏掉更深的命中。
     pub fn query(
         &self,
         query: &str,
         mode: MatchMode,
         case_sensitive: bool,
         is_dir: Option<bool>,
+        exts: Option<Vec<String>>,
         show_hidden: bool,
     ) -> Result<Vec<IndexHit>, String> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        // 白名单统一小写化；逐条判定走 ext_ok（免分配的 ASCII 大小写不敏感比较）
+        let ext_set = exts.map(|v| {
+            v.iter()
+                .map(|s| s.to_lowercase())
+                .collect::<HashSet<String>>()
+        });
         let mut hits: Vec<u32> = Vec::new();
         match mode {
             MatchMode::Contains => {
@@ -182,6 +217,9 @@ let mut hay_buf: Vec<char> = Vec::with_capacity(64);
                     }
                     let name = self.name_of(m);
                     if !show_hidden && name.starts_with('.') {
+                        continue;
+                    }
+                    if !ext_ok(m.is_dir, name, ext_set.as_ref()) {
                         continue;
                     }
                     let matched = if case_sensitive {
@@ -206,8 +244,8 @@ let mut hay_buf: Vec<char> = Vec::with_capacity(64);
                 let test = |name: &str| gm.is_match(name);
                 // `*.rs` / `read*me.txt` 类通配：`*`/`?` 切出的字面量段必现 → gram 预筛
                 match self.prefilter(literal_runs(q, &['*', '?'], &['[', ']', '{', '}', '\\'])) {
-                    Some(cands) => self.scan_ids(cands.into_iter(), &test, is_dir, show_hidden, &mut hits),
-                    None => self.scan_linear(&test, is_dir, show_hidden, &mut hits),
+                    Some(cands) => self.scan_ids(cands.into_iter(), &test, is_dir, ext_set.as_ref(), show_hidden, &mut hits),
+                    None => self.scan_linear(&test, is_dir, ext_set.as_ref(), show_hidden, &mut hits),
                 }
             }
             MatchMode::Regex => {
@@ -225,8 +263,8 @@ let mut hay_buf: Vec<char> = Vec::with_capacity(64);
                     &['.'],
                     &['\\', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}', '^', '$'],
                 )) {
-                    Some(cands) => self.scan_ids(cands.into_iter(), &test, is_dir, show_hidden, &mut hits),
-                    None => self.scan_linear(&test, is_dir, show_hidden, &mut hits),
+                    Some(cands) => self.scan_ids(cands.into_iter(), &test, is_dir, ext_set.as_ref(), show_hidden, &mut hits),
+                    None => self.scan_linear(&test, is_dir, ext_set.as_ref(), show_hidden, &mut hits),
                 }
             }
         }
@@ -240,18 +278,20 @@ let mut hay_buf: Vec<char> = Vec::with_capacity(64);
         &self,
         test: impl Fn(&str) -> bool,
         is_dir: Option<bool>,
+        ext_set: Option<&HashSet<String>>,
         show_hidden: bool,
         hits: &mut Vec<u32>,
     ) {
-        self.scan_ids(0..self.meta.len() as u32, test, is_dir, show_hidden, hits);
+        self.scan_ids(0..self.meta.len() as u32, test, is_dir, ext_set, show_hidden, hits);
     }
 
-    /// 对候选 id 流做统一校验（is_dir/隐藏过滤 + 模式匹配），攒够 MAX_HITS 即停
+    /// 对候选 id 流做统一校验（is_dir/扩展名/隐藏过滤 + 模式匹配），攒够 MAX_HITS 即停
     fn scan_ids(
         &self,
         ids: impl Iterator<Item = u32>,
         test: impl Fn(&str) -> bool,
         is_dir: Option<bool>,
+        ext_set: Option<&HashSet<String>>,
         show_hidden: bool,
         hits: &mut Vec<u32>,
     ) {
@@ -264,6 +304,9 @@ let mut hay_buf: Vec<char> = Vec::with_capacity(64);
             }
             let name = self.name_of(m);
             if !show_hidden && name.starts_with('.') {
+                continue;
+            }
+            if !ext_ok(m.is_dir, name, ext_set) {
                 continue;
             }
             if test(name) {
@@ -610,6 +653,36 @@ mod tests {
     }
 
     #[test]
+    fn query_exts_filter() {
+        let st = state_with(vec![
+            raw("/data/photo.png", false),
+            raw("/data/clip.mp4", false),
+            raw("/data/Readme.md", false),
+            raw("/data/photo.png.dir", true), // 名字带点的目录：扩展名过滤永不命中
+        ]);
+        let png = Some(vec!["png".into()]);
+
+        // Contains：白名单只出 png；mp4 与带点目录不命中
+        let hits = st.query("p", MatchMode::Contains, false, None, png.clone(), false).unwrap();
+        assert!(
+            hits.iter().all(|h| h.name == "photo.png"),
+            "应只出 photo.png，实际 {:?}",
+            hits.iter().map(|h| &h.name).collect::<Vec<_>>()
+        );
+
+        // Glob / Regex 同一契约（scan_ids 路径）；白名单大小写不敏感
+        let hits = st.query("*.p*", MatchMode::Glob, false, None, png, false).unwrap();
+        assert!(hits.iter().all(|h| h.name == "photo.png"));
+        let hits = st.query("PHOTO", MatchMode::Regex, false, None, Some(vec!["PNG".into()]), false).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "photo.png");
+
+        // 无白名单约束（None）时行为不变
+        let hits = st.query("p", MatchMode::Contains, false, None, None, false).unwrap();
+        assert_eq!(hits.len(), 3);
+    }
+
+    #[test]
     fn build_and_contains_query() {
         let st = state_with(vec![
             raw("/data/Readme.md", false),
@@ -620,25 +693,25 @@ mod tests {
             raw("/data/src/lib/子目录文档.docx", false),
         ]);
         // 子串（不区分大小写）
-        let hits = st.query("readme", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("readme", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "/data/Readme.md");
-        let hits = st.query("MAIN", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("MAIN", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "main.rs");
         // 中文 2 字查询
-        let hits = st.query("读取", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("读取", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "读取我.md");
         // 大小写敏感
-        assert_eq!(st.query("Readme", MatchMode::Contains, true, None, false).unwrap().len(), 1);
-        assert!(st.query("readme", MatchMode::Contains, true, None, false).unwrap().is_empty());
+        assert_eq!(st.query("Readme", MatchMode::Contains, true, None, None, false).unwrap().len(), 1);
+        assert!(st.query("readme", MatchMode::Contains, true, None, None, false).unwrap().is_empty());
         // is_dir 过滤
-        let hits = st.query("lib", MatchMode::Contains, false, Some(true), false).unwrap();
+        let hits = st.query("lib", MatchMode::Contains, false, Some(true), None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].is_dir);
         // 结果按路径排序
-        let hits = st.query(".md", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query(".md", MatchMode::Contains, false, None, None, false).unwrap();
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
         let mut sorted = paths.clone();
         sorted.sort_unstable();
@@ -648,10 +721,10 @@ mod tests {
     #[test]
     fn single_char_fallback() {
         let st = state_with(vec![raw("/a/x.txt", false), raw("/b/y.log", false), raw("/c/z", false)]);
-        let hits = st.query("z", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("z", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "/c/z");
-        let hits = st.query("X", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("X", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "/a/x.txt");
     }
@@ -667,18 +740,18 @@ mod tests {
             raw("/a/h.log", false),
         ]);
         // Contains：默认跳过隐藏（可见名中无 "hid" 子串 → 0），开启后命中两个隐藏项
-        let hits = st.query("hid", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st.query("hid", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 0);
-        let hits = st.query("hid", MatchMode::Contains, false, None, true).unwrap();
+        let hits = st.query("hid", MatchMode::Contains, false, None, None, true).unwrap();
         assert_eq!(hits.len(), 2);
         // glob / 正则线性扫描同样过滤
-        let hits = st.query("*.txt", MatchMode::Glob, false, None, false).unwrap();
+        let hits = st.query("*.txt", MatchMode::Glob, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
-        let hits = st.query("*.txt", MatchMode::Glob, false, None, true).unwrap();
+        let hits = st.query("*.txt", MatchMode::Glob, false, None, None, true).unwrap();
         assert_eq!(hits.len(), 2);
-        let hits = st.query(r"id", MatchMode::Regex, false, None, false).unwrap();
+        let hits = st.query(r"id", MatchMode::Regex, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 0);
-        let hits = st.query(r"id", MatchMode::Regex, false, None, true).unwrap();
+        let hits = st.query(r"id", MatchMode::Regex, false, None, None, true).unwrap();
         assert_eq!(hits.len(), 2);
     }
 
@@ -717,22 +790,22 @@ mod tests {
             raw("/d/read-me.txt", false),
         ]);
         // 正则转义点号：含 `\` → 预筛放弃走线性，仅字面 `main.rs` 命中
-        let hits = st.query(r"main\.rs", MatchMode::Regex, false, None, true).unwrap();
+        let hits = st.query(r"main\.rs", MatchMode::Regex, false, None, None, true).unwrap();
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
         assert_eq!(paths, vec!["/d/.main.rs", "/d/main.rs", "/d/main.rs.bak"]);
         // 正则裸点号：预筛段 ["main","rs"]，`.` 匹配任意——多命中 mainXrs
-        let hits = st.query(r"main.rs", MatchMode::Regex, false, None, true).unwrap();
+        let hits = st.query(r"main.rs", MatchMode::Regex, false, None, None, true).unwrap();
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
         assert_eq!(paths, vec!["/d/.main.rs", "/d/main.rs", "/d/main.rs.bak", "/d/mainXrs"]);
         // glob `*.rs`：预筛段 [".rs"]，`*` 跨段；尾缀 `.rs`：.bak/mainXrs 不符
-        let hits = st.query("*.rs", MatchMode::Glob, false, None, true).unwrap();
+        let hits = st.query("*.rs", MatchMode::Glob, false, None, None, true).unwrap();
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
         assert_eq!(paths, vec!["/d/.main.rs", "/d/main.rs"]);
-        let hits = st.query("*.rs", MatchMode::Glob, false, None, false).unwrap();
+        let hits = st.query("*.rs", MatchMode::Glob, false, None, None, false).unwrap();
         let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
         assert_eq!(paths, vec!["/d/main.rs"]);
         // 无字面量段的模式（`?` 全程）：预筛 None 回退线性，结果一致
-        let hits = st.query("main??s", MatchMode::Glob, false, None, true).unwrap();
+        let hits = st.query("main??s", MatchMode::Glob, false, None, None, true).unwrap();
         assert_eq!(hits.len(), 2); // main.rs / mainXrs（? 单符，.bak/.txt 结尾不符）
     }
 
@@ -743,14 +816,14 @@ mod tests {
             raw("/d/b.txt", false),
             raw("/d/子目录.rs", false),
         ]);
-        let hits = st.query("*.rs", MatchMode::Glob, false, None, false).unwrap();
+        let hits = st.query("*.rs", MatchMode::Glob, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 2);
         // glob 无通配 = 整名相等
-        assert_eq!(st.query("a.rs", MatchMode::Glob, false, None, false).unwrap().len(), 1);
-        assert!(st.query("a", MatchMode::Glob, false, None, false).unwrap().is_empty());
-        let hits = st.query(r"\.txt$", MatchMode::Regex, false, None, false).unwrap();
+        assert_eq!(st.query("a.rs", MatchMode::Glob, false, None, None, false).unwrap().len(), 1);
+        assert!(st.query("a", MatchMode::Glob, false, None, None, false).unwrap().is_empty());
+        let hits = st.query(r"\.txt$", MatchMode::Regex, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
-        assert!(st.query("(unclosed", MatchMode::Regex, false, None, false).is_err());
+        assert!(st.query("(unclosed", MatchMode::Regex, false, None, None, false).is_err());
     }
 
     #[test]
@@ -816,7 +889,7 @@ mod tests {
         assert!(st2.exact_lookup(b.join("new.txt").to_str().unwrap()).is_some());
 
         // 查询仍正常
-        let hits = st2.query("second", MatchMode::Contains, false, None, false).unwrap();
+        let hits = st2.query("second", MatchMode::Contains, false, None, None, false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "second.log");
 
