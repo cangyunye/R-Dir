@@ -411,16 +411,26 @@ export async function installTauriMock(page: Page): Promise<void> {
           delete FS[p]; // 目录连带移除其子树清单
         }
       },
-      // fd 递归检索：对虚拟 FS 做子串匹配（搜索面板内联重命名回归用）
+      // fd 递归检索：对虚拟 FS 做子串匹配（搜索面板内联重命名回归用）；
+      // isDir/exts 类型过滤（feat/search-filetype）：与 Rust 端同语义——目录性要求 +
+      // 扩展名白名单（小写无点），白名单只匹配非目录（名字带点的目录不命中）
       find_files: (a) => {
         const q = String(a.pattern).toLowerCase();
         const root = String(a.dir);
+        const exts: string[] | null = a.exts ? a.exts.map((e: unknown) => String(e).toLowerCase()) : null;
+        const extOf = (name: string) => {
+          const i = name.lastIndexOf(".");
+          return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
+        };
         const out: { path: string; rel_path: string; is_dir: boolean }[] = [];
         const walk = (dir: string) => {
           for (const f of FS[dir] ?? []) {
             const p = `${dir}/${f.name}`;
             if (f.name.toLowerCase().includes(q)) {
-              out.push({ path: p, rel_path: p.slice(root.length + 1), is_dir: !!f.dir });
+              const isDir = !!f.dir;
+              let ok = a.isDir == null || isDir === !!a.isDir;
+              if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
+              if (ok) out.push({ path: p, rel_path: p.slice(root.length + 1), is_dir: isDir });
             }
             if (f.dir && out.length < 500) walk(p);
           }
@@ -444,13 +454,24 @@ export async function installTauriMock(page: Page): Promise<void> {
       index_search: (a) => {
         const q = String(a.query).toLowerCase();
         const showHidden = !!a.showHidden;
+        // isDir/exts 类型过滤：与 Rust 端同语义（feat/search-filetype）
+        const exts: string[] | null = a.exts ? a.exts.map((e: unknown) => String(e).toLowerCase()) : null;
+        const extOf = (name: string) => {
+          const i = name.lastIndexOf(".");
+          return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
+        };
         const out: { path: string; name: string; is_dir: boolean; size: number; mtime: number }[] = [];
         for (const dir of Object.keys(FS)) {
           for (const f of FS[dir] ?? []) {
             if (!showHidden && f.name.startsWith(".")) continue;
             if (f.name.toLowerCase().includes(q)) {
-              out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: !!f.dir, size: 1, mtime: 0 });
-              if (out.length >= 500) return out;
+              const isDir = !!f.dir;
+              let ok = a.isDir == null || isDir === !!a.isDir;
+              if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
+              if (ok) {
+                out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: isDir, size: 1, mtime: 0 });
+                if (out.length >= 500) return out;
+              }
             }
           }
         }
