@@ -335,7 +335,9 @@ export const searchContent = (
 export const launchPathsTake = () =>
   invoke<{ path: string; isDir: boolean }[]>("launch_paths_take");
 
-/** fd 快速文件检索（glob=true 通配符否则正则；显式大小写开关；递归） */
+/** fd 快速文件检索（glob=true 通配符否则正则；显式大小写开关；递归；
+ * isDir/exts 类型过滤（搜索面板「类型」下拉）：目录性要求 + 扩展名白名单（小写无点），
+ * null = 不约束；后端在 500 条截断前生效） */
 export const findFiles = (
   pattern: string,
   dir: string,
@@ -343,21 +345,26 @@ export const findFiles = (
   maxDepth: number | null,
   glob: boolean,
   caseSensitive: boolean,
+  isDir: boolean | null = null,
+  exts: string[] | null = null,
 ) =>
-  invoke<FindEntry[]>("find_files", { pattern, dir, showHidden, maxDepth, glob, caseSensitive });
+  invoke<FindEntry[]>("find_files", { pattern, dir, showHidden, maxDepth, glob, caseSensitive, isDir, exts });
 
 // ==================== 全盘索引（v0.45，默认关闭） ====================
 
 /** 索引状态轮询（顺带在后端同步插件开关） */
 export const indexStatus = () => invoke<IndexStatusView>("index_status");
 
-/** 全盘索引检索（子串/通配/正则按文件名整段匹配；showHidden=false 过滤 `.` 开头项；结果上限 500） */
+/** 全盘索引检索（子串/通配/正则按文件名整段匹配；showHidden=false 过滤 `.` 开头项；
+ * isDir/exts 类型过滤（搜索面板「类型」下拉）：目录性要求 + 扩展名白名单（小写无点），
+ * null = 不约束；后端在 500 条截断前生效） */
 export const indexSearch = (
   query: string,
   caseSensitive: boolean,
   glob: boolean,
   regex: boolean,
   isDir: boolean | null = null,
+  exts: string[] | null = null,
   showHidden = false,
 ) =>
   invoke<IndexHit[]>("index_search", {
@@ -366,6 +373,7 @@ export const indexSearch = (
     glob,
     regex,
     isDir,
+    exts,
     showHidden,
   });
 
