@@ -39,6 +39,7 @@ import { rowClickIntent } from "@/lib/row-click";
 import { useDragRubberBand } from "@/hooks/useDragRubberBand";
 import { useStaleListing } from "@/hooks/useStaleListing";
 import { QuickJump, type QuickJumpRow } from "@/components/QuickJump";
+import { measureZoomRatio } from "@/lib/zoom";
 import { TagMarker } from "@/components/TagView";
 import type { RenameState } from "@/components/FileList";
 
@@ -398,7 +399,9 @@ export function FileTreeList({
         nameTipTimer.current = null;
         if (el.scrollWidth <= el.clientWidth) return;
         const r = el.getBoundingClientRect();
-        setNameTip({ text, x: r.left, y: r.top });
+        // 同 FileList：fixed 浮层坐标须按子树有效缩放比折回布局像素，否则偏到下一行
+        const ratio = measureZoomRatio(containerRef.current ?? el);
+        setNameTip({ text, x: r.left / ratio, y: (r.top - 2) / ratio });
       }, 1000);
     },
     onMouseLeave: hideNameTip,
@@ -725,7 +728,7 @@ export function FileTreeList({
         <div
           data-name-tip=""
           className="pointer-events-none fixed z-[60] flex max-w-[min(60vw,520px)] items-center whitespace-pre-wrap break-all rounded-md border bg-popover px-2 py-1 text-xs shadow-elevate"
-          style={{ left: nameTip.x, top: nameTip.y - 2 }}
+          style={{ left: nameTip.x, top: nameTip.y }}
         >
           {nameTip.text}
         </div>
@@ -944,6 +947,7 @@ export function FileTreeList({
                               <RenameInput
                                 initial={renaming.name}
                                 isDir={entry.is_dir}
+                                growInRow
                                 onCommit={(name) => onRenameCommit(entry.path, name)}
                                 onCancel={onRenameCancel}
                               />
@@ -962,7 +966,8 @@ export function FileTreeList({
                                 {showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir)}
                               </span>
                             )}
-                            {tagScheme === "pills" && (
+                            {/* 重命名会话中不渲染：扩宽输入框已越过名称区 */}
+                            {tagScheme === "pills" && !isRenaming && (
                               <TagMarker path={entry.path} fileTags={fileTags} tags={tagsProp ?? TAG_DEFS} tagNames={tagNames} scheme="pills" />
                             )}
                           </div>

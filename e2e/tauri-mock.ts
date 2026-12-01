@@ -113,6 +113,17 @@ export async function installTauriMock(page: Page): Promise<void> {
       ],
       // v0.30 code 类（.ts）已可文本预览：「无可预览条目」夹具换 exe
       [`${HOME}/Projects`]: [{ name: "app.exe", size: 900 }],
+      // v0.52.1 名称展示夹具（独立目录，家目录项数被 smoke 固定断言）：中等长名
+      // 超出详情名称列但装得进行宽（重命名扩宽后应完整可见）；ASCII 长名用于
+      // 大图标重命名框向右重叠邻格文件名的层级断言
+      "/mock/longnames": [
+        { name: "超长文件名悬停与重命名完整展示测试".repeat(3) + ".txt", size: 123 },
+        { name: "A".repeat(96) + ".txt", size: 456 },
+        // 树形列表悬停夹具：宽度超过整行（无大小/时间列可盖，重命名也放不下全名）
+        { name: "B".repeat(130) + ".txt", size: 789 },
+        { name: "notes.txt", size: 100 },
+        { name: "photo.png", size: 204800 },
+      ],
       "sftp://u@127.0.0.1:22/remote": [
         { name: "deploy.sh", size: 512 },
         { name: "logs", dir: true },

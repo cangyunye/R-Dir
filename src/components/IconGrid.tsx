@@ -973,6 +973,10 @@ export function IconGrid({
                           className={cn(
                             "group absolute flex cursor-default flex-col items-center gap-1 rounded-lg p-2",
                             selected ? "bg-selected" : "hover:bg-muted",
+                            // v0.52.1 重命名框按内容向右扩出格子：置顶整格，否则 DOM 靠后的
+                            // 图标（含文件名）后绘制会把输入框压住（真机表现为邻格文件名叠在
+                            // 输入文字上）。输入框自带不透明底，扩出部分不会透出邻格内容。
+                            isRenaming && "z-30",
                             // v0.52 剪切置灰（Windows 语义）：剪贴板 op=cut 的行半透明
                             cutPaths?.has(entry.path) && "opacity-50",
                             isPrimary && "ring-1 ring-inset ring-primary/40",

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 /** 点击坐标 → 输入框字符偏移：canvas 按输入框实际计算字体量前缀宽 + 二分定位
  *  （与 fitWidth 同一款字体串量法）。canvas 不可用（jsdom 裸环境）返回 0。
@@ -94,6 +95,7 @@ export function RenameInput({
   onCancel,
   isDir = false,
   fitWidth,
+  growInRow = false,
 }: {
   initial: string;
   onCommit: (name: string) => void;
@@ -104,29 +106,52 @@ export function RenameInput({
       只能露出一角（全选后浏览器滚到串尾，看起来"名字只剩尾巴"）；
       不传则维持 w-full/flex-1 铺满容器的详情行/搜索行行为。 */
   fitWidth?: { min: number; max: number };
+  /** 详情/树形列表行内用：宽度按文本内容自适应，下限 = 原名称格内容宽（短名观感
+      不变），上限 = 行右缘——长名可越过名称列盖在大小/修改时间等后续列之上，
+      不再被名称格裁切。relative + z-20 + 不透明底色保证压住后续列文字。 */
+  growInRow?: boolean;
 }) {
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
   const fitMin = fitWidth?.min;
   const fitMax = fitWidth?.max;
+  const grow = growInRow;
   /** 自适应宽 = canvas 按输入框实际计算字体测的文本宽 + 内边距 12px + 边框 2px + 2px 余量，
       钳到区间。不能拿同字号 span 量：基础 Input 的 md:text-sm 在级联中会覆盖 text-[13px]，
       实际渲染字号与类名字面不符，按类名量会窄出约一个字宽。 */
   const [fitW, setFitW] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (fitMin === undefined || fitMax === undefined) return;
-    let textW = 0;
     const el = ref.current;
+    if (!el) return;
+    if (!grow && (fitMin === undefined || fitMax === undefined)) return;
     // 每次现建 canvas（重命名会话内每击键一次，量级可忽略）：不做模块级缓存，
     // 否则测试替身/环境切换会串味
     const ctx = document.createElement("canvas").getContext("2d");
-    if (el && ctx) {
+    let textW = 0;
+    if (ctx) {
       const cs = getComputedStyle(el);
       ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
       textW = ctx.measureText(value).width;
     }
+    if (grow) {
+      const row = el.closest("[data-path]") as HTMLElement | null;
+      if (!row) return;
+      const ir = el.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      // 行有效缩放比（根 zoom × 窗格 zoom）：rect 是视觉像素、offsetWidth 是布局像素。
+      // 不折算时 max 按 zoom 倍数偏大/偏小，长名框会顶出窗格或提前截断。
+      const ratio = row.offsetWidth > 0 ? rr.width / row.offsetWidth : 1;
+      // 行右缘可用宽（布局像素，留 6px 吸收边框/焦点环）
+      const rowMax = Math.max(64, (rr.right - ir.left) / ratio - 6);
+      // 原名称格内容宽：详情列表输入框在名称格（flex）内；树形行内父容器即整行
+      const pr = el.parentElement?.getBoundingClientRect();
+      const cellW = Math.max(64, pr ? (pr.right - ir.left) / ratio - 10 : 0);
+      setFitW(Math.min(Math.max(Math.ceil(textW) + 16, cellW), rowMax));
+      return;
+    }
+    if (fitMin === undefined || fitMax === undefined) return;
     setFitW(Math.min(Math.max(Math.ceil(textW + 2) + 14, fitMin), fitMax));
-  }, [fitMin, fitMax, value]);
+  }, [grow, fitMin, fitMax, value]);
   /** 是否真正持过焦：起手焦点竞争（radix 菜单关闭回焦等）期间 input 可能从未拿到焦点 */
   const everFocusedRef = useRef(false);
   /** 起手安定窗口截止时刻：窗口内的失焦视作程序性抢焦（radix 关菜单回焦迟到等），
@@ -229,7 +254,17 @@ export function RenameInput({
       // "已全选但拖不动"）。必须显式放行（同 TextView v0.41 的处理）。
       // py-0：基础 Input 的 py-1 会把 24px 盒的内容区压到 14px，字形相对原名称 span
       // 下沉——去纵向 padding 让文字在盒内精确居中，与被替换的名称行同一视觉位置。
-      className="h-6 min-w-0 flex-1 select-text px-1.5 py-0 text-[13px]"
+      // grow：不再 flex-1 吃满名称格，改用 effect 量出的宽度；relative+z-20 把框压到
+      // 大小/修改时间等后续列之上，不透明底色盖住底下列文字（此前透明框会把邻列文字
+      // 透出来）。图标网格 fitWidth 同样需要不透明底，否则扩出格子后与邻格文件名叠字。
+      className={cn(
+        "h-6 min-w-0 select-text px-1.5 py-0 text-[13px]",
+        grow
+          ? "relative z-20 shrink-0 bg-background"
+          : fitWidth
+            ? "shrink-0 bg-background"
+            : "flex-1",
+      )}
       // 字号/行高内联钉死：基础 Input 的 md:text-sm 在 md+ 媒体查询里覆盖 text-[13px]
       //（tailwind-merge 视为不同 variant 两个都保留，样式表顺序决定实际 14px）——
       // 名称 span 是 13px，起手改名文字 14px = 字形变大 + 基线差，用户看到的就是
@@ -238,6 +273,9 @@ export function RenameInput({
         fontSize: "13px",
         lineHeight: "20px",
         ...(fitW !== null ? { width: fitW } : {}),
+        // 覆盖基础 Input 的 dark:bg-input/30（半透明）：扩出格子/名称列后底下会
+        // 透出邻格文件名或大小列文字；内联优先级高于 dark 变体类，两个主题都不透。
+        ...(grow || fitWidth ? { backgroundColor: "var(--background)" } : {}),
       }}
       onMouseDown={(e) => {
         // 「按在选区内的按下」手势规避（v0.48 实测 WebView2/Edge 157 与 WKWebView

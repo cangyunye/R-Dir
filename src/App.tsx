@@ -6869,26 +6869,36 @@ useEffect(() => {
             if (e.target === e.currentTarget) setCloseDialogOpen(false);
           }}
         >
-          <div data-quit-dialog="" className="w-[360px] max-w-[92vw] rounded-lg border bg-background p-4 shadow-xl">
+          <div data-quit-dialog="" className="w-[480px] max-w-[92vw] rounded-lg border bg-background p-4 shadow-xl">
             <div className="text-sm font-semibold">{t("保存会话布局？")}</div>
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               {t("会话已随使用自动保存，程序意外中断后下次启动会恢复最近布局。「保存并退出」立即保存当前布局；「不保存」将清除已保存会话，下次启动回到默认页。")}
               <br />
               {t("SFTP 远程目录需验证主密钥后恢复，否则显示占位。")}
             </p>
-            {/* 长翻译（德/法等）三钮总宽会超卡片：flex-wrap 让整钮折行右对齐，配合按钮
-                自带的 whitespace-nowrap 保证钮内不换行（此前溢出卡片右缘的错位根因） */}
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setCloseDialogOpen(false)}>
-                {t("取消")}<span className="ml-1.5 text-[10px] opacity-60">Esc</span>
+            {/* v0.52.1 三钮一行：宽度 480 + 去掉钮内键位后缀（键位收进下方 10px 提示行），
+                德/英/日等长翻译不再折成两行；取消与不保存同用描边钮，不保存用红色描边
+                标示「丢弃已保存会话」的破坏性语义；极窄窗（<520px）才回落换行。 */}
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setCloseDialogOpen(false)}>
+                {t("取消")}
               </Button>
-              <Button variant="outline" size="sm" onClick={() => void handleExitNoSave()}>
-                {t("不保存")}<span className="ml-1.5 text-[10px] opacity-60">Ctrl+C</span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/40 dark:hover:bg-destructive/15"
+                onClick={() => void handleExitNoSave()}
+              >
+                {t("不保存")}
               </Button>
               <Button size="sm" onClick={() => void handleExitWithSave()} autoFocus>
                 {t("保存并退出")}
-                <span className="ml-1.5 text-[10px] opacity-60">{isMac ? "⌘S" : "Ctrl+S"}</span>
               </Button>
+            </div>
+            {/* 键位提示行：10px 弱化文本，从按钮里拆出后可保证按钮单行；文案复用已翻译
+                标签，不新增语言包 key（Esc/Ctrl+C/Ctrl+S 与对话框级快捷键监听一致）。 */}
+            <div className="mt-2 text-right text-[10px] leading-none text-muted-foreground/80">
+              Esc {t("取消")} · Ctrl+C {t("不保存")} · Ctrl+S {t("保存并退出")}
             </div>
           </div>
         </div>
