@@ -11,6 +11,7 @@ import { installTauriMock } from "./tauri-mock";
 const DIR = "/mock/longnames";
 const CN_NAME = "超长文件名悬停与重命名完整展示测试".repeat(3) + ".txt";
 const CN_PATH = `${DIR}/${CN_NAME}`;
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const ASCII_NAME = "A".repeat(96) + ".txt";
 const ASCII_PATH = `${DIR}/${ASCII_NAME}`;
 const TREE_NAME = "B".repeat(130) + ".txt";
@@ -82,8 +83,8 @@ test("详情列表：根 zoom × 窗格 zoom（右窗格 1.2×）悬停仍落在
   await waitSplashGone(page);
   await gotoLongNames(page);
 
-  await page.keyboard.press("Control+Backslash");
-  await page.keyboard.press("Control+Shift+Backslash");
+  await page.keyboard.press(`${MOD}+Backslash`);
+  await page.keyboard.press(`${MOD}+Shift+Backslash`);
   await page.waitForTimeout(500);
   const panes = page.locator("[data-pane-id]");
   const boxes = [];
