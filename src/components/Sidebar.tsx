@@ -1,6 +1,7 @@
 import {
   ChevronsLeft,
   ChevronsRight,
+  ChevronRight,
   Copy,
   Download,
   Film,
@@ -49,6 +50,8 @@ import {
   makeTagId,
   tagLabel,
   entryDisplayName,
+  loadSidebarGroupsCollapsed,
+  saveSidebarGroupsCollapsed,
   type EntryAliases,
   type TagDef,
   type TagNames,
@@ -338,6 +341,15 @@ export function Sidebar({
   const [renameGroupInput, setRenameGroupInput] = useState("");
   const renameGroupInputRef = useRef<HTMLInputElement>(null);
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
+  // v0.53 分组收缩：点分组头折叠/展开（键 = 分组显示名，空名组统一记「默认」），跨重启保留
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => loadSidebarGroupsCollapsed());
+  const toggleGroupCollapsed = (group: string) => {
+    setCollapsedGroups((cur) => {
+      const next = cur.includes(group) ? cur.filter((g) => g !== group) : [...cur, group];
+      saveSidebarGroupsCollapsed(next);
+      return next;
+    });
+  };
   /** v0.34 Windows 原生拖放接管（tauri.windows.conf.json dragDropEnabled:true）后 wry 接管
    *  WebView2 的 OLE 拖放，HTML5 dragover/drop 不再进页面 —— 服务器拖拽换组（v0.31，全应用
    *  最后一条纯 HTML5 内部拖拽链）在 Windows 自 v0.34.0 起静默失效：dragstart 能触发，
@@ -1104,6 +1116,16 @@ export function Sidebar({
                 <ContextMenuTrigger asChild>
                   <div
                     data-server-group={group || "默认"}
+                    onClick={() => toggleGroupCollapsed(group || "默认")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleGroupCollapsed(group || "默认");
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={!collapsedGroups.includes(group || "默认")}
                     onDragOver={(e) => {
                       // 只接服务器行拖拽（独立标记类型），文件拖拽路过不响应
                       if (!onSftpSetGroup || !e.dataTransfer.types.includes(SERVER_DND_TYPE))
@@ -1126,12 +1148,19 @@ export function Sidebar({
                       onSftpSetGroup([id], group === "默认" ? "" : group);
                     }}
                     className={cn(
-                      "flex cursor-default items-center gap-1 rounded px-2 pt-0.5 pb-0.5 text-[10px] font-medium text-muted-foreground/80 transition-colors",
+                      "flex cursor-pointer items-center gap-1 rounded px-2 pt-0.5 pb-0.5 text-[10px] font-medium text-muted-foreground/80 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40",
                       dragOverGroup === group &&
                         "bg-primary/10 text-foreground ring-1 ring-primary/40",
                     )}
-                    title={t("右键重命名分组；把服务器拖到分组名上可换组")}
+                    title={t("点击折叠/展开分组；右键重命名分组，把服务器拖到分组名上可换组")}
                   >
+                    <ChevronRight
+                      aria-hidden
+                      className={cn(
+                        "h-3 w-3 shrink-0 transition-transform [transition-duration:var(--rdir-anim-dur)] [transition-timing-function:var(--rdir-anim-ease, ease)]",
+                        collapsedGroups.includes(group || "默认") ? "" : "rotate-90",
+                      )}
+                    />
                     <span className="min-w-0 truncate">{group === "默认" ? t("默认") : group}</span>
                     <span className="tabular-nums text-[9px] text-muted-foreground/60">
                       {servers.length}
@@ -1144,8 +1173,10 @@ export function Sidebar({
                   </ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>
-              {servers.map((sv) => (
-                <div key={sv.id} className="group relative">
+              {/* v0.53 分组收缩：折叠 = 卸载（MenuGroup 同惯例，素模式零 diff）；雅模式行级入场见 index.css data-server-group-body */}
+              {!collapsedGroups.includes(group || "默认") &&
+                servers.map((sv) => (
+                <div key={sv.id} className="group relative" data-server-group-body>
                   <ContextMenu onOpenChange={(o) => !o && setExpandedMenu(null)}>
                     <ContextMenuTrigger asChild>
                       <button
