@@ -307,3 +307,70 @@ describe("初始选区 = 主名（v0.52 排除扩展名，访达/资源管理器
     expect(input.selectionEnd).toBe(6);
   });
 });
+
+describe("growInRow 行内扩宽（v0.52.1 详情/树形：长名盖住大小/修改时间列）", () => {
+  function rect(left: number, top: number, right: number, bottom: number): DOMRect {
+    return {
+      x: left,
+      y: top,
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  it("宽度 = 名称格剩余宽（短名维持原观感），relative z-20 + 不透明底", () => {
+    const { container } = render(
+      <div data-path="/p/x">
+        <div>
+          <RenameInput initial="a.txt" growInRow onCommit={vi.fn()} onCancel={vi.fn()} />
+        </div>
+      </div>,
+    );
+    const input = container.querySelector("input")!;
+    const cell = input.parentElement as HTMLElement;
+    const row = container.querySelector("[data-path]") as HTMLElement;
+    // jsdom 无布局：造场景 input 左缘 100、名称格右缘 400、行右缘 800（布局像素）
+    vi.spyOn(input, "getBoundingClientRect").mockReturnValue(rect(100, 0, 200, 24));
+    vi.spyOn(cell, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 26));
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(0, 0, 800, 26));
+    Object.defineProperty(row, "offsetWidth", { value: 800, configurable: true });
+    // 触发 effect 重算（jsdom 无 canvas → 文本宽 0，取名称格剩余宽 300-10=290）
+    fireEvent.change(input, { target: { value: "b.txt" } });
+    expect(input.style.width).toBe("290px");
+    expect(input.className).not.toContain("flex-1");
+    expect(input.className).toContain("z-20");
+    expect(input.className).toContain("bg-background");
+    expect(input.style.backgroundColor).toBe("var(--background)");
+  });
+
+  it("文本宽超过名称格时按文本扩宽，但夹在行右缘内", () => {
+    // canvas 替身：每字符 10px，100 字符 → 1000px
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      font: "",
+      measureText: (t: string) => ({ width: t.length * 10 }),
+    } as unknown as CanvasRenderingContext2D);
+    const initial = "x".repeat(100) + ".txt";
+    const { container } = render(
+      <div data-path="/p/x">
+        <div>
+          <RenameInput initial={initial} growInRow onCommit={vi.fn()} onCancel={vi.fn()} />
+        </div>
+      </div>,
+    );
+    const input = container.querySelector("input")!;
+    const cell = input.parentElement as HTMLElement;
+    const row = container.querySelector("[data-path]") as HTMLElement;
+    vi.spyOn(input, "getBoundingClientRect").mockReturnValue(rect(100, 0, 200, 24));
+    vi.spyOn(cell, "getBoundingClientRect").mockReturnValue(rect(0, 0, 400, 26));
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(rect(0, 0, 800, 26));
+    Object.defineProperty(row, "offsetWidth", { value: 800, configurable: true });
+    fireEvent.change(input, { target: { value: initial + "!" } }); // 文本 1010px
+    // 上限 = 行右缘 800 − 输入框左缘 100 − 6 = 694
+    expect(input.style.width).toBe("694px");
+  });
+});

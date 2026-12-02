@@ -19,6 +19,55 @@ use super::proto::{self, Buf, SftpAttrs};
 /// 16 × 128KB ≈ 2MB 在途数据；比写窗口（32）保守——读响应包更大，服务端并发余量未知
 pub const RELAY_WINDOW: usize = 16;
 
+/// 远程文件名字节 → 展示名。合法 UTF-8 原样（OpenSSH 默认）；否则按 GB18030
+/// （GBK 的超集，中文服务器最常见的历史编码）解码；仍有坏字节时回退 lossy
+/// UTF-8——展示尽力而为，操作不受影响（会话内 raw 路径登记按字节往返）。
+fn decode_remote_name(raw: &[u8]) -> String {
+    match std::str::from_utf8(raw) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            let (cow, _, had_errors) = encoding_rs::GB18030.decode(raw);
+            if had_errors {
+                String::from_utf8_lossy(raw).into_owned()
+            } else {
+                cow.into_owned()
+            }
+        }
+    }
+}
+
+/// 拼接原始字节路径（与 mod::join_remote 同规则，但作用于字节）
+fn join_raw(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out = dir.to_vec();
+    if !out.ends_with(b"/") {
+        out.push(b'/');
+    }
+    out.extend_from_slice(name);
+    out
+}
+
+/// raw 路径解析（[`SftpSession::raw_path`] 的纯函数形态，便于单测）：
+/// 全路径命中 → 原始字节；否则父路径命中 → 父原始字节 + UTF-8 子名（递归到根）；
+/// 整链未命中 → UTF-8。
+fn resolve_raw(map: &std::collections::HashMap<String, Vec<u8>>, path: &str) -> Vec<u8> {
+    if let Some(raw) = map.get(path) {
+        return raw.clone();
+    }
+    if path == "/" {
+        return b"/".to_vec();
+    }
+    if let Some((parent, name)) = path.rsplit_once('/') {
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let mut raw = resolve_raw(map, parent);
+        if !raw.ends_with(b"/") {
+            raw.push(b'/');
+        }
+        raw.extend_from_slice(name.as_bytes());
+        return raw;
+    }
+    path.as_bytes().to_vec()
+}
+
 /// 认证方式
 #[derive(Debug, Clone)]
 pub enum AuthMethod {
@@ -68,6 +117,12 @@ pub struct SftpSession {
     buf: Vec<u8>,
     /// 认证后默认目录（通常是用户 home，供空 root 时导航）
     pub home: String,
+    /// 远程路径（Unicode 展示名）→ 原始字节。GBK 等非 UTF-8 文件名在 NAME 报文里
+    /// 是任意字节，不能转成 String 再发回（U+FFFD 的 UTF-8 编码 EF BF BD 与服务器
+    /// 字节不符 → 「文件不存在」）。list_dir 对每个条目登记
+    /// 「展示路径 → 原始路径字节」；所有路径操作据此还原请求字节，未登记的路径
+    /// 按「父目录已登记 → 父原始字节 + UTF-8 子名」逐级拼，仍无则回退 UTF-8。
+    raw_paths: std::collections::HashMap<String, Vec<u8>>,
 }
 
 impl SftpSession {
@@ -123,6 +178,7 @@ impl SftpSession {
             next_id: 0,
             buf: Vec::new(),
             home: String::new(),
+            raw_paths: Default::default(),
         };
         let mut b = Buf::new();
         b.u8(proto::INIT);
@@ -140,6 +196,18 @@ impl SftpSession {
     fn next_id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// 远程路径（展示名）→ 请求字节。登记命中用原始字节（GBK 名的往返保真）；
+    /// 未登记时按「父目录已登记 → 父原始字节 + UTF-8 子名」逐级拼（GBK 父目录下
+    /// 新建/改名/上传的子项），整条链都未登记回退 UTF-8（OpenSSH 默认编码）。
+    fn raw_path(&self, path: &str) -> Vec<u8> {
+        resolve_raw(&self.raw_paths, path)
+    }
+
+    /// 登记展示路径 → 原始字节（list_dir 逐条目 / realpath / 建删改收尾时调用）
+    fn register_path(&mut self, path: &str, raw: Vec<u8>) {
+        self.raw_paths.insert(path.to_string(), raw);
     }
 
     /// 发送一个请求并等待对应 id 的回复，返回 (type, body)
@@ -226,28 +294,43 @@ impl SftpSession {
 
     /// 解析路径（服务端 realpath），用于展开 ~ 与相对路径
     pub async fn realpath(&mut self, path: &str) -> Result<String, String> {
-        let (_ty, body) = self.request(proto::REALPATH, |b| b.str(path)).await?;
+        let raw = self.raw_path(path);
+        let (_ty, body) = self.request(proto::REALPATH, |b| b.bytes(&raw)).await?;
         let names = proto::parse_name(&body)?;
-        names
-            .first()
-            .map(|(n, _)| n.clone())
-            .ok_or_else(|| "realpath 无结果".into())
+        let (raw_name, _) = names.first().ok_or_else(|| "realpath 无结果".to_string())?;
+        let display = decode_remote_name(raw_name);
+        // 登记真实路径 → 原始字节（GBK 组件的 home 等从这里保真）
+        self.register_path(&display, raw_name.clone());
+        Ok(display)
     }
 
-    /// 列目录：opendir + readdir 直至 EOF；跳过 "." 与 ".."
+    /// 列目录：opendir + readdir 直至 EOF；跳过 "." 与 ".."。
+    /// 条目名按原始字节收发（GBK 名保真），展示名经 GB18030 解码，
+    /// 每个条目的「展示路径 → 原始路径字节」登记进会话 raw_paths。
     pub async fn list_dir(&mut self, path: &str) -> Result<Vec<(String, SftpAttrs)>, String> {
-        let (_ty, body) = self.request(proto::OPENDIR, |b| b.str(path)).await?;
+        let raw_dir = self.raw_path(path);
+        let raw_for_req = raw_dir.clone();
+        let (_ty, body) = self.request(proto::OPENDIR, |b| b.bytes(&raw_for_req)).await?;
         let handle = read_handle(&body)?;
         let mut out = Vec::new();
         loop {
             let (ty, body) = self.request(proto::READDIR, |b| b.str(&handle)).await?;
             match ty {
                 proto::NAME => {
-                    for (name, attrs) in proto::parse_name(&body)? {
-                        if name == "." || name == ".." {
+                    for (raw_name, attrs) in proto::parse_name(&body)? {
+                        if raw_name == b"." || raw_name == b".." {
                             continue;
                         }
-                        out.push((name, attrs));
+                        let display = decode_remote_name(&raw_name);
+                        // 登记子路径原始字节：后续 stat/remove/download 等按展示路径还原
+                        let child_display = if path.ends_with('/') {
+                            format!("{path}{display}")
+                        } else {
+                            format!("{path}/{display}")
+                        };
+                        self.raw_paths
+                            .insert(child_display, join_raw(&raw_dir, &raw_name));
+                        out.push((display, attrs));
                     }
                 }
                 proto::STATUS => break, // EOF：目录读取结束
@@ -255,6 +338,8 @@ impl SftpSession {
             }
         }
         self.request(proto::CLOSE, |b| b.str(&handle)).await?;
+        // 登记目录自身（即使本次打开用的是 UTF-8 回退，也固化本次实际字节）
+        self.raw_paths.insert(path.to_string(), raw_dir);
         Ok(out)
     }
 
@@ -262,7 +347,8 @@ impl SftpSession {
     /// 未封装。调用方若需 lstat 语义应走 readdir 的 attrs——OpenSSH readdir
     /// 对条目即 lstat 语义）
     pub async fn stat(&mut self, path: &str) -> Result<SftpAttrs, String> {
-        let (_ty, body) = self.request(proto::STAT, |b| b.str(path)).await?;
+        let raw = self.raw_path(path);
+        let (_ty, body) = self.request(proto::STAT, |b| b.bytes(&raw)).await?;
         let mut r = proto::Reader::new(&body);
         proto::parse_attrs(&mut r)
     }
@@ -277,9 +363,10 @@ impl SftpSession {
         mut cb: impl FnMut(u64, u64) -> bool,
     ) -> Result<u64, String> {
         let total = self.stat(remote).await?.size;
+        let raw = self.raw_path(remote);
         let (_ty, body) = self
             .request(proto::OPEN, |b| {
-                b.str(remote);
+                b.bytes(&raw);
                 b.u32(proto::FXF_READ);
                 b.u32(0); // attrs: 无
             })
@@ -354,9 +441,10 @@ impl SftpSession {
         let total = std::fs::metadata(local).map(|m| m.len()).unwrap_or(0);
         let mut f = std::fs::File::open(local).map_err(|e| format!("读取本地失败：{e}"))?;
         let staged = Self::staged_upload_path(remote);
+        let raw_staged = self.raw_path(&staged);
         let (_ty, body) = self
             .request(proto::OPEN, |b| {
-                b.str(&staged);
+                b.bytes(&raw_staged);
                 b.u32(proto::FXF_WRITE | proto::FXF_CREAT | proto::FXF_TRUNC);
                 b.u32(proto::ATTR_PERMISSIONS);
                 b.u32(proto::DEFAULT_FILE_PERM);
@@ -376,6 +464,9 @@ impl SftpSession {
                     let _ = self.remove(&staged).await;
                     return Err(format!("{e}（上传已完成，目标原内容未受影响）"));
                 }
+                // 固化目标路径实际字节（GBK 父目录下的新建子项走父原始字节 + UTF-8 名）
+                let raw_remote = self.raw_path(remote);
+                self.raw_paths.insert(remote.to_string(), raw_remote);
                 Ok(acked)
             }
             Err((orig, code)) => Err(self.abort_upload(&handle, &staged, orig, code).await),
@@ -457,6 +548,13 @@ impl SftpSession {
     /// cb(done, total)：已交付字节 / 远程文件总字节，返回 false 中止
     /// （关闭句柄，返回「已取消」）；channel 关闭（消费方退出）同样中止。
     /// 返回实际交付的总字节数。
+    ///
+    /// **短读服务器修复（v0.52.x）**：部分服务器（Windows OpenSSH 等）对超过
+    /// 内部缓冲的 READ 返回不足 CHUNK 的短读。此前的「从实得位置补发」会与窗口里
+    /// 已发出的后续 READ 范围重叠——重叠段同一批字节被交付两次，交付/确认字节
+    /// 数永远对不上 stat 总长，跨服务器复制大文件报「中转数据不完整」。现按
+    /// **覆盖区间**对账：交付前裁掉已覆盖部分（去重），收尾校验区间并集必须
+    /// 恰好铺满 [0, total)，短读/乱序/重复都不再破坏计数。
     pub async fn download_pipe(
         &mut self,
         remote: &str,
@@ -467,18 +565,20 @@ impl SftpSession {
         /// 单包载荷：与 upload 一致（128KB，OpenSSH 单包上限 256KB 的一半）
         const CHUNK: usize = 128 * 1024;
 
+        let raw = self.raw_path(remote);
         let (_ty, body) = self
             .request(proto::OPEN, |b| {
-                b.str(remote);
+                b.bytes(&raw);
                 b.u32(proto::FXF_READ);
                 b.u32(0); // attrs: 无
             })
             .await?;
         let handle = read_handle(&body)?;
         let mut offset = 0u64; // 已发出的读偏移
-        let mut delivered = 0u64; // 已交付字节（进度）
+        let mut delivered = 0u64; // 已交付字节（去重后，进度）
         let mut eof_early = false; // 服务端提前 EOF（读请求落在 EOF 上）
         let mut cancel = false;
+        let mut coverage = ByteCoverage::new();
         let mut in_flight: std::collections::VecDeque<(u32, u64)> =
             std::collections::VecDeque::new(); // (request-id, 读偏移)
         while offset < total && !eof_early || !in_flight.is_empty() {
@@ -507,16 +607,31 @@ impl SftpSession {
                     r.u32()?; // data 长度前缀
                     let data = body[r.pos..].to_vec();
                     let got = data.len() as u64;
-                    delivered += got;
-                    if tx.send((req_offset, data)).await.is_err() {
-                        // 消费方（B 端写）已退出：中止读，错误交由消费方传递
-                        self.request(proto::CLOSE, |b| b.str(&handle)).await?;
-                        return Err(crate::ERR_CANCELLED.into());
+                    // 越过 stat 总长的部分丢弃（源文件在传输中增长：复制以 stat
+                    // 快照为准）；短读重发与窗口重叠的部分按覆盖区间去重后再交付
+                    let end = (req_offset + got).min(total);
+                    if end > req_offset {
+                        for (ms, me) in coverage.missing(req_offset, end) {
+                            let off = (ms - req_offset) as usize;
+                            let len = (me - ms) as usize;
+                            if tx.send((ms, data[off..off + len].to_vec()))
+                                .await
+                                .is_err()
+                            {
+                                // 消费方（B 端写）已退出：中止读，错误交由消费方传递
+                                self.request(proto::CLOSE, |b| b.str(&handle)).await?;
+                                return Err(crate::ERR_CANCELLED.into());
+                            }
+                            delivered += len as u64;
+                        }
+                        coverage.insert(req_offset, end);
                     }
                     // 短读防御：SFTP READ 以请求 offset 定位，短读不推进文件位置；
                     // offset 已按整块乐观前移，短读会在流里留洞——从实得位置补发一个
                     // READ（got==0 视作 EOF 停发；每轮至少交付 1 字节，不会空转）。
-                    // OpenSSH 只在 EOF 处短读（其后跟 STATUS），此分支常规不触发。
+                    // 补发范围可能与窗口内既有请求重叠：重叠段由上面的覆盖去重兜住。
+                    // OpenSSH 只在 EOF 处短读（其后跟 STATUS）；Windows OpenSSH 等
+                    // 服务器对超过内部缓冲的请求整段短读，此分支即为其常态路径。
                     if got == 0 {
                         eof_early = true;
                     } else if got < CHUNK as u64 && req_offset + got < offset {
@@ -557,6 +672,15 @@ impl SftpSession {
         if cancel {
             return Err(crate::ERR_CANCELLED.into());
         }
+        // 全覆盖校验：区间并集必须恰好铺满 [0, total)。源文件传输中被截断、
+        // 服务端异常短读等情况在这里显式报错，绝不静默交付残缺数据。
+        if coverage.covered_len() != total {
+            return Err(format!(
+                "源端读取不完整：实际读到 {}/{} 字节（源文件可能在传输中被修改或截断）",
+                coverage.covered_len(),
+                total
+            ));
+        }
         Ok(delivered)
     }
 
@@ -573,9 +697,10 @@ impl SftpSession {
         mut rx: mpsc::Receiver<(u64, Vec<u8>)>,
         mut cb: impl FnMut(u64, u64) -> bool,
     ) -> Result<u64, String> {
+        let raw = self.raw_path(remote);
         let (_ty, body) = self
             .request(proto::OPEN, |b| {
-                b.str(remote);
+                b.bytes(&raw);
                 b.u32(proto::FXF_WRITE | proto::FXF_CREAT | proto::FXF_TRUNC);
                 b.u32(proto::ATTR_PERMISSIONS);
                 b.u32(proto::DEFAULT_FILE_PERM);
@@ -657,10 +782,11 @@ impl SftpSession {
     /// statvfs@openssh.com（OpenSSH 扩展，SFTP v3 无原生命令）：查目录可用字节数。
     /// None = 扩展不支持 / 查询失败（调用方降级为纯文本判定）。
     pub async fn statvfs_available(&mut self, dir: &str) -> Option<u64> {
+        let raw = self.raw_path(dir);
         let (ty, body) = self
             .request(proto::EXTENDED, |b| {
                 b.str("statvfs@openssh.com");
-                b.str(dir);
+                b.bytes(&raw);
             })
             .await
             .ok()?;
@@ -706,9 +832,51 @@ impl SftpSession {
 
     /// 新建空文件（open write+creat 后立即关闭）
     pub async fn touch(&mut self, path: &str) -> Result<(), String> {
+        let raw = self.raw_path(path);
         let (_ty, body) = self
             .request(proto::OPEN, |b| {
-                b.str(path);
+                b.bytes(&raw);
+                b.u32(proto::FXF_WRITE | proto::FXF_CREAT);
+                b.u32(proto::ATTR_PERMISSIONS);
+                b.u32(proto::DEFAULT_FILE_PERM);
+            })
+            .await?;
+        let handle = read_handle(&body)?;
+        self.request(proto::CLOSE, |b| b.str(&handle)).await?;
+        self.register_path(path, raw);
+        Ok(())
+    }
+
+    /// 新建目录（0755）
+    pub async fn mkdir(&mut self, path: &str) -> Result<(), String> {
+        let raw = self.raw_path(path);
+        self.request(proto::MKDIR, |b| {
+            b.bytes(&raw);
+            b.u32(proto::ATTR_PERMISSIONS);
+            b.u32(proto::DEFAULT_DIR_PERM);
+        })
+        .await?;
+        self.register_path(path, raw);
+        Ok(())
+    }
+
+    /// 删除文件
+    pub async fn remove(&mut self, path: &str) -> Result<(), String> {
+        let raw = self.raw_path(path);
+        self.request(proto::REMOVE, |b| b.bytes(&raw)).await?;
+        // 登记保留：删除后同名条目会在下一次 list_dir 刷新；删掉会让「删除 →
+        // 重新注入/重建前」的同路径后续操作（重试、连删改）回退 UTF-8 而失败
+        Ok(())
+    }
+
+    /// 测试专用：按**原始字节**路径创建空文件（向远端注入 GBK 等非 UTF-8 名的
+    /// 集成夹具用；正式代码路径一律走展示名 → raw 登记解析）
+    #[cfg(test)]
+    pub async fn touch_raw_for_test(&mut self, raw: &[u8]) -> Result<(), String> {
+        let raw = raw.to_vec();
+        let (_ty, body) = self
+            .request(proto::OPEN, |b| {
+                b.bytes(&raw);
                 b.u32(proto::FXF_WRITE | proto::FXF_CREAT);
                 b.u32(proto::ATTR_PERMISSIONS);
                 b.u32(proto::DEFAULT_FILE_PERM);
@@ -719,26 +887,11 @@ impl SftpSession {
         Ok(())
     }
 
-    /// 新建目录（0755）
-    pub async fn mkdir(&mut self, path: &str) -> Result<(), String> {
-        self.request(proto::MKDIR, |b| {
-            b.str(path);
-            b.u32(proto::ATTR_PERMISSIONS);
-            b.u32(proto::DEFAULT_DIR_PERM);
-        })
-        .await?;
-        Ok(())
-    }
-
-    /// 删除文件
-    pub async fn remove(&mut self, path: &str) -> Result<(), String> {
-        self.request(proto::REMOVE, |b| b.str(path)).await?;
-        Ok(())
-    }
-
     /// 删除目录（仅空目录）
     pub async fn rmdir(&mut self, path: &str) -> Result<(), String> {
-        self.request(proto::RMDIR, |b| b.str(path)).await?;
+        let raw = self.raw_path(path);
+        self.request(proto::RMDIR, |b| b.bytes(&raw)).await?;
+        // 同 remove：登记保留
         Ok(())
     }
 
@@ -768,11 +921,15 @@ impl SftpSession {
 
     /// 重命名/移动
     pub async fn rename(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let old_raw = self.raw_path(old);
+        let new_raw = self.raw_path(new);
         self.request(proto::RENAME, |b| {
-            b.str(old);
-            b.str(new);
+            b.bytes(&old_raw);
+            b.bytes(&new_raw);
         })
         .await?;
+        self.register_path(new, new_raw);
+        // 旧路径登记保留（陈旧无害，list_dir 会刷新；与 remove 同理）
         Ok(())
     }
 
@@ -789,25 +946,30 @@ impl SftpSession {
     /// 错误失败（可恢复、可见），比静默毁掉目标安全；届时再按服务器做能力
     /// 探测选路径，而不是破坏性回退。
     pub async fn rename_over(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let old_raw = self.raw_path(old);
+        let new_raw = self.raw_path(new);
         let id = self.next_id();
         let mut b = Buf::new();
         b.u8(proto::EXTENDED);
         b.u32(id);
         b.str("posix-rename@openssh.com");
-        b.str(old);
-        b.str(new);
+        b.bytes(&old_raw);
+        b.bytes(&new_raw);
         self.send_packet(&b.finalize()).await?;
         let (ty, body) = self.receive_packet().await?;
         if ty == proto::STATUS {
             let mut r = proto::Reader::new(&body);
             let code = r.u32()?;
             if code == 0 {
+                self.register_path(new, new_raw);
+                // 旧路径登记保留（同 rename）
                 return Ok(());
             }
             if code == proto::err::OP_UNSUPPORTED {
                 // 回退：删目标再普通改名（目标不存在时顺序无损）
                 let _ = self.remove(new).await;
-                return self.rename(old, new).await;
+                let r = self.rename(old, new).await;
+                return r;
             }
             let msg = proto::parse_status(&body)?.unwrap_or_default();
             if code == proto::err::FAILURE {
@@ -898,6 +1060,74 @@ fn load_key(
         .map_err(|e| format!("解析私钥失败（如需口令请填写 passphrase）：{e}"))
 }
 
+/// 已交付字节的覆盖区间集合（半开 [start,end)，有序不重叠）。
+/// download_pipe 用它对账流式读取：短读重发与窗口内既有请求范围重叠时，
+/// 重叠段（同一批字节）在交付前被裁掉，收尾用区间并集校验 [0,total) 全覆盖——
+/// 字节计数在重叠存在时不可信，覆盖关系才等价于「文件完整」。
+#[derive(Default)]
+struct ByteCoverage {
+    ranges: Vec<(u64, u64)>,
+}
+
+impl ByteCoverage {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// [start,end) 中尚未覆盖的子区间（有序）
+    fn missing(&self, start: u64, end: u64) -> Vec<(u64, u64)> {
+        if start >= end {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut cur = start;
+        for (s, e) in &self.ranges {
+            if *e <= cur {
+                continue; // 区间整体在 cur 之前
+            }
+            if *s >= end {
+                break; // 区间整体在目标之后（ranges 有序）
+            }
+            if *s > cur {
+                out.push((cur, (*s).min(end)));
+            }
+            cur = cur.max(*e);
+            if cur >= end {
+                break;
+            }
+        }
+        if cur < end {
+            out.push((cur, end));
+        }
+        out
+    }
+
+    /// 插入并合并相交/相邻区间（保持有序不重叠）。区间数量与窗口×短读重发同阶，
+    /// 直接收集合并即可。
+    fn insert(&mut self, start: u64, end: u64) {
+        if start >= end {
+            return;
+        }
+        let (mut lo, mut hi) = (start, end);
+        let mut kept: Vec<(u64, u64)> = Vec::with_capacity(self.ranges.len());
+        for (s, e) in self.ranges.drain(..) {
+            if e < lo || s > hi {
+                kept.push((s, e));
+            } else {
+                lo = lo.min(s);
+                hi = hi.max(e);
+            }
+        }
+        kept.push((lo, hi));
+        kept.sort_unstable();
+        self.ranges = kept;
+    }
+
+    fn covered_len(&self) -> u64 {
+        self.ranges.iter().map(|(s, e)| e - s).sum()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::disk_full_by_text;
@@ -917,5 +1147,80 @@ No space left on device"
         assert!(!disk_full_by_text("操作失败"));
         assert!(!disk_full_by_text("Permission denied"));
         assert!(!disk_full_by_text(""));
+    }
+
+    /// GB18030（GBK 超集）解码中文文件名；合法 UTF-8 原样直通
+    #[test]
+    fn decode_remote_name_gbk_and_utf8() {
+        let (gbk, _, had_err) = encoding_rs::GB18030.encode("中文测试.txt");
+        assert!(!had_err);
+        assert_eq!(super::decode_remote_name(&gbk), "中文测试.txt");
+        assert_eq!(super::decode_remote_name("ascii.bin".as_bytes()), "ascii.bin");
+        // UTF-8 中文不得被 GB18030 二次解码（合法 UTF-8 走直通分支）
+        assert_eq!(super::decode_remote_name("目录".as_bytes()), "目录");
+    }
+
+    /// raw 路径解析：全路径命中 / 父命中拼子名 / 整链未命中回退 UTF-8 / 根
+    #[test]
+    fn resolve_raw_registry_fallbacks() {
+        let mut map = std::collections::HashMap::new();
+        let gbk: Vec<u8> = {
+            let (e, _, _) = encoding_rs::GB18030.encode("中文目录");
+            e.into_owned()
+        };
+        map.insert("/home/中文目录".to_string(), {
+            let mut p = b"/home".to_vec();
+            p.push(b'/');
+            p.extend_from_slice(&gbk);
+            p
+        });
+        // 全路径命中
+        assert_eq!(
+            super::resolve_raw(&map, "/home/中文目录"),
+            map["/home/中文目录"]
+        );
+        // 父命中：子名（新建的 UTF-8 名）拼在父原始字节后
+        assert_eq!(
+            super::resolve_raw(&map, "/home/中文目录/new.txt"),
+            {
+                let mut p = map["/home/中文目录"].clone();
+                p.push(b'/');
+                p.extend_from_slice(b"new.txt");
+                p
+            }
+        );
+        // 整链未命中：UTF-8 回退
+        assert_eq!(
+            super::resolve_raw(&map, "/home/plain/x.txt"),
+            "/home/plain/x.txt".as_bytes()
+        );
+        // 根
+        assert_eq!(super::resolve_raw(&map, "/"), b"/");
+    }
+
+    /// ByteCoverage：missing 计算缺口、insert 合并相邻/相交、covered_len 汇总。
+    /// 对应 download_pipe 的短读重叠去重与收尾全覆盖校验。
+    #[test]
+    fn byte_coverage_clip_merge_and_total() {
+        let mut c = super::ByteCoverage::new();
+        assert_eq!(c.missing(0, 100), vec![(0, 100)]);
+        c.insert(0, 64);
+        // 请求 [0,128) 但已覆盖 [0,64)：只补 [64,128)
+        assert_eq!(c.missing(0, 128), vec![(64, 128)]);
+        c.insert(0, 128);
+        assert!(c.missing(0, 128).is_empty());
+        assert_eq!(c.covered_len(), 128);
+        // 与既有区间相交/相邻的插入合并为一段
+        c.insert(100, 200);
+        assert_eq!(c.ranges, vec![(0, 200)]);
+        c.insert(300, 400);
+        assert_eq!(c.ranges, vec![(0, 200), (300, 400)]);
+        assert_eq!(c.covered_len(), 300);
+        // 乱序插入桥接两段
+        c.insert(150, 350);
+        assert_eq!(c.ranges, vec![(0, 400)]);
+        // 空区间忽略
+        c.insert(500, 500);
+        assert_eq!(c.ranges, vec![(0, 400)]);
     }
 }
