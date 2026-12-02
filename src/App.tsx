@@ -251,7 +251,7 @@ import { shareStopByDir, shareList, type IconPositionMap } from "@/lib/api";
 import { loadAutoArrangeDirs, saveAutoArrangeDirs } from "@/lib/persist";
 import { type IconSize, type ViewMode } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Bird } from "lucide-react";
+import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Scissors } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PropertiesDialog } from "@/components/PropertiesDialog";
 import { BatchRenameDialog } from "@/components/BatchRenameDialog";
@@ -462,6 +462,24 @@ function isRemoteSchemePath(path: string): boolean {
   );
 }
 
+/** v0.53 操作气泡图标槽（iOS 弹窗卡片式）：kind → 圆形槽配色 + lucide 图标；
+ *  copy 蓝 / cut 琥珀 / paste·通用成功 绿（paste 有专属剪刀板图标，缺省用对勾） */
+const TOAST_KIND_STYLE: Record<"copy" | "cut" | "paste" | "check", { slot: string; icon: typeof Check }> = {
+  copy: { slot: "bg-blue-500/10 text-blue-600 dark:text-blue-400", icon: ClipboardCheck },
+  cut: { slot: "bg-amber-500/10 text-amber-600 dark:text-amber-400", icon: Scissors },
+  paste: { slot: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", icon: ClipboardPaste },
+  check: { slot: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", icon: Check },
+};
+
+function ToastIconSlot({ kind }: { kind?: "copy" | "cut" | "paste" }) {
+  const s = TOAST_KIND_STYLE[kind ?? "check"];
+  return (
+    <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-full", s.slot)}>
+      <s.icon className="h-5 w-5" />
+    </span>
+  );
+}
+
 export default function App() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeId, setActiveId] = useState<number>(0);
@@ -545,15 +563,17 @@ export default function App() {
     name: string;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  /** v0.14 复制/剪切成功后的中央提示（约 1 秒内消失）；v0.31.1 起同一浮层承载 error 变体 */
+  /** v0.14 复制/剪切成功后的中央提示（约 1 秒内消失）；v0.31.1 起同一浮层承载 error 变体；
+   *  v0.53 kind 决定卡片图标（copy/cut/paste 专属，缺省通用成功），样式对齐 iOS 弹窗卡片 */
   const [clipboardTip, setClipboardTip] = useState<{
     text: string;
     tick: number;
     variant?: "info" | "error";
+    kind?: "copy" | "cut" | "paste";
   } | null>(null);
   const clipboardTipTimer = useRef<number | null>(null);
-  const flashClipboardTip = useCallback((text: string, ms = 900) => {
-    setClipboardTip({ text, tick: Date.now(), variant: "info" });
+  const flashClipboardTip = useCallback((text: string, ms = 900, kind?: "copy" | "cut" | "paste") => {
+    setClipboardTip({ text, tick: Date.now(), variant: "info", kind });
     if (clipboardTipTimer.current) window.clearTimeout(clipboardTipTimer.current);
     clipboardTipTimer.current = window.setTimeout(() => setClipboardTip(null), ms);
   }, []);
@@ -2892,7 +2912,7 @@ useEffect(() => {
       const list = paths ?? activePane?.selection ?? [];
       if (p === undefined || list.length === 0) return;
       setClipboard({ op: "copy", paths: list });
-      flashClipboardTip(t("已复制"));
+      flashClipboardTip(t("已复制"), 900, "copy");
       // 跨应用：同时写入系统剪贴板文件列表（best-effort，失败不影响应用内粘贴）
       void clipboardWriteFiles(list, false).catch(() => {});
     },
@@ -2905,7 +2925,7 @@ useEffect(() => {
       const list = paths ?? activePane?.selection ?? [];
       if (p === undefined || list.length === 0) return;
       setClipboard({ op: "cut", paths: list });
-      flashClipboardTip(t("已剪切"));
+      flashClipboardTip(t("已剪切"), 900, "cut");
       // cut=true：写 Windows DropEffect 剪切标志，资源管理器粘贴时按移动处理
       void clipboardWriteFiles(list, true).catch(() => {});
     },
@@ -4028,7 +4048,10 @@ useEffect(() => {
             showError(t("远程剪切暂按复制处理（不删除源文件）"));
           }
         setClipboard(null);
-        if (pasted.length > 0) pendingSelectRef.current = pasted;
+        if (pasted.length > 0) {
+          flashClipboardTip(t("已粘贴"), 900, "paste");
+          pendingSelectRef.current = pasted;
+        }
           refreshSourcePanes();
           refreshPane(pid);
           return;
@@ -4069,6 +4092,8 @@ useEffect(() => {
         }
         setClipboard(null);
         if (pasted.length > 0) {
+          // v0.53 粘贴完成也发中央气泡（与已复制/已剪切同款，此前只有状态栏进度）
+          flashClipboardTip(t("已粘贴"), 900, "paste");
           if (activePane && pid === activePane.id) {
             // 活动窗格：待列表刷新后定位选中（见目录加载 effect 的 pending 消费）
             pendingSelectRef.current = pasted;
@@ -4092,7 +4117,7 @@ useEffect(() => {
         showTransferError(e, localSrcs);
       }
     },
-    [clipboard, activePane, tabs, refreshPane, refreshPanes, listDir, showError, showTransferError, pushOp, isSftpPath, runTransfer, promptConflicts],
+    [clipboard, activePane, tabs, refreshPane, refreshPanes, listDir, showError, showTransferError, pushOp, isSftpPath, runTransfer, promptConflicts, flashClipboardTip],
   );
   doPasteLatestRef.current = doPasteInner;
 
@@ -6839,7 +6864,10 @@ useEffect(() => {
         />
       )}
 
-      {/* v0.14 复制/剪切成功提示：窗内居中，约 1 秒消失；error 变体 = 传输/覆盖失败（红色、停留更久） */}
+      {/* v0.14 复制/剪切成功提示：窗内居中，约 1 秒消失；v0.53 升级 iOS 弹窗卡片——
+          圆角大卡 + 着色圆形图标槽（copy 蓝/cut 琥珀/paste·成功 绿）+ 雅模式丝滑入场
+          （index.css data-toast-card）；error 变体 = 传输/覆盖失败（红系同造型、停留更久）。
+          data-toast/data-variant/文本内容为 e2e 断言依赖，保持不变 */}
       {clipboardTip && (
         <div
           key={clipboardTip.tick}
@@ -6848,15 +6876,22 @@ useEffect(() => {
           className="pointer-events-none fixed inset-0 z-[90] flex items-center justify-center"
         >
           <div
+            data-toast-card=""
             className={cn(
-              "max-w-[70vw] rounded-lg border px-5 py-2.5 text-sm font-medium shadow-xl backdrop-blur-sm",
+              "flex gap-3 rounded-xl border px-5 py-3.5 text-sm font-medium shadow-elevate backdrop-blur-md",
               clipboardTip.variant === "error"
-                ? "flex items-start gap-2 border-destructive/40 bg-destructive/10 text-destructive"
-                : "border-primary/25 bg-background/90 text-foreground",
+                ? "max-w-[70vw] items-start border-destructive/30 bg-destructive/10 text-destructive"
+                : "min-w-56 items-center border-border/60 bg-background/95 text-foreground",
             )}
           >
-            {clipboardTip.variant === "error" && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
-            <span className="break-words whitespace-pre-wrap">{clipboardTip.text}</span>
+            {clipboardTip.variant === "error" ? (
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-destructive/15">
+                <AlertCircle className="h-5 w-5 shrink-0" />
+              </span>
+            ) : (
+              <ToastIconSlot kind={clipboardTip.kind} />
+            )}
+            <span className="break-words py-1 whitespace-pre-wrap">{clipboardTip.text}</span>
           </div>
         </div>
       )}
