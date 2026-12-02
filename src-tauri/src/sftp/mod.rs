@@ -1824,4 +1824,81 @@ mod tests {
             let _ = std::fs::remove_dir_all(&local_src);
         });
     }
+    /// GBK 文件名全链路（本机 sshd）：远端按原始字节注入 GBK 编码的中文文件名，
+    /// list_dir 解码出正确展示名（GB18030），stat/remove/rename 按会话内 raw
+    /// 路径登记用原始字节操作成功。此前 parse_name 走 from_utf8_lossy，GBK 名
+    /// 变成 U+FFFD 串，删除时按 EF BF BD 编码发回 → 「文件不存在」。
+    #[test]
+    fn sftp_gbk_name_list_stat_remove() {
+        if !localhost_sshd_available() {
+            eprintln!("[skip] 本机 sshd 不可用，跳过 GBK 文件名集成用例");
+            return;
+        }
+        let user = std::env::var("USER").unwrap_or_else(|_| "root".into());
+        let cfg = session::ServerConfig {
+            name: "gbk".into(),
+            host: "127.0.0.1".into(),
+            port: 22,
+            user: user.clone(),
+            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            root: None,
+            save_secret: false,
+        };
+        let rt = tokio::runtime::Runtime::new().expect("async runtime");
+        rt.block_on(async {
+            let mut g = match session::SftpSession::connect(&cfg).await {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[skip] SFTP 连接失败（{e}），跳过集成用例");
+                    return;
+                }
+            };
+            let base = format!("/tmp/rdir-gbk-{}", std::process::id());
+            let _ = g.rmdir(&base).await; // 上轮残留（仅空目录）
+            let _ = g.mkdir(&base).await;
+
+            // 按原始字节注入 GBK 编码的中文文件名 + 一个常规 UTF-8 名对照
+            let (gbk, _, had_err) = encoding_rs::GB18030.encode("中文文档.txt");
+            assert!(!had_err);
+            let mut gbk_full = base.clone().into_bytes();
+            gbk_full.push(b'/');
+            gbk_full.extend_from_slice(&gbk);
+            g.touch_raw_for_test(&gbk_full).await.expect("注入 GBK 名文件");
+            g.touch(&format!("{base}/utf8.txt")).await.expect("注入 UTF-8 名文件");
+
+            // 1) list_dir：GBK 名解码为正确展示名（不再是 U+FFFD 串）
+            let entries = g.list_dir(&base).await.expect("列目录");
+            let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+            assert!(names.contains(&"中文文档.txt"), "实际条目: {names:?}");
+            assert!(names.contains(&"utf8.txt"));
+
+            // 2) stat / remove 按展示路径走 raw 登记成功（修复点：此前删除报不存在）
+            let child = format!("{base}/中文文档.txt");
+            let a = g.stat(&child).await.expect("GBK 名 stat");
+            assert_eq!(a.size, 0);
+            g.remove(&child).await.expect("GBK 名删除");
+
+            // 3) 重新注入后走 rename：展示路径 → 新名，同样按原始字节操作
+            g.touch_raw_for_test(&gbk_full).await.expect("再次注入");
+            g.rename(&child, &format!("{base}/改名后.txt"))
+                .await
+                .expect("GBK 名改名");
+            let names: Vec<String> = g
+                .list_dir(&base)
+                .await
+                .expect("列目录")
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            assert!(names.iter().any(|n| n == "改名后.txt"), "实际条目: {names:?}");
+            assert!(!names.iter().any(|n| n == "中文文档.txt"));
+
+            // 清理
+            let _ = g.remove(&format!("{base}/utf8.txt")).await;
+            let _ = g.remove(&format!("{base}/改名后.txt")).await;
+            let _ = g.rmdir(&base).await;
+        });
+    }
 }
+
+

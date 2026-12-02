@@ -124,6 +124,11 @@ impl Buf {
         self.u32(b.len() as u32);
         self.data.extend_from_slice(b);
     }
+    /// 带长度前缀的原始字节串（远程路径可能是 GBK 等非 UTF-8 字节，不能走 str）
+    pub fn bytes(&mut self, b: &[u8]) {
+        self.u32(b.len() as u32);
+        self.data.extend_from_slice(b);
+    }
     pub fn raw(&mut self, b: &[u8]) {
         self.data.extend_from_slice(b);
     }
@@ -166,6 +171,14 @@ impl<'a> Reader<'a> {
         let b = self.take(len)?;
         Ok(String::from_utf8_lossy(b).to_string())
     }
+    /// 原始字节串（不经过 UTF-8 转换）：文件名是任意字节序列——GBK 编码的中文
+    /// 文件名不是合法 UTF-8，`str()` 的 lossy 转换会把坏字节替换成 U+FFFD，
+    /// 之后再用这个串发 REMOVE/RENAME 时编码回 UTF-8 的 EF BF BD，与服务器上
+    /// 的原始字节不符 → 「文件不存在」。文件名必须按字节原样取出、原样发回。
+    pub fn bytes(&mut self) -> Result<Vec<u8>, String> {
+        let len = self.u32()? as usize;
+        Ok(self.take(len)?.to_vec())
+    }
     pub fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }
@@ -198,14 +211,16 @@ pub fn parse_attrs(r: &mut Reader) -> Result<SftpAttrs, String> {
     Ok(a)
 }
 
-/// 解析 NAME 报文（readdir / realpath 结果）
-pub fn parse_name(data: &[u8]) -> Result<Vec<(String, SftpAttrs)>, String> {
+/// 解析 NAME 报文（readdir / realpath 结果）。文件名返回**原始字节**（GBK 等
+/// 非 UTF-8 名不能经过 lossy UTF-8，见 [`Reader::bytes`] 注释）；展示名由调用方
+/// 解码（`session::decode_remote_name`），操作路径由会话内 raw 路径登记还原。
+pub fn parse_name(data: &[u8]) -> Result<Vec<(Vec<u8>, SftpAttrs)>, String> {
     let mut r = Reader::new(data);
     let count = r.u32()? as usize;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
-        let name = r.str()?;
-        let _longname = r.str()?;
+        let name = r.bytes()?;
+        let _longname = r.bytes()?;
         let attrs = parse_attrs(&mut r)?;
         out.push((name, attrs));
     }
@@ -431,7 +446,7 @@ mod tests {
     // ---------- parse_name ----------
 
     #[test]
-    fn name_roundtrip_two_entries() {
+    fn name_roundtrip_two_entries_and_raw_bytes() {
         let mut b = Buf::new();
         b.u32(2); // count
         for name in ["a.txt", "目录"] {
@@ -443,10 +458,29 @@ mod tests {
         }
         let entries = parse_name(&b.data).unwrap();
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].0, "a.txt");
+        assert_eq!(entries[0].0, b"a.txt");
         assert_eq!(entries[0].1.size, 42);
         assert!(!entries[0].1.is_dir);
-        assert_eq!(entries[1].0, "目录");
+        assert_eq!(entries[1].0, "目录".as_bytes());
+    }
+
+    /// GBK 文件名按原始字节解出（不得 lossy 成 U+FFFD）
+    #[test]
+    fn name_gbk_bytes_preserved() {
+        use encoding_rs::GB18030;
+        let gbk_name: Vec<u8> = {
+            let (enc, _, _) = GB18030.encode("测试.txt");
+            enc.into_owned()
+        };
+        let mut b = Buf::new();
+        b.u32(1);
+        b.bytes(&gbk_name);
+        b.str("longname");
+        b.u32(ATTR_SIZE);
+        b.u64(7);
+        let entries = parse_name(&b.data).unwrap();
+        assert_eq!(entries[0].0, gbk_name);
+        assert_eq!(entries[0].1.size, 7);
     }
 
     #[test]
