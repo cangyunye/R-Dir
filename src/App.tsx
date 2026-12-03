@@ -41,6 +41,8 @@ import {
   nfsPluginImport,
   nfsPluginInstallOnline,
   nfsPluginUninstall,
+  pluginsCheckUpdates,
+  type PluginUpdateStatus,
 } from "@/lib/openerApi";
 import type {
   ClipboardState,
@@ -1329,6 +1331,27 @@ useEffect(() => {
       setNfsPluginBusy(false);
     }
   }, [refreshPlugins, showError]);
+  // 插件更新检查（官方 plugin-registry.json 清单 + 逐插件 Release manifest）
+  const [pluginUpdates, setPluginUpdates] = useState<PluginUpdateStatus[] | null>(null);
+  const [checkingPluginUpdates, setCheckingPluginUpdates] = useState(false);
+  const handleCheckPluginUpdates = useCallback(async () => {
+    setCheckingPluginUpdates(true);
+    try {
+      const list = await pluginsCheckUpdates();
+      setPluginUpdates(list);
+      const updatable = list.filter((u) => u.hasUpdate && u.hostOk);
+      if (list.every((u) => u.note)) {
+        // 全部条目都带说明 = 清单/网络整体不可用，按错误提示
+        showError(list[0]?.note ?? t("检查插件更新失败"));
+      } else if (updatable.length === 0 && list.some((u) => u.installed)) {
+        flashClipboardTip(t("插件已是最新版本"), 2000);
+      }
+    } catch (e) {
+      showError(t("检查插件更新失败：{msg}", { msg: String(e) }));
+    } finally {
+      setCheckingPluginUpdates(false);
+    }
+  }, [showError, flashClipboardTip, t]);
   const handleUninstallNfsPlugin = useCallback(async () => {
     const ok = await appConfirm({
       title: t("卸载 NFS 插件"),
@@ -6683,6 +6706,9 @@ useEffect(() => {
         onDeleteThemePack={(id) => void handleDeleteThemePack(id)}
         onImportNfsPlugin={() => void handleImportNfsPlugin()}
         onFetchNfsPlugin={() => void handleFetchNfsPlugin()}
+        onCheckPluginUpdates={() => void handleCheckPluginUpdates()}
+        checkingPluginUpdates={checkingPluginUpdates}
+        pluginUpdates={pluginUpdates}
         onUninstallNfsPlugin={() => void handleUninstallNfsPlugin()}
         nfsPluginBusy={nfsPluginBusy}
         onOpenThemeStudio={() => {

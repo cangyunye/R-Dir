@@ -28,6 +28,7 @@ mod volumes;
 mod nfs_backend;
 #[cfg(feature = "nfs-sidecar")]
 mod nfs_plugin;
+mod plugin_registry;
 #[cfg(feature = "sftp")]
 mod sftp;
 mod smb;
@@ -3657,6 +3658,8 @@ pub fn run() {
         gitinfo::git_status_brief,
         gitinfo::git_branch_list,
         gitinfo::git_checkout_branch,
+        // 插件注册表更新检查（设置 → 插件「检查更新」）
+        plugin_registry::plugins_check_updates,
         // HTTP autoindex 插件（v0.6）
         http_autoindex::http_download_to,
         http_autoindex::cancel_http_download,

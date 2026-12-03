@@ -786,6 +786,28 @@ export async function installTauriMock(page: Page): Promise<void> {
         gitCheckouts.push({ dir: String(a.dir), branch: String(a.branch) });
         return null;
       },
+      // 插件更新检查：默认返回「已安装且无更新」，addInitScript 设 __RDIR_MOCK_PLUGIN_UPDATES__
+      // 可注入 { hasUpdate: true, latest, hostOk, note } 等场景（更新徽标/一键更新回归）
+      plugins_check_updates: () => {
+        const flags = (
+          window as unknown as { __RDIR_MOCK_PLUGIN_UPDATES__?: Record<string, unknown> }
+        ).__RDIR_MOCK_PLUGIN_UPDATES__;
+        return [
+          {
+            id: "nfs",
+            name: "NFS 网络磁盘",
+            description: "",
+            kind: "nfs",
+            installed: true,
+            current: "0.40.0",
+            latest: "0.40.0",
+            hasUpdate: false,
+            hostOk: true,
+            note: null,
+            ...(flags ?? {}),
+          },
+        ];
+      },
       // v0.40 NFS 伴生进程插件安装链路（默认未安装态；面板三态回归用）
       nfs_plugin_status: () => ({
         source: "external",

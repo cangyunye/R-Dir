@@ -20,6 +20,7 @@ import {
   Wrench,
   Puzzle,
   RotateCcw,
+  RefreshCw,
   Settings,
   Share2,
   Sun,
@@ -45,7 +46,7 @@ import type { ThemeMode } from "@/lib/types";
 import { themeSwatch, type ThemeLoadError, type ThemePack } from "@/lib/themePacks";
 import { quickInitials, quickTileColor } from "@/components/EntryContextMenu";
 import type { QuickToolItem, EditorCandidate } from "@/lib/openerApi";
-import type { OpenerItem, PluginInfo } from "@/lib/openerApi";
+import type { OpenerItem, PluginInfo, PluginUpdateStatus } from "@/lib/openerApi";
 import { normalizeExts } from "@/lib/openers";
 import { formatSize } from "@/lib/format";
 import { remoteTempInfo, type RemoteTempInfo } from "@/lib/api";
@@ -552,6 +553,9 @@ export function SettingsDialog({
   onFetchNfsPlugin,
   onUninstallNfsPlugin,
   nfsPluginBusy,
+  onCheckPluginUpdates,
+  checkingPluginUpdates,
+  pluginUpdates,
   uiFontSize,
   onUiFontChange,
   uiFontFamily,
@@ -616,6 +620,10 @@ export function SettingsDialog({
   onFetchNfsPlugin?: () => void;
   onUninstallNfsPlugin?: () => void;
   nfsPluginBusy?: boolean;
+  /** 插件更新检查（官方 plugin-registry.json 清单 + 逐插件 Release manifest） */
+  onCheckPluginUpdates?: () => void;
+  checkingPluginUpdates?: boolean;
+  pluginUpdates?: PluginUpdateStatus[] | null;
   /** v0.8 界面字体大小（10–18，默认 13，作用于整个界面） */
   uiFontSize: number;
   onUiFontChange: (n: number) => void;
@@ -1942,7 +1950,18 @@ export function SettingsDialog({
               className="scroll-mt-3 mb-6"
             >
                 <div>
-                  <div className="sec-t mb-1.5 text-[11px] font-medium text-muted-foreground">{t("插件")}</div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="sec-t text-[11px] font-medium text-muted-foreground">{t("插件")}</div>
+                    <button
+                      type="button"
+                      disabled={checkingPluginUpdates}
+                      onClick={() => onCheckPluginUpdates?.()}
+                      className="flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw className={cn("h-3 w-3", checkingPluginUpdates && "animate-spin")} />
+                      {checkingPluginUpdates ? t("检查中…") : t("检查更新")}
+                    </button>
+                  </div>
                   <p className="mb-2.5 text-[11px] text-muted-foreground">
                     {t("内置插件按统一契约登记（协议前缀 + 操作集 + 启用开关）。禁用后对应入口隐藏、路由拒绝；未来外置插件（如 http-autoindex）沿用同一注册表接入。")}
                   </p>
@@ -1968,6 +1987,30 @@ export function SettingsDialog({
                                   {t("未安装")}
                                 </span>
                               )}
+                              {(() => {
+                                // 插件更新检查结果徽标（设置 → 插件 →「检查更新」后出现）
+                                const upd = pluginUpdates?.find((u) => u.id === p.id);
+                                if (!upd) return null;
+                                if (upd.hasUpdate && upd.hostOk)
+                                  return (
+                                    <span className="shrink-0 rounded-sm bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
+                                      {t("可更新 v{cur} → v{latest}", { cur: upd.current ?? "?", latest: upd.latest ?? "?" })}
+                                    </span>
+                                  );
+                                if (!upd.installed && upd.latest && upd.hostOk)
+                                  return (
+                                    <span className="shrink-0 rounded-sm bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
+                                      {t("可安装 v{latest}", { latest: upd.latest })}
+                                    </span>
+                                  );
+                                if (upd.latest && !upd.hostOk)
+                                  return (
+                                    <span className="shrink-0 rounded-sm bg-amber-500/15 px-1 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                                      {t("需升级应用到 v{latest}", { latest: upd.latest })}
+                                    </span>
+                                  );
+                                return null;
+                              })()}
                               {p.configurable && (
                                 <span className="shrink-0 rounded-sm bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
                                   {t("可配置")}
@@ -1996,6 +2039,22 @@ export function SettingsDialog({
                               </div>
                             ) : (
                               <div className="flex shrink-0 items-center gap-2">
+                                {p.source === "external" &&
+                                  (() => {
+                                    // 一键更新：复用该通道的在线安装链（nfs = install_online，latest 覆盖装）
+                                    const upd = pluginUpdates?.find((u) => u.id === p.id);
+                                    if (!(upd?.hasUpdate && upd.hostOk)) return null;
+                                    return upd.kind === "nfs" ? (
+                                      <button
+                                        type="button"
+                                        disabled={nfsPluginBusy}
+                                        onClick={() => onFetchNfsPlugin?.()}
+                                        className="cursor-pointer text-[11px] text-primary transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                                      >
+                                        {nfsPluginBusy ? t("更新中…") : t("更新")}
+                                      </button>
+                                    ) : null;
+                                  })()}
                                 {p.source === "external" && (
                                   <button
                                     type="button"
@@ -2019,6 +2078,13 @@ export function SettingsDialog({
                             )}
                           </div>
                           <div className="mt-1 text-[11px] text-muted-foreground">{t(p.description)}</div>
+                          {(() => {
+                            // 更新检查的非致命说明（离线/限流/平台无构建）——后端拼装中文详情，直接展示
+                            const upd = pluginUpdates?.find((u) => u.id === p.id);
+                            return upd?.note ? (
+                              <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">{upd.note}</div>
+                            ) : null;
+                          })()}
                           {p.id === "nfs" && p.source === "external" && (
                             <div className="mt-1 text-[11px] text-muted-foreground/80">
                               {p.installed

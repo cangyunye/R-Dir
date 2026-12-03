@@ -178,6 +178,30 @@ export const nfsPluginInstallOnline = () =>
 export const nfsPluginUninstall = () =>
   invoke<NfsPluginStatus>("nfs_plugin_uninstall");
 
+/** 注册表插件更新状态（plugins_check_updates 返回；设置 → 插件「检查更新」） */
+export interface PluginUpdateStatus {
+  id: string;
+  name: string;
+  description: string;
+  /** 安装通道（当前仅 "nfs"；未知通道只展示不可按） */
+  kind: string;
+  installed: boolean;
+  /** 本地已装版本 */
+  current: string | null;
+  /** 远端最新版本（Release 检索失败时为 null） */
+  latest: string | null;
+  /** latest > current */
+  hasUpdate: boolean;
+  /** latest 满足宿主最低版本要求（false = 需先升级 R-Dir 本体） */
+  hostOk: boolean;
+  /** 平台资产缺失 / 检查失败等非致命说明 */
+  note: string | null;
+}
+
+/** 检查注册表插件更新（官方 plugin-registry.json 清单 + 逐插件 Release manifest） */
+export const pluginsCheckUpdates = () =>
+  invoke<PluginUpdateStatus[]>("plugins_check_updates");
+
 /** HTTP autoindex：下载文件到本地目录（流式 + 进度条），返回实际路径 */
 export const cancelHttpDownload = (url: string) =>
   invoke("cancel_http_download", { url });

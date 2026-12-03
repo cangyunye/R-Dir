@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 pub const NFS_PLUGIN_ID: &str = "nfs";
 
 /// 插件安装根下的子目录名（app_config_dir()/plugins/nfs/）
-const DIR_NAME: &str = "nfs";
+pub(crate) const DIR_NAME: &str = "nfs";
 const INSTALL_FILE: &str = "install.json";
 
 // ==================== 数据结构 ====================
@@ -96,7 +96,7 @@ pub fn current_target() -> &'static str {
 }
 
 /// 版本号比较：a < b → true（仅支持数字三段式，开发版本口径足够）
-fn version_lt(a: &str, b: &str) -> bool {
+pub(crate) fn version_lt(a: &str, b: &str) -> bool {
     let parse = |s: &str| -> Vec<u64> {
         s.split('.')
             .map(|p| p.parse::<u64>().unwrap_or(0))
@@ -120,7 +120,12 @@ fn version_lt(a: &str, b: &str) -> bool {
 #[cfg_attr(feature = "nfs", allow(dead_code))]
 pub fn installed_info(app: &tauri::AppHandle) -> Option<InstalledInfo> {
     let dir = plugin_dir(app).ok()?;
-    let text = std::fs::read_to_string(dir.join(INSTALL_FILE)).ok()?;
+    installed_info_in(&dir)
+}
+
+/// 按配置目录读安装信息（GUI 与 web 桥共用；web 桥无 AppHandle）
+pub(crate) fn installed_info_in(plugin_dir: &std::path::Path) -> Option<InstalledInfo> {
+    let text = std::fs::read_to_string(plugin_dir.join(INSTALL_FILE)).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -322,42 +327,42 @@ pub fn uninstall(app: &tauri::AppHandle) -> Result<(), String> {
 /// CI 各平台 job 直接上传自己的清单，无需跨 job 合并）
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReleaseManifest {
-    version: String,
+pub(crate) struct ReleaseManifest {
+    pub(crate) version: String,
     #[serde(default)]
-    protocol_version: u32,
+    pub(crate) protocol_version: u32,
     #[serde(default)]
-    min_host_version: String,
-    target: String,
+    pub(crate) min_host_version: String,
+    pub(crate) target: String,
     /// 本平台的 .rdplugin 资产文件名
-    file: String,
+    pub(crate) file: String,
     /// 整包 sha256（hex 小写；来源独立于插件包本体，防篡改）
-    sha256: String,
+    pub(crate) sha256: String,
 }
 
 const RELEASE_API: &str = "https://api.github.com/repos/cangyunye/R-Dir/releases/latest";
-const USER_AGENT: &str = concat!("R-Dir/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("R-Dir/", env!("CARGO_PKG_VERSION"));
 
 /// HTTP 客户端：连接 15s 超时（GitHub 直连不可达时快速失败，不无限挂起）。
 /// 整体超时按请求覆盖：小 JSON 30s / 插件包 300s（国内直连 objects.githubusercontent.com
 /// 可能被限速到 KB/s 级）。命令本身在 spawn_blocking 执行，不阻塞 UI 主线程。
-fn http_agent() -> ureq::Agent {
+pub(crate) fn http_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(15))
         .build()
 }
 
-const HTTP_TIMEOUT_JSON: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const HTTP_TIMEOUT_JSON: std::time::Duration = std::time::Duration::from_secs(30);
 const HTTP_TIMEOUT_PACKAGE: std::time::Duration = std::time::Duration::from_secs(300);
 
-fn net_err_hint(e: ureq::Error) -> String {
+pub(crate) fn net_err_hint(e: ureq::Error) -> String {
     format!(
         "{e}（GitHub 直连可能不可达：请检查网络/代理后重试，或从 Release 页下载 .rdplugin 手动导入）"
     )
 }
 
 /// GET + JSON 解析（ureq 未启用 json feature，统一走字节读取 + serde）
-fn http_get_json<T: serde::de::DeserializeOwned>(
+pub(crate) fn http_get_json<T: serde::de::DeserializeOwned>(
     agent: &ureq::Agent,
     url: &str,
     what: &str,

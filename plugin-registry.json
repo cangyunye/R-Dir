@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "nfs",
+      "name": "NFS 网络磁盘",
+      "description": "连接 NFS 服务器浏览网络共享（伴生进程插件，独立于应用更新）",
+      "repo": "cangyunye/R-Dir",
+      "kind": "nfs"
+    }
+  ]
+}

@@ -370,6 +370,16 @@ async fn c_git_checkout_branch(ctx: &WebCtx, args: &Value) -> Result<Value, Stri
         .map(|_| Value::Null)
 }
 
+/// 镜像 lib.rs plugins_check_updates（纯网络读 + 本地 install.json 读 → @ read；
+/// 实际安装动作仍走 NFS 伴生插件族豁免清单，web 不提供）
+async fn c_plugins_check_updates(ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
+    let config_dir = ctx.config_dir.clone();
+    tokio::task::spawn_blocking(move || crate::plugin_registry::check_updates_in(&config_dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
 async fn c_thumb_get(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     let size: u32 = arg(args, "size")?;
@@ -1249,6 +1259,7 @@ web_commands! {
     "icon_positions_save" => c_icon_positions_save @ read,
     "themes_list" => c_themes_list @ read,
     "list_plugins" => c_list_plugins @ read,
+    "plugins_check_updates" => c_plugins_check_updates @ read,
     "git_status_brief" => c_git_status_brief @ read,
     "git_branch_list" => c_git_branch_list @ read,
     "thumb_get" => c_thumb_get @ read,
