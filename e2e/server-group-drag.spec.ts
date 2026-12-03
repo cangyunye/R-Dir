@@ -112,7 +112,8 @@ test.describe("侧栏服务器拖拽换组（Windows 指针链）", () => {
     await page.keyboard.press("Escape");
 
     await expect(row).toHaveCSS("opacity", "1");
-    await expect(header).not.toHaveClass(/ring-primary\/40/);
+    // 锚定词界：分组头常驻 focus-visible:ring-primary/40（v0.53 键盘可达）不算拖拽高亮残留
+    await expect(header).not.toHaveClass(/(^|\s)ring-primary\/40(\s|$)/);
     await expect(groupHeader(page, "默认")).toContainText("1");
     expect((await mockState(page)).sftpSetGroup).toEqual([]);
 

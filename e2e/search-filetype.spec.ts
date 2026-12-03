@@ -98,10 +98,11 @@ test.describe("搜索类型过滤（feat/search-filetype）", () => {
     await expect(page.locator(IDX_CHIP)).toHaveAttribute("aria-pressed", "true");
     await page.getByPlaceholder("全盘索引检索（输入文件名片段，瞬时返回）…").click();
     await page.keyboard.type("png");
-    await expect(page.locator("[data-search-path]")).toHaveCount(3);
+    // v0.52.1 名称展示夹具新增 /mock/longnames/photo.png：全盘口径 png 共 4
+    await expect(page.locator("[data-search-path]")).toHaveCount(4);
     await pickType(page, "图片");
     await expect(page.locator(TYPE_CHIP)).toHaveText("类型：图片");
-    await expect(page.locator("[data-search-path]")).toHaveCount(3);
+    await expect(page.locator("[data-search-path]")).toHaveCount(4);
     await expect(page.locator('[data-search-path="/mock/home/photo.png"]')).toBeVisible();
     // 文件夹过滤为空；全盘索引中状态行带类型标注
     await pickType(page, "文件夹");
