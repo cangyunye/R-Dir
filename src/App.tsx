@@ -140,6 +140,9 @@ import {
   extractArchive,
   launchPathsTake,
   createShortcuts,
+  gitStatusBrief,
+  gitCheckoutBranch,
+  type GitBrief,
 } from "@/lib/api";
 import { isArchiveExt } from "@/lib/filekind";
 import { ConnectDialog } from "@/components/ConnectDialog";
@@ -1199,6 +1202,79 @@ useEffect(() => {
       .then(setGitTools)
       .catch(() => setGitTools([]));
   }, []);
+  // Git 集成（内置插件 "git"）：活动窗格目录的分支简报 → 状态栏芯片。
+  // 跟随目录加载/刷新（refreshKey bump 必重取，脏数/领先落后随之更新）；
+  // 非仓库 / 远端路径 / 插件停用 → null（芯片隐藏）。
+  const [gitBrief, setGitBrief] = useState<GitBrief | null>(null);
+  const pluginGit = plugins?.find((p) => p.id === "git")?.enabled ?? true;
+  const activePanePath = activePane?.path ?? null;
+  const activePaneRefreshKey = activePane?.refreshKey ?? 0;
+  useEffect(() => {
+    if (!pluginGit || !activePanePath || isSftpPath(activePanePath) || isNfsPath(activePanePath) || isHttpPath(activePanePath)) {
+      setGitBrief(null);
+      return;
+    }
+    let alive = true;
+    gitStatusBrief(activePanePath)
+      .then((b) => {
+        if (alive) setGitBrief(b);
+      })
+      .catch(() => {
+        if (alive) setGitBrief(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pluginGit, activePanePath, activePaneRefreshKey]);
+  /** 切换分支（右键「Git 分支」组）：脏工作树先确认（改动会尝试带入目标分支，
+   *  冲突由 git 自身安全中止），成功后刷新浏览该目录的窗格 + 中央轻提示；
+   *  refreshKey bump 顺带重取分支简报，芯片即时反映新分支。 */
+  const handleGitCheckout = useCallback(
+    async (dir: string, branch: string) => {
+      try {
+        const brief = await gitStatusBrief(dir).catch(() => null);
+        if (brief && brief.dirty > 0) {
+          const ok = await appConfirm({
+            title: t("切换分支"),
+            message: t(
+              "当前目录有 {n} 处未提交修改。切换分支会尝试将其带入「{branch}」；如有冲突将安全中止。",
+              { n: brief.dirty, branch },
+            ),
+            confirmLabel: t("切换"),
+            danger: true,
+          });
+          if (!ok) return;
+        }
+        await gitCheckoutBranch(dir, branch);
+        // checkout 作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」
+        // 的窗格（refreshKey bump 顺带重取分支简报）。不做物理路径规范化——
+        // macOS /tmp→/private/tmp 等符号链接会让 rev-parse 的根与窗格逻辑路径
+        // 对不上；祖先/后代关系在逻辑路径上就成立，其余位置由 fs_watch 兜底。
+        const norm = (p: string) => p.replace(/\/+$/, "");
+        const d = norm(dir);
+        setTabs((ts) =>
+          ts.map((tab) => {
+            let changed = false;
+            const panes = { ...tab.panes };
+            for (const [id, pane] of Object.entries(panes)) {
+              const pp = norm(pane.path);
+              const related =
+                pp === d || pp.startsWith(`${d}/`) || d.startsWith(`${pp}/`);
+              if (related) {
+                panes[Number(id)] = { ...pane, refreshKey: pane.refreshKey + 1 };
+                changed = true;
+              }
+            }
+            return changed ? { ...tab, panes } : tab;
+          }),
+        );
+        flashClipboardTip(t("已切换到 {branch}", { branch }), 2000);
+      } catch (e) {
+        showError(String(e));
+      }
+    },
+    [appConfirm, t, setTabs, flashClipboardTip, showError],
+  );
   // v0.29.0 常用工具条：清单 + 本机编辑器检测建议（设置页改动后经 refreshQuickTools 刷新）
   const [quickTools, setQuickTools] = useState<QuickToolItem[]>([]);
   const [editorSugs, setEditorSugs] = useState<EditorCandidate[]>([]);
@@ -5940,6 +6016,8 @@ useEffect(() => {
     shells,
     vscodeDetected: vscodeOk,
     gitTools,
+    pluginGit,
+    onGitCheckout: handleGitCheckout,
     pluginOpener: plugins?.find((p) => p.id === "opener")?.enabled ?? true,
     pluginTerminal: plugins?.find((p) => p.id === "terminal")?.enabled ?? true,
     onOpenWith: handleOpenWith,
@@ -6047,6 +6125,7 @@ useEffect(() => {
     handleOpenTerminal,
     handleOpenVscode,
     handleOpenGitTool,
+    handleGitCheckout,
     quickTools,
     openQuickToolsSettings,
     handleAddCustomOpener,
@@ -6545,6 +6624,16 @@ useEffect(() => {
             : undefined
         }
         baseHint={compareBaseHint}
+        git={
+          pluginGit && gitBrief
+            ? {
+                branch: gitBrief.branch,
+                dirty: gitBrief.dirty,
+                ahead: gitBrief.ahead,
+                behind: gitBrief.behind,
+              }
+            : undefined
+        }
       />
 
       <ShareDialog

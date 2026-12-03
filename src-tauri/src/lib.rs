@@ -9,6 +9,7 @@ mod find;
 mod fs_ops;
 mod fs_watch;
 mod fslock;
+mod gitinfo;
 mod iconpos;
 #[cfg(feature = "index")]
 mod indexer;
@@ -3652,6 +3653,10 @@ pub fn run() {
         // 插件注册表（v0.5）
         list_plugins,
         set_plugin_enabled,
+        // Git 集成插件（分支芯片 + 目录右键查看/切换分支）
+        gitinfo::git_status_brief,
+        gitinfo::git_branch_list,
+        gitinfo::git_checkout_branch,
         // HTTP autoindex 插件（v0.6）
         http_autoindex::http_download_to,
         http_autoindex::cancel_http_download,

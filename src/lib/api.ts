@@ -90,6 +90,38 @@ export const statPath = (path: string) => invoke<string>("stat_path", { path });
 export const statPaths = (paths: string[]) =>
   invoke<string[]>("stat_paths", { paths });
 
+// ---- Git 集成插件（状态栏分支芯片 + 目录右键查看/切换分支） ----
+
+/** 目录 git 状态简报（非仓库返回 null，UI 据此隐藏入口） */
+export interface GitBrief {
+  /** 仓库工作树根目录（worktree/子模块下也给出正确根） */
+  repo_root: string;
+  /** 当前分支名；游离 HEAD 时为 "HEAD" */
+  branch: string;
+  /** 上游分支（origin/main）；无上游为 null */
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** 未提交/未跟踪改动条数 */
+  dirty: number;
+}
+
+export const gitStatusBrief = (dir: string) =>
+  invoke<GitBrief | null>("git_status_brief", { dir });
+
+/** 本地分支（不含远程跟踪分支；current = HEAD 所在分支） */
+export interface GitBranchItem {
+  name: string;
+  current: boolean;
+}
+
+export const gitBranchList = (dir: string) =>
+  invoke<GitBranchItem[]>("git_branch_list", { dir });
+
+export const gitCheckoutBranch = (dir: string, branch: string) =>
+  invoke<void>("git_checkout_branch", { dir, branch });
+
+
 /** 复制条目到目标目录；返回实际创建路径列表（冲突自动改名，供撤销记录） */
 export const copyEntries = async (paths: string[], dest: string) => {
   const created = await invoke<string[]>("copy_entries", { paths, dest });

@@ -1,4 +1,4 @@
-import { AlertCircle, Crosshair, FolderOpen, Layers, Loader2, X , Share2 } from "lucide-react";
+import { AlertCircle, Crosshair, FolderOpen, GitBranch, Layers, Loader2, X , Share2 } from "lucide-react";
 import { formatSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -41,6 +41,7 @@ export function StatusBar({
   syncDiff,
   compareBase,
   baseHint,
+  git,
 }: {
   path: string;
   total: number;
@@ -67,6 +68,13 @@ export function StatusBar({
   };
   /** v0.19 设/清基准的瞬时提示（右下角，App 侧定时清除） */
   baseHint?: string | null;
+  /** Git 集成：当前目录分支芯片（非 git 仓库 / 插件停用时不传） */
+  git?: {
+    branch: string;
+    dirty: number;
+    ahead: number;
+    behind: number;
+  };
 }) {
   const pct =
     transfer && transfer.fileTotal > 0
@@ -151,6 +159,31 @@ export function StatusBar({
               >
                 <X className="h-3 w-3" />
               </button>
+            </span>
+          )}
+          {git && (
+            <span
+              className="flex items-center gap-1 rounded border px-1.5 py-0.5"
+              title={
+                git.dirty > 0 || git.ahead > 0 || git.behind > 0
+                  ? [
+                      t("Git 分支：{branch}", { branch: git.branch }),
+                      git.dirty > 0 ? t("未提交修改 {n} 处", { n: git.dirty }) : null,
+                      git.ahead > 0 ? t("领先上游 {n} 个提交", { n: git.ahead }) : null,
+                      git.behind > 0 ? t("落后上游 {n} 个提交", { n: git.behind }) : null,
+                    ]
+                      .filter(Boolean)
+                      .join("\n")
+                  : t("Git 分支：{branch}", { branch: git.branch })
+              }
+            >
+              <GitBranch className="h-3 w-3 shrink-0" />
+              <span className="max-w-32 truncate">{git.branch}</span>
+              {git.dirty > 0 && (
+                <span className="shrink-0 text-amber-600" aria-label={t("未提交修改 {n} 处", { n: git.dirty })}>
+                  ●{git.dirty}
+                </span>
+              )}
             </span>
           )}
           {syncDiff && <SyncDiffStatusBar summary={syncDiff.summary} onOpen={syncDiff.onOpen} />}

@@ -438,6 +438,7 @@ export const DEFAULT_MENU_CONFIG: Record<string, boolean> = {
   openWith: true, // 打开方式
   terminal: true, // 在此处打开终端
   git: true, // Git 打开
+  gitOps: true, // Git 分支（查看/切换）
   share: true, // 分享此目录
   compress: true, // 压缩为
   extract: true, // 解压

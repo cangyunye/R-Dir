@@ -121,6 +121,8 @@ export function FileList({
   shells,
   vscodeDetected,
   gitTools,
+  pluginGit,
+  onGitCheckout,
   quickTools,
   onOpenWith,
   onOpenTerminal,
@@ -223,6 +225,10 @@ export function FileList({
   /** v0.29.0 右键「用 VSCode 打开」（文件/目录均可；未探测到置灰） */
   vscodeDetected: boolean;
   gitTools: GitToolItem[];
+  /** Git 集成插件开关（「Git 分支」组显隐） */
+  pluginGit: boolean;
+  /** 切换分支（App：脏工作树确认 → checkout → 刷新窗格） */
+  onGitCheckout: (dir: string, branch: string) => void;
   /** v0.29.0 常用工具条（菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
@@ -1184,6 +1190,8 @@ export function FileList({
                 shells={shells}
                 vscodeDetected={vscodeDetected}
                 gitTools={gitTools}
+                pluginGit={pluginGit}
+                onGitCheckout={onGitCheckout}
                 quickTools={quickTools}
                 onOpenVscode={onOpenVscode}
                 onOpenGitTool={onOpenGitTool}
@@ -1285,6 +1293,8 @@ export function FileList({
             gitBash={gitBash}
             onOpenTerminal={onOpenTerminal}
             onOpenGitTool={onOpenGitTool}
+            pluginGit={pluginGit}
+            onGitCheckout={onGitCheckout}
             expandedMenu={expandedMenu}
             onToggleGroup={toggleMenuGroup}
             onNewFolder={onNewFolder}

@@ -99,6 +99,8 @@ export function FileTreeList({
   shells,
   vscodeDetected,
   gitTools,
+  pluginGit,
+  onGitCheckout,
   quickTools,
   onOpenWith,
   onOpenTerminal,
@@ -194,6 +196,8 @@ export function FileTreeList({
   shells: import("@/lib/openerApi").ShellItem[];
   vscodeDetected: boolean;
   gitTools: import("@/lib/openerApi").GitToolItem[];
+  pluginGit: boolean;
+  onGitCheckout: (dir: string, branch: string) => void;
   quickTools: import("@/lib/openerApi").QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
@@ -991,6 +995,8 @@ export function FileTreeList({
                           shells={shells}
                           vscodeDetected={vscodeDetected}
                           gitTools={gitTools}
+                          pluginGit={pluginGit}
+                          onGitCheckout={onGitCheckout}
                           quickTools={quickTools}
                           onOpenVscode={onOpenVscode}
                           onOpenGitTool={onOpenGitTool}
@@ -1080,6 +1086,8 @@ export function FileTreeList({
             gitBash={gitBash}
             onOpenTerminal={onOpenTerminal}
             onOpenGitTool={onOpenGitTool}
+            pluginGit={pluginGit}
+            onGitCheckout={onGitCheckout}
             expandedMenu={expandedMenu}
             onToggleGroup={toggleMenuGroup}
             onNewFolder={onNewFolder}

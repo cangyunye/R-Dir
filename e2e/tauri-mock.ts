@@ -768,6 +768,7 @@ export async function installTauriMock(page: Page): Promise<void> {
           { id: "opener", name: "打开方式", description: "", protocols: [], operations: ["open_with"] },
           { id: "terminal", name: "终端", description: "", protocols: [], operations: ["open_terminal"] },
           { id: "cmdrun", name: "地址栏命令", description: "", protocols: [], operations: ["run"] },
+          { id: "git", name: "Git 集成", description: "", protocols: [], operations: ["status", "branch"] },
           { id: "index-search", name: "全盘索引搜索", description: "", protocols: [], operations: ["search"] },
         ].map((p) => ({
           ...p,
@@ -777,6 +778,13 @@ export async function installTauriMock(page: Page): Promise<void> {
           configurable: false,
           installed: true,
         }));
+      },
+      // Git 集成命令：mock 路径不是真实仓库 → 无芯片无分支（checkout 记录调用供断言）
+      git_status_brief: () => null,
+      git_branch_list: () => [],
+      git_checkout_branch: (a: Record<string, unknown>) => {
+        gitCheckouts.push({ dir: String(a.dir), branch: String(a.branch) });
+        return null;
       },
       // v0.40 NFS 伴生进程插件安装链路（默认未安装态；面板三态回归用）
       nfs_plugin_status: () => ({
@@ -1174,6 +1182,8 @@ export async function installTauriMock(page: Page): Promise<void> {
     const relays: { src: string; destDir: string; name: string; localDir: string | null }[] = [];
     /** v0.31 服务器分组整理与连接调用记录（断言「保存」不连接） */
     const sftpSetGroup: { ids: string[]; group: string }[] = [];
+    /** git_checkout_branch 调用记录（分支切换 e2e 断言用） */
+    const gitCheckouts: { dir: string; branch: string }[] = [];
     const sftpConnects: string[] = [];
     /** v0.53 建连可取消回归：每次 sftp_connect 的 (服务器 id, requestId) 与取消调用记录 */
     const sftpConnectRequests: { id: string; requestId: string | null }[] = [];

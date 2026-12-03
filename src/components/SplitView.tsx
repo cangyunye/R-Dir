@@ -76,6 +76,10 @@ export interface PaneHandlers {
   /** v0.29.0 右键「Git 打开」折叠组（目录） */
   gitTools: GitToolItem[];
   onOpenGitTool: (toolId: string, path: string) => void;
+  /** Git 集成插件开关（「Git 分支」组显隐） */
+  pluginGit: boolean;
+  /** 切换分支（App：脏工作树确认 → checkout → 刷新窗格） */
+  onGitCheckout: (dir: string, branch: string) => void;
   /** v0.29.0 常用工具条（右键菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenQuickTool: (id: string, path: string) => void;
@@ -602,6 +606,8 @@ const PaneView = memo(function PaneView({
         shells={h.shells}
         vscodeDetected={h.vscodeDetected}
         gitTools={h.gitTools}
+        pluginGit={h.pluginGit}
+        onGitCheckout={h.onGitCheckout}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
@@ -691,6 +697,8 @@ const PaneView = memo(function PaneView({
         shells={h.shells}
         vscodeDetected={h.vscodeDetected}
         gitTools={h.gitTools}
+        pluginGit={h.pluginGit}
+        onGitCheckout={h.onGitCheckout}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
@@ -811,6 +819,8 @@ const PaneView = memo(function PaneView({
             shells={h.shells}
             vscodeDetected={h.vscodeDetected}
             gitTools={h.gitTools}
+        pluginGit={h.pluginGit}
+        onGitCheckout={h.onGitCheckout}
             quickTools={h.quickTools}
             onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
             onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}

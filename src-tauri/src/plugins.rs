@@ -207,6 +207,18 @@ pub fn builtin_plugins(enabled_map: &HashMap<String, bool>, nfs_installed: bool)
         configurable: false,
         installed: true,
     });
+    v.push(PluginInfo {
+        id: "git".into(),
+        name: "Git 集成".into(),
+        description: "本地 git 仓库在状态栏显示当前分支与改动数，目录右键查看/切换分支".into(),
+        version: "0.1".into(),
+        source: "builtin".into(),
+        protocols: vec![],
+        operations: vec!["status".into(), "branch".into()],
+        enabled: enabled("git"),
+        configurable: false,
+        installed: true,
+    });
     // 全盘索引插件（feature = "index" 门控）：未编译该 feature 的构建不出现在
     // 插件清单（前端面板无从启用，index_* 命令桩返回 INDEX_DISABLED）
     #[cfg(feature = "index")]

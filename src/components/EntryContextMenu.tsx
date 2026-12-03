@@ -53,8 +53,9 @@ import {
 } from "@/components/ui/context-menu";
 import { MenuGroup } from "@/components/MenuGroup";
 import { cn } from "@/lib/utils";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/LanguageProvider";
+import { gitBranchList, gitStatusBrief, type GitBranchItem } from "@/lib/api";
 import type { RenameState } from "@/components/FileList";
 
 // ───────────────── v0.29.0 常用工具条 ─────────────────
@@ -138,6 +139,104 @@ export function quickStripVisible(pluginOpener: boolean, path: string): boolean 
   return pluginOpener && !isSftpPath(path) && !isNfsPath(path) && !isHttpPath(path);
 }
 
+/** 本地路径判定（git 探测/分支切换仅对本地目录有意义；sftp/nfs/http 不做） */
+function isLocalPath(path: string): boolean {
+  return !isSftpPath(path) && !isNfsPath(path) && !isHttpPath(path);
+}
+
+/** 「Git 分支」组的分支列表体：MenuGroup 展开才挂载 → 挂载即拉取（懒加载）。
+ *  当前分支置灰打勾；点击其余分支交给 onPick（App 侧确认脏工作树 → checkout）。 */
+function GitBranchItems({ dir, onPick }: { dir: string; onPick: (dir: string, branch: string) => void }) {
+  const t = useT();
+  const [branches, setBranches] = useState<GitBranchItem[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setBranches(null);
+    setFailed(false);
+    gitBranchList(dir)
+      .then((b) => {
+        if (alive) setBranches(b);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [dir]);
+  if (failed) return <ContextMenuItem disabled>{t("读取分支失败")}</ContextMenuItem>;
+  if (!branches) return <ContextMenuItem disabled>{t("读取中…")}</ContextMenuItem>;
+  if (branches.length === 0) return <ContextMenuItem disabled>{t("没有本地分支")}</ContextMenuItem>;
+  return (
+    <>
+      {branches.map((b) => (
+        <ContextMenuItem
+          key={b.name}
+          disabled={b.current}
+          onClick={() => onPick(dir, b.name)}
+        >
+          {b.current ? (
+            <Check className="mr-2 h-4 w-4 text-primary" />
+          ) : (
+            // 占位对齐：与当前分支的勾图标同宽，名称列纵向对齐
+            <span className="mr-2 inline-block h-4 w-4" />
+          )}
+          <span className="flex-1 truncate" title={b.name}>
+            {b.name}
+          </span>
+        </ContextMenuItem>
+      ))}
+    </>
+  );
+}
+
+/** 「Git 分支」折叠组：菜单挂载即探测仓库（目录右键一次 git status，秒级内），
+ *  非仓库显示禁用项；是仓库则展开时拉取分支列表。折叠组收起即卸载（MenuGroup），
+ *  每次展开重新拉取——checkout 后再次打开自然是新状态。 */
+function GitBranchGroup({
+  dir,
+  expanded,
+  onToggle,
+  onCheckout,
+}: {
+  dir: string;
+  expanded: boolean;
+  onToggle: (id: string) => void;
+  onCheckout: (dir: string, branch: string) => void;
+}) {
+  const t = useT();
+  // null = 探测中；false = 非 git 仓库
+  const [isRepo, setIsRepo] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setIsRepo(null);
+    gitStatusBrief(dir)
+      .then((b) => {
+        if (alive) setIsRepo(!!b);
+      })
+      .catch(() => {
+        if (alive) setIsRepo(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [dir]);
+  return (
+    <MenuGroup
+      id="gitOps"
+      label={t("Git 分支")}
+      icon={<GitBranch className="mr-2 h-4 w-4" />}
+      expanded={expanded}
+      onToggle={onToggle}
+    >
+      {isRepo === null && <ContextMenuItem disabled>{t("读取中…")}</ContextMenuItem>}
+      {isRepo === false && <ContextMenuItem disabled>{t("不是 Git 仓库")}</ContextMenuItem>}
+      {isRepo === true && <GitBranchItems dir={dir} onPick={onCheckout} />}
+    </MenuGroup>
+  );
+}
+
 export interface EntryMenuProps {
   entry: FileEntry;
   /** 携带的操作目标（已选中 = 全部选中项，否则 = 单条目） */
@@ -158,6 +257,10 @@ export interface EntryMenuProps {
   /** v0.29.0 右键「Git 打开」折叠组（仅目录） */
   gitTools: GitToolItem[];
   onOpenGitTool: (toolId: string, path: string) => void;
+  /** Git 集成插件开关（停用 = 不出「Git 分支」组；探测/切换由 App 侧处理） */
+  pluginGit: boolean;
+  /** 切换分支（App：脏工作树确认 → git checkout → 刷新窗格 + 轻提示） */
+  onGitCheckout: (dir: string, branch: string) => void;
   /** v0.29.0 常用工具条（菜单第一行横排图标；目录=工作区、文件=打开文件） */
   quickTools: QuickToolItem[];
   onOpenQuickTool: (id: string, path: string) => void;
@@ -227,6 +330,8 @@ export function EntryContextMenuContent({
   onOpenVscode,
   gitTools,
   onOpenGitTool,
+  pluginGit,
+  onGitCheckout,
   quickTools,
   onOpenQuickTool,
   onConfigureQuickTools,
@@ -399,6 +504,15 @@ export function EntryContextMenuContent({
             ))
           )}
         </MenuGroup>
+      )}
+      {show("gitOps") && entry.is_dir && pluginGit && isLocalPath(entry.path) && (
+        // Git 集成（内置插件 "git"）：仓库目录查看/切换分支；非仓库组内禁用项
+        <GitBranchGroup
+          dir={entry.path}
+          expanded={expandedMenu === "gitOps"}
+          onToggle={onToggleGroup}
+          onCheckout={onGitCheckout}
+        />
       )}
       {show("share") && entry.is_dir && (
         <>
@@ -623,6 +737,8 @@ export function BlankContextMenuContent({
   gitBash,
   onOpenTerminal,
   onOpenGitTool,
+  pluginGit,
+  onGitCheckout,
   expandedMenu,
   onToggleGroup,
   onNewFolder,
@@ -659,6 +775,9 @@ export function BlankContextMenuContent({
   gitBash?: GitToolItem;
   onOpenTerminal: (shellId: string, path: string) => void;
   onOpenGitTool: (toolId: string, path: string) => void;
+  /** Git 集成插件开关（空白处菜单的「Git 分支」组作用于当前目录） */
+  pluginGit: boolean;
+  onGitCheckout: (dir: string, branch: string) => void;
   expandedMenu: string | null;
   onToggleGroup: (id: string) => void;
   onNewFolder: () => void;
@@ -729,6 +848,15 @@ export function BlankContextMenuContent({
           </MenuGroup>
           {terminalSeparator && <ContextMenuSeparator />}
         </>
+      )}
+      {pluginGit && isLocalPath(currentDir) && (
+        // Git 集成：分支切换作用于当前目录（空白处即当前目录内）
+        <GitBranchGroup
+          dir={currentDir}
+          expanded={expandedMenu === "gitOps"}
+          onToggle={onToggleGroup}
+          onCheckout={onGitCheckout}
+        />
       )}
       <ContextMenuItem onClick={onNewFolder}>
         <FolderPlus className="mr-2 h-4 w-4" /> {t("新建文件夹")}

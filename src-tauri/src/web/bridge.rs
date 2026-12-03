@@ -339,6 +339,37 @@ async fn c_list_plugins(ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
     val(Ok(crate::plugins::builtin_plugins(&map, false)))
 }
 
+/// 镜像 lib.rs git_status_brief（GUI 与 web 同走 gitinfo 核心，插件门禁同源）
+async fn c_git_status_brief(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::status_brief_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_branch_list
+async fn c_git_branch_list(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::branches_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_checkout_branch（切换分支写工作树 → @ write，--read-only 服务端拒绝）
+async fn c_git_checkout_branch(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let branch: String = arg(args, "branch")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::checkout_core(enabled, &dir, &branch))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| Value::Null)
+}
+
 async fn c_thumb_get(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     let size: u32 = arg(args, "size")?;
@@ -1218,6 +1249,8 @@ web_commands! {
     "icon_positions_save" => c_icon_positions_save @ read,
     "themes_list" => c_themes_list @ read,
     "list_plugins" => c_list_plugins @ read,
+    "git_status_brief" => c_git_status_brief @ read,
+    "git_branch_list" => c_git_branch_list @ read,
     "thumb_get" => c_thumb_get @ read,
     "preview_data" => c_preview_data @ read,
     "probe_local_file" => c_probe_local_file @ read,
@@ -1232,6 +1265,7 @@ web_commands! {
     "scan_conflicts" => c_scan_conflicts @ read,
     "scan_dir_duplicates" => c_scan_dir_duplicates @ read,
     "rename_entry" => c_rename_entry @ write,
+    "git_checkout_branch" => c_git_checkout_branch @ write,
     "delete_entries" => c_delete_entries @ write,
     "permanent_delete_entries" => c_permanent_delete_entries @ write,
     "restore_from_trash" => c_restore_from_trash @ write,

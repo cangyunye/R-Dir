@@ -130,3 +130,32 @@ describe("StatusBar 传输指示（v0.18.1 修复）", () => {
     expect(screen.getByText("已取消")).toBeTruthy();
   });
 });
+
+describe("StatusBar Git 分支芯片", () => {
+  it("git 传入时显示分支名与脏改动徽标", () => {
+    render(
+      <StatusBar
+        {...base}
+        git={{ branch: "feat/git-branch", dirty: 3, ahead: 1, behind: 0 }}
+      />,
+    );
+    expect(screen.getByText("feat/git-branch")).toBeTruthy();
+    expect(screen.getByText("●3")).toBeTruthy();
+  });
+
+  it("干净仓库只显示分支名（无脏徽标）", () => {
+    render(
+      <StatusBar
+        {...base}
+        git={{ branch: "main", dirty: 0, ahead: 0, behind: 0 }}
+      />,
+    );
+    expect(screen.getByText("main")).toBeTruthy();
+    expect(screen.queryByText(/●/)).toBeNull();
+  });
+
+  it("git 未传（非仓库 / 插件停用）→ 不渲染芯片", () => {
+    render(<StatusBar {...base} />);
+    expect(screen.queryByText("main")).toBeNull();
+  });
+});
