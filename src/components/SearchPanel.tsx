@@ -776,8 +776,11 @@ export function SearchPanel({
   );
 
   /** 结果行 dragstart 分流（对齐 FileList 三路模式）：
-   *  ① Windows 本地真实路径 → 原生 OLE 拖拽（cancelOnRightButton：右键取消由原生侧实现，
-   *     setTimeout(0) 先让面板渲染隐藏态）；应用内落地由 App 拖放事件收尾，promise 兜窗外松手。
+   *  ① Windows 本地真实路径 → 原生 OLE 拖拽（cancelOnRightButton：右键取消由原生侧实现；
+   *     直接调用对齐 FileList 已验证路径——曾有 setTimeout(0) 包裹，OLE 起拖被推迟一拍）；
+   *     应用内落地由 App 拖放事件收尾，promise 兜窗外松手；invoke 失败（OleInitialize/
+   *     数据对象构造等命令期错误）回落页内指针链——应用内拖拽（窗格复制/垃圾箱）永不因
+   *     原生层故障而失效（fix/search-drag 真机「无法拖拽」加固）。
    *  ② Windows 虚拟路径 / e2e 强制旗标 → 页内指针链（HTML5 dragover/drop 被 wry 接管不进页面）。
    *  ③ macOS / 纯浏览器 → HTML5 file:// uri-list 拖出（App HTML5 链路收口）。 */
   const startSearchDrag = useCallback(
@@ -800,20 +803,22 @@ export function SearchPanel({
         console.info("[rdir] search-drag: 原生 OLE 会话", paths.length, "项 sourcePane", sourcePaneId);
         e.preventDefault();
         setNativeDragOut({ sourcePaneId, paths, entries: dragEntries, search: true });
-        window.setTimeout(() => {
-          dragOutFiles(paths, { cancelOnRightButton: true })
-            .then((effect) => {
-              // 应用内落地（复制/垃圾箱/取消区）已由 App 拖放事件先行收尾（finished=true
-              // 时此处 no-op）；这里兜窗外松手：有目标接收 = 复制完成，无目标 = 取消
-              console.info("[rdir] search-drag: OLE 结束 effect=", effect, "已收尾=", getSearchDrag() === null);
-              finishSearchDrag(effect === 0 ? "cancelled" : "copied");
-            })
-            .catch((e) => {
-              console.warn("[rdir] search-drag: OLE 失败", e);
-              finishSearchDrag("cancelled");
-            })
-            .finally(() => setNativeDragOut(null));
-        }, 0);
+        dragOutFiles(paths, { cancelOnRightButton: true })
+          .then((effect) => {
+            // 应用内落地（复制/垃圾箱/取消区）已由 App 拖放事件先行收尾（finished=true
+            // 时此处 no-op）；这里兜窗外松手：有目标接收 = 复制完成，无目标 = 取消
+            console.info("[rdir] search-drag: OLE 结束 effect=", effect, "已收尾=", getSearchDrag() === null);
+            finishSearchDrag(effect === 0 ? "cancelled" : "copied");
+          })
+          .catch((err) => {
+            // 命令期失败（未到 DoDragDrop）：HTML5 拖拽已被 preventDefault 取消、面板
+            // 仍处隐藏会话态——立即转入指针链接管，鼠标还按着、mousemove 照常派发，
+            // 应用内拖拽（窗格复制/垃圾箱/取消区）照常可用；仅拖出到外部应用不可用
+            console.warn("[rdir] search-drag: OLE 失败，回落页内指针链", err);
+            setNativeDragOut(null);
+            beginPointerDrag(paths);
+          })
+          .finally(() => setNativeDragOut(null));
         return;
       }
       if (canNativeDragOut() || forcePointer) {

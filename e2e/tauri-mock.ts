@@ -874,6 +874,29 @@ export async function installTauriMock(page: Page): Promise<void> {
         runCmds.push({ input, cwd: String(a.cwd ?? "") });
         return null;
       },
+      // ---- 原生拖出（fix/search-drag OLE 失败回落指针链的 e2e 取证）----
+      // 默认不桩化（invoke 抛「未桩化的命令」→ 探测失败 → 与真机不可用同构，HTML5/指针链
+      // 照旧）；预置 sessionStorage rdir.e2e.ole-probe=1 才启用：空列表=探测成功（0），
+      // rdir.e2e.ole-fail=1 时带路径调用抛错 → SearchPanel OLE 分支走 catch 回落指针链
+      drag_out_files: (a) => {
+        let ole = false;
+        try {
+          ole = sessionStorage.getItem("rdir.e2e.ole-probe") === "1";
+        } catch {
+          /* ignore */
+        }
+        if (!ole) throw "[e2e mock] 未启用原生拖出（rdir.e2e.ole-probe）";
+        const paths = (a?.paths ?? []) as unknown[];
+        if (paths.length === 0) return 0;
+        let fail = false;
+        try {
+          fail = sessionStorage.getItem("rdir.e2e.ole-fail") === "1";
+        } catch {
+          /* ignore */
+        }
+        if (fail) throw "OLE_FAIL_FOR_E2E";
+        return 1;
+      },
       // ---- SFTP：一台"已保存密码"的服务器 + 一台需要手输的服务器 ----
       sftp_list_servers: () => SFTP_SERVERS.map((s) => ({ ...s })),
       sftp_connect: (a) => {
