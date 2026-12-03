@@ -7,7 +7,9 @@
 //!   与搜索面板 Aa 灯钮的二态语义保持一致）；
 //! - 默认跳过隐藏文件/目录、尊重 .gitignore / .ignore；
 //! - 并行遍历目录（ignore 内部自带），结果按路径排序保证确定性；
-//! - `max_depth` 限制深度；结果上限 `MAX_TOTAL` 防止超大目录卡 UI。
+//! - `max_depth` 限制深度；结果上限 `MAX_TOTAL` 防止超大目录卡 UI；
+//! - `is_dir` / `exts` 类型过滤（搜索面板「类型」下拉）：在截断前生效，
+//!   选「图片」等类型不会因 500 条上限漏掉更深的命中。
 
 use globset::GlobBuilder;
 use regex::RegexBuilder;
@@ -48,6 +50,8 @@ pub fn find_files(
     max_depth: Option<usize>,
     glob: bool,
     case_sensitive: bool,
+    is_dir: Option<bool>,
+    exts: Option<Vec<String>>,
 ) -> Result<Vec<FindEntry>, String> {
     let root = Path::new(dir);
     if !root.is_dir() {
@@ -95,6 +99,12 @@ pub fn find_files(
         });
 
     let mut out: Vec<FindEntry> = Vec::new();
+    // 扩展名白名单统一小写化（调用方传的 exts 约定为小写无点后缀，这里再兜底一次）
+    let ext_set = exts.map(|v| {
+        v.iter()
+            .map(|s| s.to_lowercase())
+            .collect::<std::collections::HashSet<_>>()
+    });
     for entry in builder.build() {
         if out.len() >= MAX_TOTAL {
             break;
@@ -108,17 +118,42 @@ pub fn find_files(
             continue;
         }
         let path = entry.path();
-        let is_dir = match entry.file_type() {
+        let entry_is_dir = match entry.file_type() {
             Some(ft) => ft.is_dir(),
             None => path.is_dir(),
         };
+        // 类型过滤（截断前生效）：目录性要求；扩展名白名单只匹配非目录——
+        // 目录没有「扩展名」，名字带点的目录（如 photo.png.dir/）也不得命中
+        if let Some(d) = is_dir {
+            if entry_is_dir != d {
+                continue;
+            }
+        }
+        if let Some(allowed) = &ext_set {
+            if entry_is_dir
+                || !ext_of(entry.file_name().to_string_lossy().as_ref())
+                    .is_some_and(|e| allowed.contains(&e))
+            {
+                continue;
+            }
+        }
         out.push(FindEntry {
             path: path.to_string_lossy().into_owned(),
             rel_path: rel_path(path, root),
-            is_dir,
+            is_dir: entry_is_dir,
         });
     }
     Ok(out)
+}
+
+/// 文件名扩展名：末个点之后的小写无点后缀；无点 / 点起名 / 点收尾 → None
+/// （与前端 SearchPanel `extensionOf` 同语义）。fd 只匹配文件名，入参不含路径分隔符。
+fn ext_of(name: &str) -> Option<String> {
+    let idx = name.rfind('.')?;
+    if idx == 0 || idx + 1 == name.len() {
+        return None;
+    }
+    Some(name[idx + 1..].to_lowercase())
 }
 
 /// 计算相对展示路径；与根目录相同时返回文件名。
@@ -158,28 +193,28 @@ mod tests {
 
         // 默认不区分大小写：camel / CAMEL 均命中 CamelCase.rs
         for pat in ["camel", "CAMEL"] {
-            let hits = find_files(pat, root.to_str().unwrap(), false, None, false, false).unwrap();
+            let hits = find_files(pat, root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
             assert!(hits.iter().any(|e| e.rel_path == "CamelCase.rs"), "{pat} 应命中");
         }
 
         // 区分大小写：CAMEL 不命中 CamelCase.rs，PLAIN 不命中 plain.txt，plain 命中
-        let hits = find_files("CAMEL", root.to_str().unwrap(), false, None, false, true).unwrap();
+        let hits = find_files("CAMEL", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "CamelCase.rs"));
-        let hits = find_files("PLAIN", root.to_str().unwrap(), false, None, false, true).unwrap();
+        let hits = find_files("PLAIN", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "plain.txt"));
-        let hits = find_files("plain", root.to_str().unwrap(), false, None, false, true).unwrap();
+        let hits = find_files("plain", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "plain.txt"));
 
         // 正则 + 递归命中子目录；max_depth=0 只命中根目录直接子项
-        let hits = find_files(r"^main\.rs$", root.to_str().unwrap(), false, None, false, false).unwrap();
+        let hits = find_files(r"^main\.rs$", root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
-        let hits = find_files("main", root.to_str().unwrap(), false, Some(0), false, false).unwrap();
+        let hits = find_files("main", root.to_str().unwrap(), false, Some(0), false, false, None, None).unwrap();
         assert!(!hits.iter().any(|e| e.rel_path.contains("main.rs")));
 
         // show_hidden：默认跳过 .hidden.md，开启后命中
-        let hits = find_files("hidden", root.to_str().unwrap(), false, None, false, false).unwrap();
+        let hits = find_files("hidden", root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == ".hidden.md"), "应跳过隐藏");
-        let hits = find_files("hidden", root.to_str().unwrap(), true, None, false, false).unwrap();
+        let hits = find_files("hidden", root.to_str().unwrap(), true, None, false, false, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == ".hidden.md"), "应包含隐藏");
 
         std::fs::remove_dir_all(&root).ok();
@@ -195,19 +230,19 @@ mod tests {
         std::fs::write(sub.join("main.rs"), "").unwrap();
 
         // 通配符整名匹配：*.rs 命中 a.rs 与 src/main.rs，不命中 b.txt
-        let hits = find_files("*.rs", root.to_str().unwrap(), false, None, true, false).unwrap();
+        let hits = find_files("*.rs", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "a.rs"));
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
         assert!(!hits.iter().any(|e| e.rel_path == "b.txt"));
 
         // 通配符同样受大小写开关控制：*.RS 在不区分时命中 a.rs
-        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, false).unwrap();
+        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "a.rs"));
-        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, true).unwrap();
+        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, true, None, None).unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "a.rs"));
 
         // 通配符里 * 等价 .*：main* 命中 src/main.rs
-        let hits = find_files("main*", root.to_str().unwrap(), false, None, true, false).unwrap();
+        let hits = find_files("main*", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
 
         std::fs::remove_dir_all(&root).ok();
@@ -215,7 +250,40 @@ mod tests {
 
     #[test]
     fn invalid_patterns_error() {
-        assert!(find_files("(unclosed", "/", false, None, false, false).is_err());
-        assert!(find_files("[unclosed", "/", false, None, true, false).is_err());
+        assert!(find_files("(unclosed", "/", false, None, false, false, None, None).is_err());
+        assert!(find_files("[unclosed", "/", false, None, true, false, None, None).is_err());
+    }
+
+    #[test]
+    fn find_type_filter() {
+        let root = std::env::temp_dir().join("rfm_find_type");
+        let sub = root.join("gallery");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("photo.png"), "").unwrap();
+        std::fs::write(root.join("clip.mp4"), "").unwrap();
+        std::fs::write(root.join("note.txt"), "").unwrap();
+        std::fs::write(sub.join("pic.PNG"), "").unwrap();
+        // 名字带点的目录：扩展名过滤必须排除（目录没有「扩展名」）
+        std::fs::create_dir_all(root.join("photo.png.dir")).unwrap();
+
+        // 文件夹：只要目录
+        let hits = find_files("photo", root.to_str().unwrap(), false, None, false, false, Some(true), None).unwrap();
+        assert!(hits.iter().all(|e| e.is_dir), "文件夹过滤应只出目录");
+        assert!(hits.iter().any(|e| e.rel_path == "photo.png.dir"));
+
+        // 文件：只要非目录
+        let hits = find_files("photo", root.to_str().unwrap(), false, None, false, false, Some(false), None).unwrap();
+        assert!(!hits.iter().any(|e| e.is_dir), "文件过滤应排除目录");
+        assert!(hits.iter().any(|e| e.rel_path == "photo.png"));
+
+        // 图片：扩展名白名单（大小写不敏感），mp4/txt 不命中，目录永不出
+        let exts = Some(vec!["png".into(), "jpg".into()]);
+        let hits = find_files("p", root.to_str().unwrap(), false, None, false, false, Some(false), exts).unwrap();
+        assert!(hits.iter().any(|e| e.rel_path == "photo.png"));
+        assert!(hits.iter().any(|e| e.rel_path == "gallery/pic.PNG"), "大写扩展名应命中");
+        assert!(!hits.iter().any(|e| e.rel_path == "clip.mp4"));
+        assert!(hits.iter().all(|e| !e.is_dir), "扩展名过滤不应出目录");
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }

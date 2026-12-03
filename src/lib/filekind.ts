@@ -108,3 +108,53 @@ const EXTRACTABLE_EXTS = new Set([...ARCHIVE_EXTS].filter((e) => e !== "xz"));
 export function isArchiveExt(ext: string): boolean {
   return EXTRACTABLE_EXTS.has(ext.toLowerCase());
 }
+
+// ==================== 搜索按类型过滤（feat/search-filetype） ====================
+
+/** 搜索类型过滤器：全部（不过滤）/ 文件夹 / 文件（= 非文件夹）/ 图片 / 视频 / 程序 */
+export type SearchType = "all" | "folder" | "file" | "image" | "video" | "app";
+
+/**
+ * 类型过滤的后端参数（fd / 全盘索引共用契约）：isDir = 目录性要求，
+ * exts = 扩展名白名单（小写无点）。null 表示不约束。
+ * 三类扩展名类型在 Rust 侧按同样的小写无点语义过滤（find.rs / engine.rs），
+ * 在 MAX 截断前生效——选「图片」不会因 500 条截断漏掉更深的命中。
+ */
+export function searchTypeParams(type: SearchType): { isDir: boolean | null; exts: string[] | null } {
+  switch (type) {
+    case "folder":
+      return { isDir: true, exts: null };
+    case "file":
+      return { isDir: false, exts: null };
+    case "image":
+      return { isDir: false, exts: [...IMAGE_EXTS] };
+    case "video":
+      return { isDir: false, exts: [...VIDEO_EXTS] };
+    case "app":
+      return { isDir: false, exts: [...APP_EXTS] };
+    default:
+      return { isDir: null, exts: null };
+  }
+}
+
+/**
+ * 当前层（前端过滤）的类型判定，语义与后端参数一致：
+ * folder = is_dir；file = 非目录；image/video/app = 非目录且扩展名命中集合。
+ * 符号链接不特判——链接按扩展名归类，与后端扩展名过滤行为对齐。
+ */
+export function matchesSearchType(entry: { is_dir: boolean; extension: string }, type: SearchType): boolean {
+  switch (type) {
+    case "folder":
+      return entry.is_dir;
+    case "file":
+      return !entry.is_dir;
+    case "image":
+      return !entry.is_dir && IMAGE_EXTS.has(entry.extension);
+    case "video":
+      return !entry.is_dir && VIDEO_EXTS.has(entry.extension);
+    case "app":
+      return !entry.is_dir && APP_EXTS.has(entry.extension);
+    default:
+      return true;
+  }
+}

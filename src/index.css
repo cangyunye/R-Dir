@@ -252,6 +252,23 @@ html:not([data-anim="elegant"]) [data-slot="dialog-content"] {
   animation: exit var(--rdir-anim-dur, 180ms) var(--rdir-anim-ease, ease);
 }
 
+/* v0.53 侧栏服务器分组展开体（Sidebar 折叠组）：行级淡入 + 轻下滑；素=0ms 瞬时
+   与「折叠=卸载」历史行为零 diff。折叠侧不做退出动画（卸载制，同 MenuGroup 惯例） */
+[data-anim="elegant"] [data-server-group-body] {
+  --tw-enter-opacity: 0;
+  --tw-enter-translate-y: -3px;
+  animation: enter 150ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* v0.53 操作气泡卡片（App 层 clipboardTip）：scale 0.94→1 + 淡入 + 6px 上浮归位，
+   iOS 弹窗曲线；素=0ms 瞬时（与历史行为零 diff） */
+[data-anim="elegant"] [data-toast-card] {
+  --tw-enter-opacity: 0;
+  --tw-enter-scale: 0.94;
+  --tw-enter-translate-y: 6px;
+  animation: enter 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 /* MenuGroup 折叠组身体（雅）：从 0fr 展开到 1fr + 淡入；素=0ms 即瞬时，
    与历史「expanded && 挂载」行为零 diff。折叠维持卸载（Radix 箭头导航不会
    落进不可见子项，也规避 FocusScope 退出动画问题）。 */

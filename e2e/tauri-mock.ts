@@ -161,6 +161,9 @@ export async function installTauriMock(page: Page): Promise<void> {
     FS[`${HOME}/link-to-docs`] = FS[`${HOME}/Documents`];
 
     const NOW = 1_700_000_000_000;
+    // 目录 mtime 建模（fix/treeview）：子项增删改名 bump 父目录；entry() 从这里取
+    // modified——树形图缓存失效键（路径+mtime）依赖它在 e2e 里可变化
+    const dirMtimes = new Map<string, number>();
 
     /**
      * 侧边栏 SFTP：一台有已保存密码（一键重连），一台需手输。
@@ -206,7 +209,9 @@ export async function installTauriMock(page: Page): Promise<void> {
       is_dir: !!f.dir,
       is_symlink: !!f.symlink,
       size: f.dir ? 0 : (f.size ?? 0),
-      modified: NOW,
+      // 目录项用自己的 mtime（子项改名 bump 到 dirMtimes[该目录]），文件项恒 NOW——
+      // 目录自身 mtime 才是树形图缓存失效键需要的信号（子目录内改名 → 该目录 mtime 变）
+      modified: f.dir ? (dirMtimes.get(`${dir}/${f.name}`) ?? NOW) : NOW,
       created: NOW,
       permissions: f.dir ? "drwxr-xr-x" : "-rw-r--r--",
       extension: f.dir ? "" : extOf(f.name),
@@ -308,7 +313,8 @@ export async function installTauriMock(page: Page): Promise<void> {
         opened.push(String(a.path));
         return null;
       },
-      // 行内重命名：直接改虚拟 FS（右键重命名焦点回归用）
+      // 行内重命名：直接改虚拟 FS（右键重命名焦点回归用）；父目录 mtime +1
+      //（子项增删改名必动目录 mtime——fix/treeview 树形图改名刷新以此作缓存失效键）
       rename_entry: (a) => {
         const p = String(a.path);
         const newName = String(a.newName).trim();
@@ -321,6 +327,7 @@ export async function installTauriMock(page: Page): Promise<void> {
         const idx = dir.findIndex((x) => `${parent}/${x.name}` === p);
         if (idx < 0) throw new Error(`ENOENT: ${p}`);
         dir[idx] = { ...dir[idx], name: newName };
+        dirMtimes.set(parent, (dirMtimes.get(parent) ?? NOW) + 1);
         return `${parent}/${newName}`;
       },
       // 按裁决表复制（粘贴用）：虚拟 FS 内追加条目，返回创建路径（rename 裁决改用新名）
@@ -422,16 +429,26 @@ export async function installTauriMock(page: Page): Promise<void> {
           delete FS[p]; // 目录连带移除其子树清单
         }
       },
-      // fd 递归检索：对虚拟 FS 做子串匹配（搜索面板内联重命名回归用）
+      // fd 递归检索：对虚拟 FS 做子串匹配（搜索面板内联重命名回归用）；
+      // isDir/exts 类型过滤（feat/search-filetype）：与 Rust 端同语义——目录性要求 +
+      // 扩展名白名单（小写无点），白名单只匹配非目录（名字带点的目录不命中）
       find_files: (a) => {
         const q = String(a.pattern).toLowerCase();
         const root = String(a.dir);
+        const exts: string[] | null = a.exts ? a.exts.map((e: unknown) => String(e).toLowerCase()) : null;
+        const extOf = (name: string) => {
+          const i = name.lastIndexOf(".");
+          return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
+        };
         const out: { path: string; rel_path: string; is_dir: boolean }[] = [];
         const walk = (dir: string) => {
           for (const f of FS[dir] ?? []) {
             const p = `${dir}/${f.name}`;
             if (f.name.toLowerCase().includes(q)) {
-              out.push({ path: p, rel_path: p.slice(root.length + 1), is_dir: !!f.dir });
+              const isDir = !!f.dir;
+              let ok = a.isDir == null || isDir === !!a.isDir;
+              if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
+              if (ok) out.push({ path: p, rel_path: p.slice(root.length + 1), is_dir: isDir });
             }
             if (f.dir && out.length < 500) walk(p);
           }
@@ -455,13 +472,24 @@ export async function installTauriMock(page: Page): Promise<void> {
       index_search: (a) => {
         const q = String(a.query).toLowerCase();
         const showHidden = !!a.showHidden;
+        // isDir/exts 类型过滤：与 Rust 端同语义（feat/search-filetype）
+        const exts: string[] | null = a.exts ? a.exts.map((e: unknown) => String(e).toLowerCase()) : null;
+        const extOf = (name: string) => {
+          const i = name.lastIndexOf(".");
+          return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
+        };
         const out: { path: string; name: string; is_dir: boolean; size: number; mtime: number }[] = [];
         for (const dir of Object.keys(FS)) {
           for (const f of FS[dir] ?? []) {
             if (!showHidden && f.name.startsWith(".")) continue;
             if (f.name.toLowerCase().includes(q)) {
-              out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: !!f.dir, size: 1, mtime: 0 });
-              if (out.length >= 500) return out;
+              const isDir = !!f.dir;
+              let ok = a.isDir == null || isDir === !!a.isDir;
+              if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
+              if (ok) {
+                out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: isDir, size: 1, mtime: 0 });
+                if (out.length >= 500) return out;
+              }
             }
           }
         }
@@ -852,6 +880,29 @@ export async function installTauriMock(page: Page): Promise<void> {
         }
         runCmds.push({ input, cwd: String(a.cwd ?? "") });
         return null;
+      },
+      // ---- 原生拖出（fix/search-drag OLE 失败回落指针链的 e2e 取证）----
+      // 默认不桩化（invoke 抛「未桩化的命令」→ 探测失败 → 与真机不可用同构，HTML5/指针链
+      // 照旧）；预置 sessionStorage rdir.e2e.ole-probe=1 才启用：空列表=探测成功（0），
+      // rdir.e2e.ole-fail=1 时带路径调用抛错 → SearchPanel OLE 分支走 catch 回落指针链
+      drag_out_files: (a) => {
+        let ole = false;
+        try {
+          ole = sessionStorage.getItem("rdir.e2e.ole-probe") === "1";
+        } catch {
+          /* ignore */
+        }
+        if (!ole) throw "[e2e mock] 未启用原生拖出（rdir.e2e.ole-probe）";
+        const paths = (a?.paths ?? []) as unknown[];
+        if (paths.length === 0) return 0;
+        let fail = false;
+        try {
+          fail = sessionStorage.getItem("rdir.e2e.ole-fail") === "1";
+        } catch {
+          /* ignore */
+        }
+        if (fail) throw "OLE_FAIL_FOR_E2E";
+        return 1;
       },
       // ---- SFTP：一台"已保存密码"的服务器 + 一台需要手输的服务器 ----
       sftp_list_servers: () => SFTP_SERVERS.map((s) => ({ ...s })),

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fileKindOf, isArchiveExt, THUMBNAIL_KINDS, FILE_KINDS } from "./filekind";
+import { fileKindOf, isArchiveExt, THUMBNAIL_KINDS, FILE_KINDS, matchesSearchType, searchTypeParams } from "./filekind";
 
 const mk = (is_dir: boolean, extension: string, is_symlink?: boolean) => ({
   is_dir,
@@ -58,5 +58,49 @@ describe("fileKindOf（v0.27 文件类型分类）", () => {
     expect(isArchiveExt("xz")).toBe(false);
     expect(isArchiveExt("txt")).toBe(false);
     expect(isArchiveExt("")).toBe(false);
+  });
+});
+
+describe("搜索类型过滤（feat/search-filetype）", () => {
+  const img = mk(false, "png");
+  const vid = mk(false, "mp4");
+  const exe = mk(false, "exe");
+  const txt = mk(false, "txt");
+  const dir = mk(true, "");
+
+  it("matchesSearchType：文件夹 / 文件二分全集", () => {
+    expect(matchesSearchType(dir, "folder")).toBe(true);
+    expect(matchesSearchType(img, "folder")).toBe(false);
+    // 「文件」= 所有非文件夹（含图片/视频/程序），语义对齐资源管理器
+    expect(matchesSearchType(img, "file")).toBe(true);
+    expect(matchesSearchType(vid, "file")).toBe(true);
+    expect(matchesSearchType(dir, "file")).toBe(false);
+  });
+
+  it("matchesSearchType：扩展名子集只命中对应类型且排除目录", () => {
+    expect(matchesSearchType(img, "image")).toBe(true);
+    expect(matchesSearchType(vid, "image")).toBe(false);
+    expect(matchesSearchType(vid, "video")).toBe(true);
+    expect(matchesSearchType(exe, "app")).toBe(true);
+    expect(matchesSearchType(txt, "app")).toBe(false);
+    // 名字带扩展名的目录不命中扩展名类型（目录没有「扩展名」）
+    expect(matchesSearchType(mk(true, "png"), "image")).toBe(false);
+    // 全部 = 不过滤
+    expect(matchesSearchType(dir, "all")).toBe(true);
+    expect(matchesSearchType(img, "all")).toBe(true);
+  });
+
+  it("searchTypeParams：三引擎后端契约（isDir + exts 白名单，null = 不约束）", () => {
+    expect(searchTypeParams("all")).toEqual({ isDir: null, exts: null });
+    expect(searchTypeParams("folder")).toEqual({ isDir: true, exts: null });
+    expect(searchTypeParams("file")).toEqual({ isDir: false, exts: null });
+    const imgParams = searchTypeParams("image");
+    expect(imgParams.isDir).toBe(false);
+    expect(imgParams.exts).toContain("png");
+    expect(imgParams.exts).toContain("jpg");
+    expect(searchTypeParams("video").exts).toContain("mp4");
+    expect(searchTypeParams("app").exts).toContain("exe");
+    // 与 fileKindOf 分类同源：白名单扩展名在 kind 分类下必落对应类型
+    for (const ext of imgParams.exts!) expect(fileKindOf(mk(false, ext))).toBe("image");
   });
 });

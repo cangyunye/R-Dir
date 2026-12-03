@@ -5,13 +5,19 @@ import {
   Clipboard,
   Crosshair,
   ExternalLink,
+  File,
   FileSearch,
   FileX,
+  Film,
+  Folder,
   FolderSearch,
+  Image as ImageIcon,
   Layers,
+  ListFilter,
   Loader2,
   Maximize2,
   Minimize2,
+  Package,
   Pencil,
   Search,
   SearchX,
@@ -41,6 +47,7 @@ import { DragGhostCards } from "@/components/DragGhost";
 import { useModalLayer } from "@/hooks/useModalLayer";
 import { isTopModalLayer } from "@/lib/modal-stack";
 import { findFiles, indexSearch, indexStatus, renameEntry, searchContent, dragOutFiles } from "@/lib/api";
+import { matchesSearchType, searchTypeParams, type SearchType } from "@/lib/filekind";
 import { isSftpPath, isNfsPath, isHttpPath } from "@/lib/sftp-path";
 import { canNativeDragOut, fileUriList, setHtml5Drag, setNativeDragOut } from "@/lib/native-drag";
 import {
@@ -182,6 +189,56 @@ function DepthSelect({ value, onChange }: { value: number | null; onChange: (v: 
           <Check className={cn("h-3.5 w-3.5", value == null ? "opacity-100" : "opacity-0")} />
           {t("不限")}
         </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 类型下拉（feat/search-filetype）：文件名检索按类型过滤——全部 / 文件夹 / 文件 /
+ * 图片 / 视频 / 程序。「文件」= 所有非文件夹，三类扩展名类型是它的快捷子集。
+ * fd 与全盘索引在 Rust 侧 500 条截断前过滤（isDir + exts 白名单，filekind 同源），
+ * 当前层前端过滤——三引擎语义一致。类型选择不持久化，每次打开重置为「全部」。 */
+const SEARCH_TYPE_OPTIONS: ReadonlyArray<{ value: SearchType; key: string; icon: typeof Folder }> = [
+  { value: "all", key: "全部", icon: ListFilter },
+  { value: "folder", key: "文件夹", icon: Folder },
+  { value: "file", key: "文件", icon: File },
+  { value: "image", key: "图片", icon: ImageIcon },
+  { value: "video", key: "视频", icon: Film },
+  { value: "app", key: "程序", icon: Package },
+];
+
+function typeOptionOf(value: SearchType) {
+  return SEARCH_TYPE_OPTIONS.find((o) => o.value === value) ?? SEARCH_TYPE_OPTIONS[0];
+}
+
+function TypeSelect({ value, onChange }: { value: SearchType; onChange: (v: SearchType) => void }) {
+  const t = useT();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("搜索类型")}
+          title={t("按类型过滤结果（文件夹 / 文件 / 图片 / 视频 / 程序）")}
+          className={cn(
+            "flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors",
+            value === "all"
+              ? "border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+              : "border-sky-500/60 bg-sky-500/10 text-sky-600 dark:text-sky-400",
+          )}
+        >
+          <ListFilter className="h-3 w-3" />
+          {value === "all" ? t("类型") : t("类型：{t}", { t: t(typeOptionOf(value).key) })}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-32">
+        {SEARCH_TYPE_OPTIONS.map((o) => (
+          <DropdownMenuItem key={o.value} onSelect={() => onChange(o.value)}>
+            <Check className={cn("h-3.5 w-3.5", o.value === value ? "opacity-100" : "opacity-0")} />
+            <o.icon className="h-3.5 w-3.5 text-muted-foreground" />
+            {t(o.key)}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -719,8 +776,11 @@ export function SearchPanel({
   );
 
   /** 结果行 dragstart 分流（对齐 FileList 三路模式）：
-   *  ① Windows 本地真实路径 → 原生 OLE 拖拽（cancelOnRightButton：右键取消由原生侧实现，
-   *     setTimeout(0) 先让面板渲染隐藏态）；应用内落地由 App 拖放事件收尾，promise 兜窗外松手。
+   *  ① Windows 本地真实路径 → 原生 OLE 拖拽（cancelOnRightButton：右键取消由原生侧实现；
+   *     直接调用对齐 FileList 已验证路径——曾有 setTimeout(0) 包裹，OLE 起拖被推迟一拍）；
+   *     应用内落地由 App 拖放事件收尾，promise 兜窗外松手；invoke 失败（OleInitialize/
+   *     数据对象构造等命令期错误）回落页内指针链——应用内拖拽（窗格复制/垃圾箱）永不因
+   *     原生层故障而失效（fix/search-drag 真机「无法拖拽」加固）。
    *  ② Windows 虚拟路径 / e2e 强制旗标 → 页内指针链（HTML5 dragover/drop 被 wry 接管不进页面）。
    *  ③ macOS / 纯浏览器 → HTML5 file:// uri-list 拖出（App HTML5 链路收口）。 */
   const startSearchDrag = useCallback(
@@ -743,20 +803,22 @@ export function SearchPanel({
         console.info("[rdir] search-drag: 原生 OLE 会话", paths.length, "项 sourcePane", sourcePaneId);
         e.preventDefault();
         setNativeDragOut({ sourcePaneId, paths, entries: dragEntries, search: true });
-        window.setTimeout(() => {
-          dragOutFiles(paths, { cancelOnRightButton: true })
-            .then((effect) => {
-              // 应用内落地（复制/垃圾箱/取消区）已由 App 拖放事件先行收尾（finished=true
-              // 时此处 no-op）；这里兜窗外松手：有目标接收 = 复制完成，无目标 = 取消
-              console.info("[rdir] search-drag: OLE 结束 effect=", effect, "已收尾=", getSearchDrag() === null);
-              finishSearchDrag(effect === 0 ? "cancelled" : "copied");
-            })
-            .catch((e) => {
-              console.warn("[rdir] search-drag: OLE 失败", e);
-              finishSearchDrag("cancelled");
-            })
-            .finally(() => setNativeDragOut(null));
-        }, 0);
+        dragOutFiles(paths, { cancelOnRightButton: true })
+          .then((effect) => {
+            // 应用内落地（复制/垃圾箱/取消区）已由 App 拖放事件先行收尾（finished=true
+            // 时此处 no-op）；这里兜窗外松手：有目标接收 = 复制完成，无目标 = 取消
+            console.info("[rdir] search-drag: OLE 结束 effect=", effect, "已收尾=", getSearchDrag() === null);
+            finishSearchDrag(effect === 0 ? "cancelled" : "copied");
+          })
+          .catch((err) => {
+            // 命令期失败（未到 DoDragDrop）：HTML5 拖拽已被 preventDefault 取消、面板
+            // 仍处隐藏会话态——立即转入指针链接管，鼠标还按着、mousemove 照常派发，
+            // 应用内拖拽（窗格复制/垃圾箱/取消区）照常可用；仅拖出到外部应用不可用
+            console.warn("[rdir] search-drag: OLE 失败，回落页内指针链", err);
+            setNativeDragOut(null);
+            beginPointerDrag(paths);
+          })
+          .finally(() => setNativeDragOut(null));
         return;
       }
       if (canNativeDragOut() || forcePointer) {
@@ -840,6 +902,8 @@ export function SearchPanel({
   const [nameHidden, setNameHidden] = useState(false);
   const [nameCase, setNameCase] = useState(false);
   const [nameMode, setNameMode] = useState<"regex" | "glob">("regex");
+  // 类型过滤（feat/search-filetype）：全部/文件夹/文件/图片/视频/程序；不持久化，打开即重置
+  const [nameType, setNameType] = useState<SearchType>("all");
   const [fdResults, setFdResults] = useState<FindEntry[]>([]);
   const [fdLoading, setFdLoading] = useState(false);
   const [fdError, setFdError] = useState<string | null>(null);
@@ -910,10 +974,11 @@ export function SearchPanel({
     }
     return entries
       .filter((e) => (nameHidden ? true : !e.name.startsWith(".")))
+      .filter((e) => matchesSearchType(e, nameType))
       .filter((e) => test(e.name))
       .sort((a, b) => Number(b.is_dir) - Number(a.is_dir))
       .slice(0, 200);
-  }, [entries, query, nameHidden, nameCase, nameMode]);
+  }, [entries, query, nameHidden, nameCase, nameMode, nameType]);
 
   // fd 快速检索：防抖 250ms，后台线程执行
   useEffect(() => {
@@ -930,7 +995,8 @@ export function SearchPanel({
     const seq = ++fdSeq.current;
     fdTimer.current = window.setTimeout(async () => {
       try {
-        const res = await findFiles(q, dir, nameHidden, maxDepth, nameMode === "glob", nameCase);
+        const { isDir, exts } = searchTypeParams(nameType);
+        const res = await findFiles(q, dir, nameHidden, maxDepth, nameMode === "glob", nameCase, isDir, exts);
         if (seq !== fdSeq.current) return;
         setFdResults(res);
       } catch (e) {
@@ -944,7 +1010,7 @@ export function SearchPanel({
     return () => {
       if (fdTimer.current) window.clearTimeout(fdTimer.current);
     };
-  }, [query, fdEnabled, dir, nameHidden, nameMode, nameCase, maxDepth]);
+  }, [query, fdEnabled, dir, nameHidden, nameMode, nameCase, maxDepth, nameType]);
 
   // 全盘索引检索：防抖 250ms；查询走内存倒排（亚毫秒级），忽略面板锚定目录（全盘）
   useEffect(() => {
@@ -961,7 +1027,8 @@ export function SearchPanel({
     const seq = ++idxSeq.current;
     idxTimer.current = window.setTimeout(async () => {
       try {
-        const res = await indexSearch(q, nameCase, nameMode === "glob", nameMode === "regex", null, nameHidden);
+        const { isDir, exts } = searchTypeParams(nameType);
+        const res = await indexSearch(q, nameCase, nameMode === "glob", nameMode === "regex", isDir, exts, nameHidden);
         if (seq !== idxSeq.current) return;
         setIdxResults(res);
       } catch (e) {
@@ -975,7 +1042,7 @@ export function SearchPanel({
     return () => {
       if (idxTimer.current) window.clearTimeout(idxTimer.current);
     };
-  }, [query, idxEnabled, nameCase, nameMode, nameHidden]);
+  }, [query, idxEnabled, nameCase, nameMode, nameHidden, nameType]);
 
   // 内容搜索：防抖 250ms，后台线程执行
   useEffect(() => {
@@ -1161,6 +1228,7 @@ export function SearchPanel({
                 >
                   {nameMode === "regex" ? t(".* 正则") : t("✱ 通配")}
                 </button>
+                <TypeSelect value={nameType} onChange={setNameType} />
                 {fdEnabled && <DepthSelect value={maxDepth} onChange={setMaxDepth} />}
               </div>
               <p className="truncate text-[11px] text-muted-foreground">
@@ -1169,6 +1237,7 @@ export function SearchPanel({
                   nameMode === "glob" ? t("通配符") : t("正则"),
                   nameHidden ? t("含隐藏") : t("跳过隐藏"),
                   nameCase ? t("区分大小写") : t("不区分大小写"),
+                  ...(nameType !== "all" ? [t("类型：{t}", { t: t(typeOptionOf(nameType).key) })] : []),
                   fdEnabled ? t("尊重 .gitignore") : idxEnabled ? t("范围：全部索引卷") : t("共 {n} 项", { n: entries.length }),
                   ...(fdEnabled
                     ? [maxDepth == null ? t("深度不限") : t("深度：{n} 层", { n: maxDepth })]

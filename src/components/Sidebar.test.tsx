@@ -172,6 +172,45 @@ describe("Sidebar 收缩为图标栏（v0.44.0）", () => {
   });
 });
 
+describe("服务器分组收缩（v0.53）", () => {
+  const GROUP_KEY = "rfm.sidebar-groups-collapsed";
+
+  it("默认展开：分组头 aria-expanded=true，点击折叠隐藏服务器行（计数保留），再点恢复", () => {
+    const { container } = render(<Sidebar {...base} sftpServers={[server]} />);
+    const head = container.querySelector('[data-server-group="线上"]') as HTMLElement;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("生产机")).toBeTruthy();
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("生产机")).toBeNull();
+    expect(head.textContent).toContain("1"); // 计数徽章折叠时仍可见
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("生产机")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(GROUP_KEY) ?? "[]")).toEqual([]);
+  });
+
+  it("折叠状态持久化：预置 localStorage 后重挂载仍折叠，展开写回空数组", () => {
+    localStorage.setItem(GROUP_KEY, JSON.stringify(["线上"]));
+    const { container, unmount } = render(<Sidebar {...base} sftpServers={[server]} />);
+    expect(screen.queryByText("生产机")).toBeNull();
+    fireEvent.click(container.querySelector('[data-server-group="线上"]') as HTMLElement);
+    expect(screen.getByText("生产机")).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(GROUP_KEY) ?? "[]")).toEqual([]);
+    unmount();
+    localStorage.removeItem(GROUP_KEY);
+  });
+
+  it("键盘可达：分组头 Enter/空格切换折叠", () => {
+    const { container } = render(<Sidebar {...base} sftpServers={[server]} />);
+    const head = container.querySelector('[data-server-group="线上"]') as HTMLElement;
+    fireEvent.keyDown(head, { key: "Enter" });
+    expect(screen.queryByText("生产机")).toBeNull();
+    fireEvent.keyDown(head, { key: " " });
+    expect(screen.getByText("生产机")).toBeTruthy();
+  });
+});
+
 describe("卷用量条（v0.50.2）", () => {
   const vol = {
     name: "系统 (C:\)",

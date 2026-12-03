@@ -700,6 +700,28 @@ export function saveSidebarCollapsed(v: boolean): void {
   }
 }
 
+// ---- v0.53 侧栏服务器分组折叠（键 = 分组显示名；空名分组统一记「默认」） ----
+const SIDEBAR_GROUPS_COLLAPSED_KEY = "rfm.sidebar-groups-collapsed";
+
+export function loadSidebarGroupsCollapsed(): string[] {
+  try {
+    const v = localStorage.getItem(SIDEBAR_GROUPS_COLLAPSED_KEY);
+    if (!v) return [];
+    const arr = JSON.parse(v);
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSidebarGroupsCollapsed(groups: string[]): void {
+  try {
+    localStorage.setItem(SIDEBAR_GROUPS_COLLAPSED_KEY, JSON.stringify(groups));
+  } catch {
+    /* ignore */
+  }
+}
+
 // ---- v0.18 差异比对偏好（层级 / 大小写 / mtime 容差） ----
 const DIFF_LEVEL_KEY = "rfm.diff-level";
 const DIFF_CASE_KEY = "rfm.diff-case-sensitive";
