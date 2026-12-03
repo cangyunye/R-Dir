@@ -43,3 +43,29 @@ test("树形图：展开的子目录内重命名后新名立即可见，手动�
   await expect(renamed).toBeVisible();
   await expect(page.locator(`[role="row"][data-path="${HOME}/Documents/readme.md"]`)).toHaveCount(0);
 });
+
+test("树形图：F2 对嵌套子项生效（选中项不在 pane.entries，stat_entry 兜底）", async ({ page }) => {
+  await installTauriMock(page);
+  await page.goto("/");
+  await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+
+  // 切树形 → 展开 Documents → 选中嵌套文件 readme.md（不在 pane.entries）
+  await page.locator('[data-view-mode="tree"]').click();
+  await page.locator(`[role="row"][data-path="${HOME}/Documents"] [aria-label]`).click();
+  const readme = page.locator(`[role="row"][data-path="${HOME}/Documents/readme.md"]`);
+  await expect(readme).toBeVisible();
+  await readme.click();
+
+  // F2 → 行内改名输入框出现在该行（此前查根条目不中静默放弃，F2 无效）
+  await page.keyboard.press("F2");
+  const input = page.locator(`[role="row"][data-path="${HOME}/Documents/readme.md"] input`);
+  await expect(input).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(input).toBeFocused();
+  await input.fill("F2ed.md");
+  await input.press("Enter");
+
+  // 提交落地：新行可见、旧行消失
+  await expect(page.locator(`[role="row"][data-path="${HOME}/Documents/F2ed.md"]`)).toBeVisible();
+  await expect(page.locator(`[role="row"][data-path="${HOME}/Documents/readme.md"]`)).toHaveCount(0);
+});

@@ -4923,6 +4923,19 @@ useEffect(() => {
     setRenaming({ paneId, path: entry.path, name: entry.name });
   }, []);
 
+  /** 快捷键动作的选中条目解析（fix-keymap F2）：先查 pane 根条目；树形图选中嵌套
+   *  子项时不在 pane.entries（children 由树组件本地持有），stat_entry 异步补真实
+   *  元数据（预览栏同款兜底）。此前查不到即静默放弃——F2/Enter 在树形图嵌套项上无效 */
+  const resolveSelectedEntry = useCallback(async (pane: PaneState, path: string): Promise<FileEntry | null> => {
+    const hit = pane.entries.find((x) => x.path === path);
+    if (hit) return hit;
+    try {
+      return await statEntry(path);
+    } catch {
+      return null;
+    }
+  }, []);
+
   const commitRename = useCallback(
     async (path: string, name: string) => {
       const r = renaming;
@@ -5645,14 +5658,16 @@ useEffect(() => {
     duplicate: () => void doDuplicate(),
     rename: () => {
       if (activePane?.selection.length === 1) {
-        const e = activePane.entries.find((x) => x.path === activePane.selection[0]);
-        if (e) startRename(activePane.id, e);
+        const path = activePane.selection[0];
+        // 树形图选中嵌套子项时不在 pane.entries（children 由树组件本地持有）→
+        // stat_entry 异步补真实元数据再起改名（同预览栏 statEntry 兜底，fix-keymap F2）
+        void resolveSelectedEntry(activePane, path).then((e) => e && startRename(activePane.id, e));
       }
     },
     open: () => {
       if (activePane?.selection.length === 1) {
-        const e = activePane.entries.find((x) => x.path === activePane.selection[0]);
-        if (e) openEntry(activePane.id, e);
+        const path = activePane.selection[0];
+        void resolveSelectedEntry(activePane, path).then((e) => e && openEntry(activePane.id, e));
       }
     },
     delete: () => void doDelete(),
@@ -5667,8 +5682,9 @@ useEffect(() => {
     compareSelected: () => {
       const pane = activePane;
       if (!pane || pane.selection.length !== 2) return;
-      const [a, b] = pane.selection.map((p) => pane.entries.find((x) => x.path === p));
-      if (a && b && !a.is_dir && !b.is_dir) handleCompareSelected([a.path, b.path]);
+      void Promise.all(pane.selection.map((p) => resolveSelectedEntry(pane, p))).then(([a, b]) => {
+        if (a && b && !a.is_dir && !b.is_dir) handleCompareSelected([a.path, b.path]);
+      });
     },
     undo: () => void undo(),
     redo: () => void redo(),
