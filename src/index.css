@@ -222,6 +222,36 @@
   animation: enter 150ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* Dialog 弹层（Overlay+Content）纳入素/雅（dts feat-favorites_favorites-overlay-anim-lag）。
+   ui/dialog.tsx 的 animate-in/out 是 shadcn 硬编码的 tw-animate-css 固定动画
+   （content 200ms / overlay 150ms、默认 ease），此前不在体系内：素模式照样播，
+   关闭拖尾真机实测 210-222ms（Radix 要等 exit 播完才卸载）。按上方菜单弹层同款惯例收口：
+   素（data-anim 无值或 =plain）= animation none——Radix presence 检测到 animationName
+   为 none 即刻卸载，Esc 瞬时消失；雅 = 纯 fade（Content/Overlay 同长同曲线，消双层
+   错拍拖尾），时长/缓动走体系变量。
+   必须显式归一 --tw-enter/exit-scale：dialog.tsx 仍带 zoom-in/out-95 类（其设置的
+   CSS 变量会被 enter/exit keyframes 的 transform 读到），保留即变 fade+scale——根
+   zoom（≠1）下 scale 动画触发整层重光栅化（真机取证偶发 123ms 掉帧）。
+   exit 走 data-state=closed 显式分支（动画属性值必须变化才有新动画，Radix 才会等
+   它播完再卸载）；该通道是 Radix 官方 presence 机制，与 ui/context-menu.tsx 注释里的
+   FocusScope 抢焦点坑不同源，安全。 */
+html:not([data-anim="elegant"]) [data-slot="dialog-overlay"],
+html:not([data-anim="elegant"]) [data-slot="dialog-content"] {
+  animation: none;
+}
+[data-anim="elegant"] [data-slot="dialog-overlay"],
+[data-anim="elegant"] [data-slot="dialog-content"] {
+  --tw-enter-opacity: 0;
+  --tw-exit-opacity: 0;
+  --tw-enter-scale: 1;
+  --tw-exit-scale: 1;
+  animation: enter var(--rdir-anim-dur, 180ms) var(--rdir-anim-ease, ease);
+}
+[data-anim="elegant"] [data-slot="dialog-overlay"][data-state="closed"],
+[data-anim="elegant"] [data-slot="dialog-content"][data-state="closed"] {
+  animation: exit var(--rdir-anim-dur, 180ms) var(--rdir-anim-ease, ease);
+}
+
 /* MenuGroup 折叠组身体（雅）：从 0fr 展开到 1fr + 淡入；素=0ms 即瞬时，
    与历史「expanded && 挂载」行为零 diff。折叠维持卸载（Radix 箭头导航不会
    落进不可见子项，也规避 FocusScope 退出动画问题）。 */
