@@ -284,7 +284,15 @@ export function FileTreeList({
 
   // 刷新（refreshKey 经由 entries 变化体现，这里按 currentDir 维度不够——
   // 改用 entries 引用：缓存里的子项可能已过期，全部作废重拉）
-  const entriesKey = useMemo(() => entries.map((e) => e.path).join("\n"), [entries]);
+  // 键 = 路径 + mtime 联合：fix/treeview 树形图子目录内改名未刷新——只看路径列表时，
+  // 改名发生在已展开子目录里根路径列表不变（手动刷新同样只换引用不改键），childrenMap
+  // 永不失效，旧名一直显示到切换视图重挂载。子项增删/改名必动其所在目录的 mtime
+  //（写内容不动目录 mtime，与 rdir-index 增量剪枝同一依据），根条目 mtime 进键后
+  // refreshPane 重 stat 即触发缓存作废重拉
+  const entriesKey = useMemo(
+    () => entries.map((e) => `${e.path}\u0000${e.modified}`).join("\n"),
+    [entries],
+  );
   useEffect(() => {
     genRef.current += 1;
     loadingRef.current.clear();

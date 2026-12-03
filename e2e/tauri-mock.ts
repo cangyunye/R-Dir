@@ -161,6 +161,9 @@ export async function installTauriMock(page: Page): Promise<void> {
     FS[`${HOME}/link-to-docs`] = FS[`${HOME}/Documents`];
 
     const NOW = 1_700_000_000_000;
+    // 目录 mtime 建模（fix/treeview）：子项增删改名 bump 父目录；entry() 从这里取
+    // modified——树形图缓存失效键（路径+mtime）依赖它在 e2e 里可变化
+    const dirMtimes = new Map<string, number>();
 
     /**
      * 侧边栏 SFTP：一台有已保存密码（一键重连），一台需手输。
@@ -206,7 +209,9 @@ export async function installTauriMock(page: Page): Promise<void> {
       is_dir: !!f.dir,
       is_symlink: !!f.symlink,
       size: f.dir ? 0 : (f.size ?? 0),
-      modified: NOW,
+      // 目录项用自己的 mtime（子项改名 bump 到 dirMtimes[该目录]），文件项恒 NOW——
+      // 目录自身 mtime 才是树形图缓存失效键需要的信号（子目录内改名 → 该目录 mtime 变）
+      modified: f.dir ? (dirMtimes.get(`${dir}/${f.name}`) ?? NOW) : NOW,
       created: NOW,
       permissions: f.dir ? "drwxr-xr-x" : "-rw-r--r--",
       extension: f.dir ? "" : extOf(f.name),
@@ -308,7 +313,8 @@ export async function installTauriMock(page: Page): Promise<void> {
         opened.push(String(a.path));
         return null;
       },
-      // 行内重命名：直接改虚拟 FS（右键重命名焦点回归用）
+      // 行内重命名：直接改虚拟 FS（右键重命名焦点回归用）；父目录 mtime +1
+      //（子项增删改名必动目录 mtime——fix/treeview 树形图改名刷新以此作缓存失效键）
       rename_entry: (a) => {
         const p = String(a.path);
         const newName = String(a.newName).trim();
@@ -321,6 +327,7 @@ export async function installTauriMock(page: Page): Promise<void> {
         const idx = dir.findIndex((x) => `${parent}/${x.name}` === p);
         if (idx < 0) throw new Error(`ENOENT: ${p}`);
         dir[idx] = { ...dir[idx], name: newName };
+        dirMtimes.set(parent, (dirMtimes.get(parent) ?? NOW) + 1);
         return `${parent}/${newName}`;
       },
       // 按裁决表复制（粘贴用）：虚拟 FS 内追加条目，返回创建路径（rename 裁决改用新名）
