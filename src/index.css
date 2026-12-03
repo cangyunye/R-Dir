@@ -269,6 +269,31 @@ html:not([data-anim="elegant"]) [data-slot="dialog-content"] {
   animation: enter 200ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* 操作气泡卡片的边缘阴影。两层来源：
+   - ::before 垫底 = 主题阴影 --shadow（调色盘「阴影」预设；部分主题包带色偏，
+     如 verdant 绿调 / lavender 紫调——这是随调色盘走的那一层）；
+   - 卡片自身 = 贴边阴影（1px + 4px 两层近距投影 + 一层中距），恒在。
+   为何拆两处：--shadow 是下偏 12–16px、模糊 32–40px 的大投影，白卡浮在浅色界面上
+   轮廓几乎不可见；而预设允许取值 none，与边缘层写在同一条 box-shadow 里会整条
+   声明失效，故主题阴影单独走伪元素。z-index:-1 落在卡片之下（外层 fixed 容器
+   构成层叠上下文），backdrop-blur 采样不受影响。 */
+[data-toast-card] {
+  position: relative;
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.1),
+    0 4px 14px rgb(15 23 42 / 0.1),
+    0 14px 36px -8px rgb(15 23 42 / 0.14);
+}
+[data-toast-card]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--shadow);
+  z-index: -1;
+  pointer-events: none;
+}
+
 /* MenuGroup 折叠组身体（雅）：从 0fr 展开到 1fr + 淡入；素=0ms 即瞬时，
    与历史「expanded && 挂载」行为零 diff。折叠维持卸载（Radix 箭头导航不会
    落进不可见子项，也规避 FocusScope 退出动画问题）。 */

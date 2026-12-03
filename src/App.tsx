@@ -462,13 +462,16 @@ function isRemoteSchemePath(path: string): boolean {
   );
 }
 
-/** v0.53 操作气泡图标槽（iOS 弹窗卡片式）：kind → 圆形槽配色 + lucide 图标；
- *  copy 蓝 / cut 琥珀 / paste·通用成功 绿（paste 有专属剪刀板图标，缺省用对勾） */
+/** v0.53 操作气泡图标槽（iOS 弹窗卡片式）：kind → 圆形槽配色 + lucide 图标。
+ *  配色全部取主题 token（调色盘同步，此前写死 Tailwind 色板、换主题不跟随）：
+ *  copy → 主色（随「全局色相联动」旋转）；paste·通用成功 → 成功色 --ok；
+ *  cut → 文件夹色 --folder——调色盘没有「警告」token，借用同属功能色的黄色系
+ *  （功能色与全局约定一致，不跟随色相旋转）。paste 有专属图标，缺省用对勾 */
 const TOAST_KIND_STYLE: Record<"copy" | "cut" | "paste" | "check", { slot: string; icon: typeof Check }> = {
-  copy: { slot: "bg-blue-500/10 text-blue-600 dark:text-blue-400", icon: ClipboardCheck },
-  cut: { slot: "bg-amber-500/10 text-amber-600 dark:text-amber-400", icon: Scissors },
-  paste: { slot: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", icon: ClipboardPaste },
-  check: { slot: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", icon: Check },
+  copy: { slot: "bg-primary/10 text-primary", icon: ClipboardCheck },
+  cut: { slot: "bg-folder/10 text-folder", icon: Scissors },
+  paste: { slot: "bg-ok/10 text-ok", icon: ClipboardPaste },
+  check: { slot: "bg-ok/10 text-ok", icon: Check },
 };
 
 function ToastIconSlot({ kind }: { kind?: "copy" | "cut" | "paste" }) {
@@ -6881,8 +6884,11 @@ useEffect(() => {
       )}
 
       {/* v0.14 复制/剪切成功提示：窗内居中，约 1 秒消失；v0.53 升级 iOS 弹窗卡片——
-          圆角大卡 + 着色圆形图标槽（copy 蓝/cut 琥珀/paste·成功 绿）+ 雅模式丝滑入场
-          （index.css data-toast-card）；error 变体 = 传输/覆盖失败（红系同造型、停留更久）。
+          圆角大卡 + 着色圆形图标槽 + 雅模式丝滑入场（index.css data-toast-card）；
+          error 变体 = 传输/覆盖失败（红系同造型、停留更久）。
+          宽度贴合内容：短文案不撑开（v0.53 卡片化一度写死 min-w-56，「已复制」右侧大片留白），
+          长文案在本浮层共用的入口里确实存在（收藏 / 版本 / 传输失败提示），到 max-w 折行。
+          配色取主题 token、边缘阴影见 index.css [data-toast-card]。
           data-toast/data-variant/文本内容为 e2e 断言依赖，保持不变 */}
       {clipboardTip && (
         <div
@@ -6894,10 +6900,10 @@ useEffect(() => {
           <div
             data-toast-card=""
             className={cn(
-              "flex gap-3 rounded-xl border px-5 py-3.5 text-sm font-medium shadow-elevate backdrop-blur-md",
+              "flex max-w-[min(70vw,36rem)] gap-3 rounded-xl border px-5 py-3.5 text-sm font-medium backdrop-blur-md",
               clipboardTip.variant === "error"
-                ? "max-w-[70vw] items-start border-destructive/30 bg-destructive/10 text-destructive"
-                : "min-w-56 items-center border-border/60 bg-background/95 text-foreground",
+                ? "items-start border-destructive/30 bg-destructive/10 text-destructive"
+                : "items-center border-primary/25 bg-background/95 text-foreground",
             )}
           >
             {clipboardTip.variant === "error" ? (
