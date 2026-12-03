@@ -256,25 +256,28 @@ export function BatchRenameDialog({
             <div className="text-sm font-semibold">{t("批量改名")}</div>
             <div className="text-[11px] text-muted-foreground">{t("仅当前窗格 · 改名后扩展名保持不变")}</div>
           </div>
-          <button
-            data-testid="br-maximize"
-            onClick={() => setMaximized((m) => !m)}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            title={
-              maximized
-                ? t("还原窗口（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
-                : t("最大化（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
-            }
-          >
-            {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-          </button>
-          <button
-            onClick={() => !busy && onClose()}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            title={t("关闭（Esc）")}
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {/* 最大化/关闭按钮组右靠（justify-between 只认两个子元素；曾因平铺三子元素把最大化挤到正中） */}
+          <div className="flex items-center gap-1">
+            <button
+              data-testid="br-maximize"
+              onClick={() => setMaximized((m) => !m)}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={
+                maximized
+                  ? t("还原窗口（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
+                  : t("最大化（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
+              }
+            >
+              {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+            <button
+              onClick={() => !busy && onClose()}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={t("关闭（Esc）")}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* 来源条 */}
