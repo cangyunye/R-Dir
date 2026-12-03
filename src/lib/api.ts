@@ -431,8 +431,16 @@ export const sftpRemoveServer = (id: string) =>
 export const sftpSetServerGroup = (ids: string[], group: string) =>
   invoke<SftpServerView[]>("sftp_set_server_group", { ids, group });
 
-export const sftpConnect = (server: SftpServerConfig) =>
-  invoke<SftpServerView>("sftp_connect", { server });
+/** 连接 SFTP 服务器。requestId 非空时该次建连可经 sftpCancelConnect 掐断
+ *  （连接框「取消」）；缺省不可取消（侧栏重连/会话恢复等无取消入口的调用方）。
+ *  后端另有建连整体时限兜底，任何调用方都不会永远挂着 */
+export const sftpConnect = (server: SftpServerConfig, opts?: { requestId?: string }) =>
+  invoke<SftpServerView>("sftp_connect", { server, requestId: opts?.requestId ?? null });
+
+/** 掐断进行中的 SFTP 建连（requestId = 发起 sftpConnect 时传的同值）；该次连接
+ *  已结束则为空操作。关框即刻生效，不必等它返回 */
+export const sftpCancelConnect = (requestId: string) =>
+  invoke<void>("sftp_cancel_connect", { requestId });
 
 export const sftpDisconnect = (id: string) =>
   invoke<void>("sftp_disconnect", { id });

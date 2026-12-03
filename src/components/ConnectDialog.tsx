@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderCog, FolderOpen, KeyRound, Loader2, Lock, Server, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { getHomeDir, sftpConnect } from "@/lib/api";
+import { getHomeDir, sftpCancelConnect, sftpConnect } from "@/lib/api";
 import { dialogOpen } from "@/lib/fileDialog";
+import { isCancelledError } from "@/lib/i18n";
 import type { MasterKeyStatus, SftpServerConfig, SftpServerView } from "@/lib/types";
 import { useT } from "@/lib/LanguageProvider";
 
@@ -34,6 +35,8 @@ export interface SftpConnectInitial {
  * - v0.31「保存」：只写清单不连接、不导航（改分组/改名等整理场景）
  * - v0.46 覆盖确认：身份即 user@host:port，提交撞到已有条目（且非编辑当前
  *   这台）时先经 confirmOverwrite 确认，取消则不动清单
+ * - 连接可取消：握手期间「取消」/ 关闭 / 点遮罩照常可用，关框即刻生效（不等后端），
+ *   在途建连由后端掐断；迟到的结果一律作废，不回写已关闭的框
  */
 export function ConnectDialog({
   open,
@@ -74,6 +77,12 @@ export function ConnectDialog({
   const [passphrase, setPassphrase] = useState("");
   const [savePassphrase, setSavePassphrase] = useState(false);
   const [loading, setLoading] = useState(false);
+  /** loading 期间是否正处「连接在途」（可取消）；否则是仅保存等不可取消的短操作 */
+  const [connecting, setConnecting] = useState(false);
+  /** 连接尝试序号：取消/关框即自增，在途 promise 落定后据此判定已作废（迟到结果不回写） */
+  const attemptRef = useRef(0);
+  /** 在途连接的 requestId（取消时交给后端掐断） */
+  const inflightRef = useRef<string | null>(null);
   const [error, setError] = useState("");
   /** 分组候选下拉（v0.52 datalist 原生白气泡不合主题，改主题化 combobox）：
    *  open=候选展开、hi=键盘高亮项 */
@@ -90,7 +99,27 @@ export function ConnectDialog({
     [servers, group],
   );
 
+  /** 掐断在途连接：作废其结果并通知后端中断握手，表单回到空闲。不必等后端，即刻生效 */
+  const cancelInflight = useCallback(() => {
+    const requestId = inflightRef.current;
+    if (!requestId) return;
+    inflightRef.current = null;
+    attemptRef.current += 1;
+    setLoading(false);
+    setConnecting(false);
+    void sftpCancelConnect(requestId).catch(() => {});
+  }, []);
+
+  /** 关框：在途连接一并放弃。对话框自己的关闭入口（取消/关闭/遮罩）都走这里；
+   * 外部直接置 open=false 的路径由下方 effect 兜底 */
+  const close = useCallback(() => {
+    cancelInflight();
+    onClose();
+  }, [cancelInflight, onClose]);
+
   useEffect(() => {
+    // 外部关框、或框开着却被重新预填另一台：在途连接一律作废
+    cancelInflight();
     if (open) {
       setHost(initial?.host ?? "");
       setPort(initial?.port ?? 22);
@@ -104,8 +133,9 @@ export function ConnectDialog({
       setAuthMode(initial?.auth === "publicKey" ? "PublicKey" : "Password");
       setError("");
       setLoading(false);
+      setConnecting(false);
     }
-  }, [open, initial]);
+  }, [open, initial, cancelInflight]);
 
   /** 浏览选择私钥文件：对话框默认落 ~/.ssh（主目录不可得时交给系统对话框自行定位） */
   const browseKey = useCallback(async () => {
@@ -165,25 +195,42 @@ export function ConnectDialog({
     async (config?: SftpServerConfig) => {
       const cfg = config ?? buildConfig();
       if (!cfg) return;
+      if (inflightRef.current) return; // 已有连接在途（如密码框回车）：不重复发起
       if (!(await checkOverwrite(cfg))) return;
+      const attempt = ++attemptRef.current;
+      const requestId = `sftp-conn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      inflightRef.current = requestId;
       setLoading(true);
+      setConnecting(true);
       setError("");
       try {
-        const view = await sftpConnect(cfg);
+        const view = await sftpConnect(cfg, { requestId });
+        // 已取消（关框时序号自增）：迟到的成功作废，不导航
+        if (attempt !== attemptRef.current) return;
+        inflightRef.current = null;
         onConnected(cfg, view);
         onClose();
       } catch (e) {
+        if (attempt !== attemptRef.current) return; // 已取消：迟到/取消的错误不展示
         const msg = String(e);
-        if (msg.includes("NEED_MASTER_KEY")) {
+        if (isCancelledError(msg)) {
+          setError(""); // 后端判定被取消：静默收尾，不当作错误
+        } else if (msg.includes("NEED_MASTER_KEY")) {
           setError(t("需要设置/输入主密钥以解密保存的密码"));
           onNeedMasterKey(cfg);
         } else {
           setError(msg);
         }
-        setLoading(false);
+      } finally {
+        // 仅未作废的尝试回写状态（已取消的框可能已重新打开，别把新一轮的 loading 清掉）
+        if (attempt === attemptRef.current) {
+          inflightRef.current = null;
+          setLoading(false);
+          setConnecting(false);
+        }
       }
     },
-    [buildConfig, checkOverwrite, onConnected, onClose, onNeedMasterKey],
+    [buildConfig, checkOverwrite, onConnected, onClose, onNeedMasterKey, t],
   );
 
   /** v0.31 仅保存：写清单后关闭，不发起连接、不切换目录 */
@@ -205,11 +252,14 @@ export function ConnectDialog({
 
   if (!open) return null;
 
+  /** 仅保存等不可取消的短操作进行中：整框锁定（与旧行为一致）；连接在途时关闭类控件保持可用 */
+  const locked = loading && !connecting;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !loading) onClose();
+        if (e.target === e.currentTarget && !locked) close();
       }}
     >
       <div className="w-[460px] max-w-[94vw] rounded-lg border bg-background shadow-xl">
@@ -218,8 +268,8 @@ export function ConnectDialog({
             <Server className="h-4 w-4 text-muted-foreground" />
             {t("SFTP 连接")}
           </div>          <button
-            onClick={onClose}
-            disabled={loading}
+            onClick={close}
+            disabled={locked}
             className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <X className="h-4 w-4" />
@@ -404,7 +454,8 @@ export function ConnectDialog({
               {masterKey.active ? t("主密钥已解锁（本会话）") : masterKey.configured ? t("已设置主密钥") : t("未设置主密钥")}
             </span>
             <div className="flex gap-2">
-              <Button variant="ghost" size="sm" onClick={onClose} disabled={loading}>
+              {/* 连接在途时即「取消连接」：关框即刻生效，在途握手由后端掐断 */}
+              <Button variant="ghost" size="sm" onClick={close} disabled={locked}>
                 {t("取消")}
               </Button>
               {onSaveOnly && (
@@ -419,8 +470,8 @@ export function ConnectDialog({
                 </Button>
               )}
               <Button size="sm" onClick={() => void submit()} disabled={loading}>
-                {loading && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
-                {t("连接")}
+                {connecting && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+                {connecting ? t("{phase}中…", { phase: t("连接") }) : t("连接")}
               </Button>
             </div>
           </div>

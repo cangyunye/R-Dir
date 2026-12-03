@@ -683,7 +683,22 @@ async fn c_sftp_reset_master_key(ctx: &WebCtx, _args: &Value) -> Result<Value, S
 #[cfg(feature = "sftp")]
 async fn c_sftp_connect(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let server = arg(args, "server")?;
-    val(crate::sftp_connect_core(&ctx.state, &sftp_servers_path(ctx), server).await)
+    let request_id: Option<String> = opt_arg(args, "requestId")?;
+    val(crate::sftp_connect_core(
+        &ctx.state,
+        &sftp_servers_path(ctx),
+        server,
+        request_id,
+    )
+    .await)
+}
+
+/// 掐断在途建连（与桌面连接框「取消」同构；requestId = 发起 sftp_connect 时传的同值）
+#[cfg(feature = "sftp")]
+async fn c_sftp_cancel_connect(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let request_id: String = arg(args, "requestId")?;
+    crate::sftp_cancel_connect_core(&ctx.state, &request_id);
+    Ok(Value::Null)
 }
 
 #[cfg(feature = "sftp")]
@@ -1235,6 +1250,7 @@ web_commands! {
     "sftp_set_master_key" => c_sftp_set_master_key @ write,
     "sftp_reset_master_key" => c_sftp_reset_master_key @ write,
     "sftp_connect" => c_sftp_connect @ read,
+    "sftp_cancel_connect" => c_sftp_cancel_connect @ read,
     "sftp_disconnect" => c_sftp_disconnect @ read,
     // 落临时目录（远程预览前置）= 缓存类，只读可用
     "sftp_download" => c_sftp_download @ read,
@@ -1387,6 +1403,7 @@ mod tests {
             // 第三批：SFTP / 比对 / 文本 / 搜索锚点
             "sftp_list_servers",
             "sftp_connect",
+            "sftp_cancel_connect",
             "sftp_upload",
             "sftp_relay",
             "sftp_download_to",

@@ -78,6 +78,10 @@ pub struct AppState {
     pub master_key: tokio::sync::Mutex<Option<Vec<u8>>>,
     /// 插件注册表启用状态（v0.5，plugins.json 持久化）
     pub plugins: plugins::PluginState,
+    /// SFTP 建连取消令牌（requestId → watch 发送端，连接框「取消」掐断在途握手）
+    #[cfg(feature = "sftp")]
+    pub sftp_connect_cancels:
+        std::sync::Mutex<std::collections::HashMap<String, tokio::sync::watch::Sender<bool>>>,
     /// 目录大小统计的取消标记（id → flag，右键「属性」用）
     pub size_cancels: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -772,14 +776,16 @@ pub(crate) async fn sftp_reset_master_key_core(
 
 /// 连接服务器（密码/密钥认证；存盘的加密密码在此时用 master-key 解密）。
 /// 密码/口令/密钥留空时回退到 servers.json 中已保存的配置（供"断开后一键重连"）。
+/// request_id 非空时该次建连可经 [`sftp_cancel_connect`] 掐断（连接框「取消」）。
 #[cfg(feature = "sftp")]
 #[tauri::command]
 async fn sftp_connect(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     server: sftp::servers::ServerConfigFile,
+    request_id: Option<String>,
 ) -> Result<sftp::ServerView, String> {
-    sftp_connect_core(&state, &sftp_servers_path(&app)?, server).await
+    sftp_connect_core(&state, &sftp_servers_path(&app)?, server, request_id).await
 }
 
 /// sftp_connect 核心（GUI 命令与 web 桥共用）
@@ -787,7 +793,59 @@ async fn sftp_connect(
 pub(crate) async fn sftp_connect_core(
     state: &AppState,
     path: &std::path::PathBuf,
+    server: sftp::servers::ServerConfigFile,
+    request_id: Option<String>,
+) -> Result<sftp::ServerView, String> {
+    // 取消令牌先于一切登记：建连与取消是两条独立 IPC，用户点得到「取消」时令牌
+    // 必须已在表里（IPC 按序送达，本命令开始执行即登记，远早于下一次点击）。
+    // 已被抢先取消（令牌已是 true）→ connect_with_deadline 的取消分支首次轮询即胜出
+    let cancel = register_connect_cancel(state, request_id.as_deref());
+    let result = sftp_connect_inner(state, path, server, request_id.as_deref(), cancel).await;
+    clear_connect_cancel(state, request_id.as_deref());
+    result
+}
+
+/// 登记建连取消令牌，返回供建连 select 轮询的接收端（request_id 为空 = 不可取消）
+#[cfg(feature = "sftp")]
+fn register_connect_cancel(
+    state: &AppState,
+    request_id: Option<&str>,
+) -> Option<sftp::session::CancelSignal> {
+    let id = request_id?;
+    let tx = state
+        .sftp_connect_cancels
+        .lock()
+        .unwrap()
+        .entry(id.to_string())
+        .or_insert_with(|| tokio::sync::watch::channel(false).0)
+        .clone();
+    Some(tx.subscribe())
+}
+
+/// 建连结束（成功/失败/取消）后摘除令牌；之后的取消调用为空操作
+#[cfg(feature = "sftp")]
+fn clear_connect_cancel(state: &AppState, request_id: Option<&str>) {
+    if let Some(id) = request_id {
+        state.sftp_connect_cancels.lock().unwrap().remove(id);
+    }
+}
+
+/// 该次建连是否已被取消（与 [`sftp_cancel_connect_core`] 抢同一把注册表锁 → 判定原子）
+#[cfg(feature = "sftp")]
+fn is_connect_cancelled(state: &AppState, request_id: Option<&str>) -> bool {
+    request_id
+        .and_then(|id| state.sftp_connect_cancels.lock().unwrap().get(id).map(|tx| *tx.borrow()))
+        .unwrap_or(false)
+}
+
+/// sftp_connect 主体（令牌已登记）：回退存盘配置 → 解密 → 建连 → 入池
+#[cfg(feature = "sftp")]
+async fn sftp_connect_inner(
+    state: &AppState,
+    path: &std::path::PathBuf,
     mut server: sftp::servers::ServerConfigFile,
+    cancel_id: Option<&str>,
+    cancel: Option<sftp::session::CancelSignal>,
 ) -> Result<sftp::ServerView, String> {
     ensure_plugin(&state, "sftp")?;
     // 回退到已保存配置：host 留空 = 只传 id（会话恢复），整条回退存盘配置；
@@ -859,9 +917,48 @@ pub(crate) async fn sftp_connect_core(
         server.root.clone(),
         &server.auth,
     );
+    let key = sftp::pool_key(&cfg.user, &cfg.host, cfg.port);
+    // 已连接：直接返回，不重新握手（侧栏重连/会话恢复/自动连接会对同一台反复 connect）
+    {
+        let pool = state.sftp_pool.lock().await;
+        if pool.get(&key).is_some() {
+            return Ok(sftp::to_view(&server, &pool));
+        }
+    }
+    // 握手期间不持会话池锁（见 sftp::connect_session 文档），建好再锁池入池
+    let session = sftp::connect_session(&cfg, cancel).await?;
     let mut pool = state.sftp_pool.lock().await;
-    sftp::connect_and_store(&mut pool, &cfg).await?;
+    // 取消与入池在此定序：取消先到 → 丢弃刚建好的会话（不出现在池里）；
+    // 入池先到 → 取消落空，调用方按成功处理
+    if is_connect_cancelled(state, cancel_id) {
+        return Err(ERR_CANCELLED.into());
+    }
+    // 握手期间另一路已把同一台连进池（并发 connect）：保留先到者，后到的会话直接丢弃
+    if pool.get(&key).is_none() {
+        pool.put(&key, session);
+    }
     Ok(sftp::to_view(&server, &pool))
+}
+
+/// 取消进行中的 SFTP 建连（连接框「取消」/关闭时调用）。request_id = 发起连接时
+/// 传的同值；该次连接已结束（令牌已清理）则为空操作。
+#[cfg(feature = "sftp")]
+#[tauri::command]
+async fn sftp_cancel_connect(
+    state: tauri::State<'_, AppState>,
+    request_id: String,
+) -> Result<(), String> {
+    sftp_cancel_connect_core(&state, &request_id);
+    Ok(())
+}
+
+/// sftp_cancel_connect 核心（GUI 命令与 web 桥共用）
+#[cfg(feature = "sftp")]
+pub(crate) fn sftp_cancel_connect_core(state: &AppState, request_id: &str) {
+    if let Some(tx) = state.sftp_connect_cancels.lock().unwrap().get(request_id) {
+        // send_replace：无论此刻有无接收端都把值写入（建连侧 select 首次轮询即可见）
+        tx.send_replace(true);
+    }
 }
 
 /// 断开服务器连接
@@ -3445,6 +3542,8 @@ pub fn run() {
         #[cfg(feature = "sftp")]
         sftp_connect,
         #[cfg(feature = "sftp")]
+        sftp_cancel_connect,
+        #[cfg(feature = "sftp")]
         sftp_disconnect,
         #[cfg(feature = "sftp")]
         sftp_download,
@@ -3649,6 +3748,9 @@ fn allow_exit(state: tauri::State<'_, AppState>) {
 #[cfg(all(test, feature = "sftp"))]
 mod sftp_tests {
     use super::sftp;
+    use super::{
+        sftp_cancel_connect_core, sftp_connect_core, AppState, ERR_CANCELLED,
+    };
     use sftp::session::{AuthMethod, ServerConfig};
 
     #[tokio::test]
@@ -3831,6 +3933,132 @@ mod sftp_tests {
         assert_eq!(out["auth"], "publicKey");
         assert_eq!(out["keyPath"], "/Users/vigil/.ssh/id_ed25519");
         assert_eq!(out["savePassphrase"], false);
+    }
+
+    /// 建连取消注册表：登记 → 取消置位 → 判定为已取消；清理后取消为空操作；
+    /// 无 request_id = 不可取消
+    #[test]
+    fn connect_cancel_registry_lifecycle() {
+        use super::{clear_connect_cancel, is_connect_cancelled, register_connect_cancel};
+        let state = AppState::default();
+        assert!(!is_connect_cancelled(&state, Some("r1")), "未登记不应算取消");
+        // 未知 id 的取消 = 空操作（该次连接已结束/令牌已清理），不得留下登记项
+        sftp_cancel_connect_core(&state, "nope");
+        assert!(state.sftp_connect_cancels.lock().unwrap().is_empty());
+
+        let rx = register_connect_cancel(&state, Some("r1")).expect("带 id 应返回信号");
+        assert!(!*rx.borrow());
+        sftp_cancel_connect_core(&state, "r1");
+        assert!(is_connect_cancelled(&state, Some("r1")));
+        assert!(*rx.borrow(), "建连侧轮询的接收端应看到置位");
+        clear_connect_cancel(&state, Some("r1"));
+        assert!(!is_connect_cancelled(&state, Some("r1")), "清理后不再算取消");
+        assert!(state.sftp_connect_cancels.lock().unwrap().is_empty());
+
+        assert!(register_connect_cancel(&state, None).is_none());
+        assert!(state.sftp_connect_cancels.lock().unwrap().is_empty());
+    }
+
+    /// 命令级取消（半死对端：banner + KEXINIT 后不应答）：
+    /// 1. 建连期间不持会话池锁——此前全程持锁，一台连不上会卡住其他已连接服务器的全部操作；
+    /// 2. 取消 → CANCELLED，池内不留会话、令牌已清理；
+    /// 3. 对端观察到连接关闭（socket 回收）
+    #[tokio::test]
+    async fn connect_command_cancel_releases_pool_and_socket() {
+        use sftp::session::test_support::{expect_server_eof, stall_server};
+        use sftp::servers::ServerConfigFile;
+        let (addr, server) = stall_server(true).await;
+        let state = std::sync::Arc::new(AppState::default());
+        let path = std::env::temp_dir().join(format!(
+            "rdir-sftp-cancel-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let file = ServerConfigFile {
+            id: "u@stall:22".into(),
+            name: "stall".into(),
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            user: "u".into(),
+            root: None,
+            group: String::new(),
+            auth: sftp::servers::AuthConfig::Password {
+                password: "p".into(),
+                save_password: false,
+            },
+        };
+        let (st, path2) = (state.clone(), path.clone());
+        let conn = tokio::spawn(async move {
+            sftp_connect_core(&st, &path2, file, Some("req-1".into()))
+                .await
+                .map(|_| ())
+        });
+        // 让握手推进到等待密钥交换回复
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(!conn.is_finished(), "半死对端不应自行结束");
+        assert!(
+            state.sftp_pool.try_lock().is_ok(),
+            "建连期间不得持有会话池锁（会卡住其他服务器的操作）"
+        );
+        assert!(!state.sftp_connect_cancels.lock().unwrap().is_empty(), "令牌应在途");
+
+        sftp_cancel_connect_core(&state, "req-1");
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), conn)
+            .await
+            .expect("取消后应立即返回")
+            .expect("建连任务不应 panic")
+            .expect_err("被取消的建连不应成功");
+        assert_eq!(err, ERR_CANCELLED);
+        assert!(state.sftp_pool.lock().await.keys().is_empty(), "取消的会话不得入池");
+        assert!(state.sftp_connect_cancels.lock().unwrap().is_empty(), "令牌应清理");
+        expect_server_eof(server, "命令取消").await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 已连接快路径（真机 sshd，忽略态）：同一台第二次 connect 复用池中会话，不重新
+    /// 握手。侧栏重连 / 会话恢复 / ensureConnected 会对同一台反复 connect，每次都握手
+    /// 是回归——以耗时区分：握手 ≥ 一个 RTT + 密钥交换，池中命中仅锁池查表
+    #[tokio::test]
+    #[ignore]
+    async fn reconnect_already_connected_skips_handshake() {
+        let user = std::env::var("RDIR_TEST_USER").unwrap_or_else(|_| "vigil".into());
+        let state = AppState::default();
+        let path = std::env::temp_dir().join(format!("rdir-sftp-fastpath-{}.json", std::process::id()));
+        let mk = || sftp::servers::ServerConfigFile {
+            id: format!("{user}@127.0.0.1:22"),
+            name: String::new(),
+            host: "127.0.0.1".into(),
+            port: 22,
+            user: user.clone(),
+            root: None,
+            group: String::new(),
+            auth: sftp::servers::AuthConfig::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+                save_passphrase: false,
+            },
+        };
+        let t0 = std::time::Instant::now();
+        let first = sftp_connect_core(&state, &path, mk(), None)
+            .await
+            .expect("首次连接");
+        let first_ms = t0.elapsed().as_millis();
+        assert!(first.connected);
+
+        let t1 = std::time::Instant::now();
+        let second = sftp_connect_core(&state, &path, mk(), None)
+            .await
+            .expect("二次连接");
+        let second_ms = t1.elapsed().as_millis();
+        assert!(second.connected);
+        assert!(
+            second_ms < 50,
+            "已连接的服务器再次 connect 应直接返回（实测 {second_ms}ms；首次握手 {first_ms}ms）"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// 远程写操作全链路：mkdir → touch → upload → rename → download → remove → rmdir

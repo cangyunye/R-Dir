@@ -137,6 +137,8 @@ export async function installTauriMock(page: Page): Promise<void> {
       "sftp://u@127.0.0.1:22/remote/src/tree": [{ name: "inner.txt", size: 10 }],
       "sftp://u@127.0.0.1:22/remote/dst": [{ name: "tree", dir: true }],
       "sftp://u@127.0.0.1:22/remote/dst/tree": [{ name: "inner.txt", size: 12 }],
+      // v0.53 建连可取消：「测试机」经连接框连通后的默认目录（取消→重开→再连接的落点）
+      "sftp://tester@10.0.0.9:22/home/tester": [{ name: "readme.txt", size: 12 }],
     };
     // v0.52 批量改名分页夹具：独立顶层目录（>20 条触发翻页；不动家目录 6 项）
     FS["/mock/bulk"] = Array.from({ length: 25 }, (_, i) => ({
@@ -910,9 +912,29 @@ export async function installTauriMock(page: Page): Promise<void> {
         const cfg = a.server as Record<string, unknown> | undefined;
         const id = cfg?.id ? String(cfg.id) : `${cfg?.user}@${cfg?.host}:${cfg?.port}`;
         sftpConnects.push(id);
+        const requestId = a.requestId == null ? null : String(a.requestId);
+        sftpConnectRequests.push({ id, requestId });
+        // 挂起模式（rdir.e2e.sftp-connect-hang=1）：握手卡住不落定，直到 sftp_cancel_connect
+        // 以同 requestId 掐断（模拟不可达/半死主机；真实后端另有 30 秒整体时限兜底）
+        if (requestId && sessionStorage.getItem("rdir.e2e.sftp-connect-hang") === "1") {
+          return new Promise((_resolve, reject) => {
+            sftpConnectPending.set(requestId, reject);
+          });
+        }
         const s = SFTP_SERVERS.find((x) => x.id === id);
         if (s) s.connected = true;
         return { ...(s ?? SFTP_SERVERS[0]), connected: true };
+      },
+      // 掐断在途建连：挂起模式下的连接以 CANCELLED 落定；连接已结束/未知 id = 空操作
+      sftp_cancel_connect: (a) => {
+        const requestId = String(a.requestId ?? "");
+        sftpConnectCancels.push(requestId);
+        const reject = sftpConnectPending.get(requestId);
+        if (reject) {
+          sftpConnectPending.delete(requestId);
+          reject("CANCELLED");
+        }
+        return null;
       },
       // 仅保存/连接成功都会走这里：按 id 更新可编辑字段（名称/分组/根目录），
       // connected 状态与真实后端一致取自会话池（mock 里即条目自身），不因保存而连接
@@ -1153,6 +1175,11 @@ export async function installTauriMock(page: Page): Promise<void> {
     /** v0.31 服务器分组整理与连接调用记录（断言「保存」不连接） */
     const sftpSetGroup: { ids: string[]; group: string }[] = [];
     const sftpConnects: string[] = [];
+    /** v0.53 建连可取消回归：每次 sftp_connect 的 (服务器 id, requestId) 与取消调用记录 */
+    const sftpConnectRequests: { id: string; requestId: string | null }[] = [];
+    const sftpConnectCancels: string[] = [];
+    /** 挂起模式下的在途连接：requestId → reject（sftp_cancel_connect 命中即以 CANCELLED 落定） */
+    const sftpConnectPending = new Map<string, (reason: unknown) => void>();
     /** copy_entries_plan 调用记录（v0.32 同名目录「覆盖」裁决回归用） */
     const copyPlans: {
       paths: string[];
@@ -1235,7 +1262,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       }
       return origFetch ? origFetch(input, init) : Promise.reject(new Error("fetch unavailable"));
     }) as typeof window.fetch;
-    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, servers: SFTP_SERVERS };
+    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, servers: SFTP_SERVERS };
   });
 }
 

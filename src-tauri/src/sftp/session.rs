@@ -5,8 +5,11 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 
 use russh::client;
@@ -18,6 +21,107 @@ use super::proto::{self, Buf, SftpAttrs};
 /// v0.44.0 流式中转的在途读请求数（download_pipe 读窗口，channel 容量同值 = 天然背压）：
 /// 16 × 128KB ≈ 2MB 在途数据；比写窗口（32）保守——读响应包更大，服务端并发余量未知
 pub const RELAY_WINDOW: usize = 16;
+
+/// 建连整体时限（DNS + TCP + SSH 握手 + 认证 + SFTP 初始化）。russh 默认不设任何超时
+/// （Config::inactivity_timeout / keepalive_interval 均为 None），对端接受 TCP 后不应答
+/// （非 SSH 端口、半死主机、黑洞防火墙）会永远挂着；给个兜底上限，正常网络下全流程
+/// 远快于此（高延迟链路全流程约 10 个 RTT）
+pub const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 连接取消信号（watch 接收端）：置位 = 调用方要求中断建连
+pub type CancelSignal = tokio::sync::watch::Receiver<bool>;
+
+/// 外部掐断开关：置位后唤醒正阻塞在流上的任务（流每次轮询前登记 waker）
+#[derive(Default)]
+struct KillSwitch {
+    killed: std::sync::atomic::AtomicBool,
+    waker: std::sync::Mutex<Option<std::task::Waker>>,
+}
+
+impl KillSwitch {
+    fn kill(&self) {
+        self.killed
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(w) = self.waker.lock().unwrap().take() {
+            w.wake();
+        }
+    }
+
+    fn check(&self) -> std::io::Result<()> {
+        if self.killed.load(std::sync::atomic::Ordering::Acquire) {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionAborted,
+                "connect cancelled",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// 可外部掐断的 TCP 流：包住交给 russh 的 socket，kill 置位后读写立即报错。
+/// russh 会话任务自己持有 stream——取消建连时丢弃 future 只能断掉消息通道，而首轮
+/// 密钥交换完成前 is_rekeying() 恒真、主循环不轮询该通道，任务卡在读 socket 上
+/// 不会回头看到通道关闭；须经由流本身把它叫醒，否则对端半死时每次取消都泄漏
+/// 一个任务 + socket
+struct KillableStream {
+    inner: tokio::net::TcpStream,
+    switch: Arc<KillSwitch>,
+}
+
+impl AsyncRead for KillableStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        if let Err(e) = this.switch.check() {
+            return Poll::Ready(Err(e));
+        }
+        *this.switch.waker.lock().unwrap() = Some(cx.waker().clone());
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for KillableStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        if let Err(e) = this.switch.check() {
+            return Poll::Ready(Err(e));
+        }
+        *this.switch.waker.lock().unwrap() = Some(cx.waker().clone());
+        Pin::new(&mut this.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        if let Err(e) = this.switch.check() {
+            return Poll::Ready(Err(e));
+        }
+        Pin::new(&mut this.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
+
+/// 取消信号置位前恒挂起。无信号、或信号发送端先被丢弃（登记项被清理）都不算取消——
+/// 回落永久等待，交由时限分支兜底
+async fn wait_cancel(mut rx: Option<CancelSignal>) {
+    let keep_waiting = match rx.as_mut() {
+        Some(rx) => rx.wait_for(|cancelled| *cancelled).await.is_err(),
+        None => true,
+    };
+    if keep_waiting {
+        std::future::pending::<()>().await;
+    }
+}
 
 /// 远程文件名字节 → 展示名。合法 UTF-8 原样（OpenSSH 默认）；否则按 GB18030
 /// （GBK 的超集，中文服务器最常见的历史编码）解码；仍有坏字节时回退 lossy
@@ -126,13 +230,75 @@ pub struct SftpSession {
 }
 
 impl SftpSession {
-    /// 建立 SSH 连接 + 认证 + 打开 sftp 子系统
+    /// 建立 SSH 连接 + 认证 + 打开 sftp 子系统（不可取消，仅受整体时限约束；
+    /// 集成测试/单测等没有取消方的调用方用）
     pub async fn connect(cfg: &ServerConfig) -> Result<Self, String> {
-        let config = Arc::new(client::Config::default());
-        let mut session =
-            client::connect(config.clone(), (cfg.host.as_str(), cfg.port), SshHandler)
+        Self::connect_cancellable(cfg, None).await
+    }
+
+    /// 可取消建连：cancel 置位即中断并返回 [`crate::ERR_CANCELLED`]；全流程超过
+    /// [`CONNECT_TIMEOUT`] 报超时。GUI 连接框「取消」走这里
+    pub async fn connect_cancellable(
+        cfg: &ServerConfig,
+        cancel: Option<CancelSignal>,
+    ) -> Result<Self, String> {
+        Self::connect_with_deadline(cfg, cancel, CONNECT_TIMEOUT).await
+    }
+
+    /// [`Self::connect_cancellable`] 的时限参数化形态（单测用短时限验证超时路径）
+    pub async fn connect_with_deadline(
+        cfg: &ServerConfig,
+        cancel: Option<CancelSignal>,
+        timeout: std::time::Duration,
+    ) -> Result<Self, String> {
+        let switch = Arc::new(KillSwitch::default());
+        tokio::select! {
+            r = tokio::time::timeout(timeout, Self::establish(cfg, switch.clone())) => {
+                match r {
+                    Ok(r) => r,
+                    Err(_) => {
+                        // 握手卡在密钥交换：establish 被 timeout 丢弃同样叫不醒 russh 会话任务
+                        switch.kill();
+                        Err(format!(
+                            "连接 {}:{} 超时（{} 秒内未完成）",
+                            cfg.host,
+                            cfg.port,
+                            timeout.as_secs()
+                        ))
+                    }
+                }
+            }
+            _ = wait_cancel(cancel) => {
+                switch.kill();
+                Err(crate::ERR_CANCELLED.into())
+            }
+        }
+    }
+
+    /// 建连全流程（DNS → TCP → SSH 握手 → 认证 → sftp 子系统 → SFTP INIT/VERSION）；
+    /// 取消/时限由 [`Self::connect_with_deadline`] 在外层 select 包裹
+    async fn establish(cfg: &ServerConfig, switch: Arc<KillSwitch>) -> Result<Self, String> {
+        // DNS 经 tokio lookup_host（内部 spawn_blocking）：russh::client::connect 的
+        // ToSocketAddrs 是同步 getaddrinfo，解析卡住时占着 worker 线程且无法被 select 中断
+        let addrs: Vec<std::net::SocketAddr> =
+            tokio::net::lookup_host((cfg.host.as_str(), cfg.port))
                 .await
-                .map_err(|e| format!("连接 {}:{} 失败：{}", cfg.host, cfg.port, e))?;
+                .map_err(|e| format!("连接 {}:{} 失败：{}", cfg.host, cfg.port, e))?
+                .collect();
+        let socket = tokio::net::TcpStream::connect(addrs.as_slice())
+            .await
+            .map_err(|e| format!("连接 {}:{} 失败：{}", cfg.host, cfg.port, e))?;
+        let config = Arc::new(client::Config::default());
+        let mut session = client::connect_stream(
+            config,
+            KillableStream {
+                inner: socket,
+                switch,
+            },
+            SshHandler,
+        )
+        .await
+        .map_err(|e| format!("连接 {}:{} 失败：{}", cfg.host, cfg.port, e))?;
 
         let authed = match &cfg.auth {
             AuthMethod::Password(pw) => session
@@ -1128,9 +1294,218 @@ impl ByteCoverage {
     }
 }
 
+/// 单测用的假 SSH 服务器（本模块与 lib.rs 命令级用例共用）
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// 假 SSH 服务器的 KEXINIT（未加密二进制包）：算法名取 russh 0.45 支持的标准值，
+    /// 客户端协商通过后发出 ECDH_INIT 并等待 KEX_ECDH_REPLY——此后停在首轮密钥交换
+    pub(crate) fn kexinit_packet() -> Vec<u8> {
+        let mut payload = vec![20u8]; // SSH_MSG_KEXINIT
+        payload.extend_from_slice(&[7u8; 16]); // cookie
+        let mut list = |names: &str| {
+            payload.extend_from_slice(&(names.len() as u32).to_be_bytes());
+            payload.extend_from_slice(names.as_bytes());
+        };
+        for names in [
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "chacha20-poly1305@openssh.com",
+            "chacha20-poly1305@openssh.com",
+            "hmac-sha2-256",
+            "hmac-sha2-256",
+            "none",
+            "none",
+            "",
+            "",
+        ] {
+            list(names);
+        }
+        payload.push(0); // first_kex_packet_follows
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        // 包长须为 8 的倍数（"none" 分组）且 padding ≥ 4
+        let mut pad = 8 - ((5 + payload.len()) % 8);
+        while pad < 4 {
+            pad += 8;
+        }
+        let mut pkt = Vec::with_capacity(5 + payload.len() + pad);
+        pkt.extend_from_slice(&((1 + payload.len() + pad) as u32).to_be_bytes());
+        pkt.push(pad as u8);
+        pkt.extend_from_slice(&payload);
+        pkt.resize(pkt.len() + pad, 0);
+        pkt
+    }
+
+    /// 假 SSH 服务器：接受一条连接 → 回 banner（with_kexinit 时再补一个 KEXINIT）→
+    /// 不再应答（半死对端）。服务端任务持续读到对端关闭，返回 true = 观察到 EOF。
+    /// 调用方 await 该任务即可断言客户端 socket 确实被回收
+    pub(crate) async fn stall_server(
+        with_kexinit: bool,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<bool>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            // 客户端 banner（服务端自己的 banner 必须排在收到它之后）
+            let mut buf = [0u8; 256];
+            let n = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf))
+                .await
+                .unwrap_or(Ok(0))
+                .unwrap_or(0);
+            assert!(n > 0 && buf[..7] == *b"SSH-2.0", "应先收到客户端 banner");
+            sock.write_all(b"SSH-2.0-OpenSSH_9.6\r\n").await.unwrap();
+            if with_kexinit {
+                sock.write_all(&kexinit_packet()).await.unwrap();
+            }
+            // 读到对端关闭为止（客户端在等 KEX 回复，正常不会再有数据）
+            let mut sink = [0u8; 512];
+            loop {
+                match sock.read(&mut sink).await {
+                    Ok(0) | Err(_) => return true, // EOF：socket 被回收
+                    Ok(_) => {}
+                }
+            }
+        });
+        (addr, task)
+    }
+
+    /// 等对端观察到连接关闭（5 秒内），否则 = 客户端泄漏了 socket
+    pub(crate) async fn expect_server_eof(server: tokio::task::JoinHandle<bool>, what: &str) {
+        let eof = tokio::time::timeout(Duration::from_secs(5), server).await;
+        assert!(
+            matches!(eof, Ok(Ok(true))),
+            "{what}：对端 5 秒内未观察到连接关闭（socket 泄漏）"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::disk_full_by_text;
+    use super::test_support::{expect_server_eof, stall_server};
+    use super::{disk_full_by_text, AuthMethod, CancelSignal, ServerConfig, SftpSession};
+    use std::time::Duration;
+
+    fn cfg(addr: std::net::SocketAddr) -> ServerConfig {
+        ServerConfig {
+            name: "t".into(),
+            host: addr.ip().to_string(),
+            port: addr.port(),
+            user: "u".into(),
+            auth: AuthMethod::Password("p".into()),
+            root: None,
+            save_secret: false,
+        }
+    }
+
+    /// 后台起一次可取消建连；结果归一成 Result<(), String>（SftpSession 未实现 Debug）
+    fn spawn_connect(
+        addr: std::net::SocketAddr,
+        rx: CancelSignal,
+    ) -> tokio::task::JoinHandle<Result<(), String>> {
+        tokio::spawn(async move {
+            SftpSession::connect_cancellable(&cfg(addr), Some(rx))
+                .await
+                .map(|_| ())
+        })
+    }
+
+    /// 取消后台建连，返回其错误串（取消后应立即返回）
+    async fn cancel_and_join(
+        tx: tokio::sync::watch::Sender<bool>,
+        conn: tokio::task::JoinHandle<Result<(), String>>,
+    ) -> String {
+        tx.send(true).expect("建连任务应仍在监听取消信号");
+        tokio::time::timeout(Duration::from_secs(5), conn)
+            .await
+            .expect("取消后应立即返回")
+            .expect("建连任务不应 panic")
+            .expect_err("被取消的建连不应成功")
+    }
+
+    /// 等待建连收尾并返回错误串
+    async fn join_err(conn: tokio::task::JoinHandle<Result<(), String>>) -> String {
+        tokio::time::timeout(Duration::from_secs(5), conn)
+            .await
+            .expect("建连应在时限内返回")
+            .expect("建连任务不应 panic")
+            .expect_err("半死对端上的建连不应成功")
+    }
+
+    /// 半死对端（banner + KEXINIT 后不应答，停在首轮密钥交换）：取消 → 立刻返回
+    /// CANCELLED，且对端观察到连接关闭。首轮 KEX 期间 russh 主循环不轮询消息通道，
+    /// 仅丢弃建连 future 不会让会话任务退出——必须由可掐断的流把它叫醒
+    #[tokio::test]
+    async fn cancel_mid_kex_returns_and_reclaims_socket() {
+        let (addr, server) = stall_server(true).await;
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let conn = spawn_connect(addr, rx);
+        // 让握手推进到等待 KEX_ECDH_REPLY
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!conn.is_finished(), "半死对端不应自行结束");
+        assert_eq!(cancel_and_join(tx, conn).await, crate::ERR_CANCELLED);
+        expect_server_eof(server, "取消").await;
+    }
+
+    /// 对端只接受 TCP、连 banner 都不发：取消同样立即生效并回收 socket
+    #[tokio::test]
+    async fn cancel_before_banner() {
+        let (addr, server) = stall_server(false).await;
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let conn = spawn_connect(addr, rx);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!conn.is_finished(), "无 banner 的对端不应自行结束");
+        assert_eq!(cancel_and_join(tx, conn).await, crate::ERR_CANCELLED);
+        expect_server_eof(server, "取消").await;
+    }
+
+    /// 信号在建连开始前已置位：首次轮询即返回 CANCELLED（取消先于登记到达的竞态），
+    /// 期间不应对对端发起连接
+    #[tokio::test]
+    async fn pre_cancelled_signal_short_circuits() {
+        let (addr, server) = stall_server(true).await;
+        let conn = spawn_connect(addr, tokio::sync::watch::channel(true).1);
+        let err = tokio::time::timeout(Duration::from_secs(5), conn)
+            .await
+            .expect("已置位的取消信号应立即返回")
+            .expect("建连任务不应 panic")
+            .expect_err("已取消的建连不应成功");
+        assert_eq!(err, crate::ERR_CANCELLED);
+        server.abort();
+    }
+
+    /// 时限兜底：无取消方、对端半死 → 到点返回超时错误（不再永远挂着），socket 同样回收
+    #[tokio::test]
+    async fn deadline_aborts_stalled_handshake() {
+        let (addr, server) = stall_server(true).await;
+        let t0 = std::time::Instant::now();
+        let conn = tokio::spawn(async move {
+            SftpSession::connect_with_deadline(&cfg(addr), None, Duration::from_millis(400))
+                .await
+                .map(|_| ())
+        });
+        let err = join_err(conn).await;
+        assert!(err.contains("超时"), "{err}");
+        assert!(t0.elapsed() >= Duration::from_millis(400));
+        expect_server_eof(server, "超时").await;
+    }
+
+    /// 发送端被丢弃 ≠ 取消：wait_cancel 回落永久等待，建连由时限分支收尾
+    #[tokio::test]
+    async fn dropped_signal_sender_is_not_cancel() {
+        let (addr, server) = stall_server(true).await;
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        drop(tx);
+        let conn = tokio::spawn(async move {
+            SftpSession::connect_with_deadline(&cfg(addr), Some(rx), Duration::from_millis(400))
+                .await
+                .map(|_| ())
+        });
+        let err = join_err(conn).await;
+        assert!(err.contains("超时"), "不应误判为取消：{err}");
+        expect_server_eof(server, "时限").await;
+    }
 
     /// 磁盘满文本判定：OpenSSH/常见服务器中英文表述 + 负例（普通失败不误报）
     #[test]

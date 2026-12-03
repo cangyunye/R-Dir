@@ -98,18 +98,14 @@ pub fn to_server_config(
     }
 }
 
-/// 连接并放入池；返回服务器视图
-pub async fn connect_and_store(
-    pool: &mut SessionPool,
+/// 建连（不触碰会话池）：调用方在握手期间**不得持池锁**——握手可长达数十秒，
+/// 持锁会把其他已连接服务器的全部操作一并卡住。「已在池中」的快路径也由调用方
+/// 先行短路（侧栏重连/会话恢复会对同一台反复 connect，不得每次都重新握手）。
+pub async fn connect_session(
     cfg: &ServerConfig,
-) -> Result<(), String> {
-    let key = pool_key(&cfg.user, &cfg.host, cfg.port);
-    if pool.get(&key).is_some() {
-        return Ok(()); // 已连接
-    }
-    let session = SftpSession::connect(cfg).await?;
-    pool.put(&key, session);
-    Ok(())
+    cancel: Option<session::CancelSignal>,
+) -> Result<SftpSession, String> {
+    SftpSession::connect_cancellable(cfg, cancel).await
 }
 
 /// 获取会话（未连接则报错）
