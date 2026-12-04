@@ -59,19 +59,38 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
   // 面板处于拖拽会话态（取消区/垃圾箱 portal 出现）
   await expect(page.locator('[data-search-drop="cancel"]')).toBeVisible();
 
-  // 指针链：window mousemove 拖到目录行中心 → mouseup 投放（默认 copy）
-  await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 4 });
+  // 指针链：window mousemove 拖到目录行中心 → mouseup 投放（默认 copy）。
+  // CI 慢机加固（v0.53.0 tag 首轮两次必现）：会话建立期的重渲染可能让预量坐标
+  // 失准/最后一次 mousemove 撞上合成时序——分三拍各带 settle，每拍重新量取行中心，
+  // 保证 mouseup 前指针稳定停在 Documents 行上。
+  const targetCenter = async () => {
+    const b = (await target.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  let pt = await targetCenter();
+  await page.mouse.move(pt.x, pt.y, { steps: 8 });
+  await page.waitForTimeout(150);
+  pt = await targetCenter();
+  await page.mouse.move(pt.x, pt.y, { steps: 4 });
+  await page.waitForTimeout(120);
+  pt = await targetCenter();
+  await page.mouse.move(pt.x, pt.y);
   await page.mouse.up();
 
-  // 复制落地：mock FS 的 Documents 目录出现 Notes.txt
-  const names = await page.evaluate(
-    () =>
-      (
-        (window as unknown as { __RDIR_E2E_MOCK__: { FS: Record<string, { name: string }[]> } })
-          .__RDIR_E2E_MOCK__.FS["/mock/home/Documents"] ?? []
-      ).map((f) => f.name),
-  );
-  expect(names).toContain("Notes.txt");
+  // 复制落地：mock FS 的 Documents 目录出现 Notes.txt（复制经 invoke 异步链，
+  // 慢机上不能读完立即断言——poll 等落地）
+  await expect
+    .poll(async () => {
+      const names = await page.evaluate(
+        () =>
+          (
+            (window as unknown as { __RDIR_E2E_MOCK__: { FS: Record<string, { name: string }[]> } })
+              .__RDIR_E2E_MOCK__.FS["/mock/home/Documents"] ?? []
+          ).map((f) => f.name),
+      );
+      return names;
+    })
+    .toContain("Notes.txt");
 
   // 会话收尾：面板恢复显示，取消区卸载（finishSearchDrag("copied")）
   await expect(src).toBeVisible();
