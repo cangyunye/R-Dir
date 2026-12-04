@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "rust-file-manager"
-version = "0.52.1"
+version = "0.53.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
