@@ -78,19 +78,43 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
   await page.mouse.up();
 
   // 复制落地：mock FS 的 Documents 目录出现 Notes.txt（复制经 invoke 异步链，
-  // 慢机上不能读完立即断言——poll 等落地）
+  // 慢机上不能读完立即断言——poll 等落地；耗尽时把页面现场打进错误信息定位环境差）
+  let lastNames: string[] = [];
   await expect
     .poll(async () => {
-      const names = await page.evaluate(
+      lastNames = await page.evaluate(
         () =>
           (
             (window as unknown as { __RDIR_E2E_MOCK__: { FS: Record<string, { name: string }[]> } })
               .__RDIR_E2E_MOCK__.FS["/mock/home/Documents"] ?? []
           ).map((f) => f.name),
       );
-      return names;
+      return lastNames;
     })
-    .toContain("Notes.txt");
+    .toContain("Notes.txt")
+    .catch(async () => {
+      const diag = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y) as HTMLElement | null;
+        const panel = document.querySelector("div.fixed.inset-0.z-50") as HTMLElement | null;
+        const cancel = document.querySelector('[data-search-drop="cancel"]') as HTMLElement | null;
+        const row = document.querySelector('[data-drop-dir][data-path="/mock/home/Documents"]') as HTMLElement | null;
+        return {
+          point: [x, y],
+          viewport: [window.innerWidth, window.innerHeight],
+          hit: el ? `${el.tagName}[${(el.getAttribute("data-path") ?? el.className).toString().slice(0, 60)}]` : "null",
+          hitDropDir: !!el?.closest("[data-drop-dir]"),
+          rowRect: row ? JSON.stringify(row.getBoundingClientRect()) : "no-row",
+          panelVisibility: panel ? getComputedStyle(panel).visibility : "no-panel",
+          cancelAlive: !!cancel,
+          cancelRect: cancel ? JSON.stringify(cancel.getBoundingClientRect()) : null,
+          bodyUserSelect: document.body.style.userSelect || "(空=会话已收尾)",
+          ghost: !!document.querySelector("[data-search-drag-ghost]"),
+        };
+      }, [pt.x, pt.y]);
+      throw new Error(
+        `落地失败现场: Documents=${JSON.stringify(lastNames)} diag=${JSON.stringify(diag)}`,
+      );
+    });
 
   // 会话收尾：面板恢复显示，取消区卸载（finishSearchDrag("copied")）
   await expect(src).toBeVisible();
