@@ -42,6 +42,7 @@ export function StatusBar({
   compareBase,
   baseHint,
   git,
+  onGitOpen,
 }: {
   path: string;
   total: number;
@@ -75,6 +76,8 @@ export function StatusBar({
     ahead: number;
     behind: number;
   };
+  /** v0.54 芯片点击 → 打开 Git 日志面板（App 侧携带活动窗格目录） */
+  onGitOpen?: () => void;
 }) {
   const pct =
     transfer && transfer.fileTotal > 0
@@ -162,19 +165,20 @@ export function StatusBar({
             </span>
           )}
           {git && (
-            <span
-              className="flex items-center gap-1 rounded border px-1.5 py-0.5"
+            <button
+              data-git-chip=""
+              onClick={onGitOpen}
+              className="flex items-center gap-1 rounded border px-1.5 py-0.5 hover:bg-muted"
               title={
-                git.dirty > 0 || git.ahead > 0 || git.behind > 0
-                  ? [
-                      t("Git 分支：{branch}", { branch: git.branch }),
-                      git.dirty > 0 ? t("未提交修改 {n} 处", { n: git.dirty }) : null,
-                      git.ahead > 0 ? t("领先上游 {n} 个提交", { n: git.ahead }) : null,
-                      git.behind > 0 ? t("落后上游 {n} 个提交", { n: git.behind }) : null,
-                    ]
-                      .filter(Boolean)
-                      .join("\n")
-                  : t("Git 分支：{branch}", { branch: git.branch })
+                [
+                  t("Git 分支：{branch}", { branch: git.branch }),
+                  git.dirty > 0 ? t("未提交修改 {n} 处", { n: git.dirty }) : null,
+                  git.ahead > 0 ? t("领先上游 {n} 个提交", { n: git.ahead }) : null,
+                  git.behind > 0 ? t("落后上游 {n} 个提交", { n: git.behind }) : null,
+                  onGitOpen ? t("点击查看 Git 日志") : null,
+                ]
+                  .filter(Boolean)
+                  .join("\n")
               }
             >
               <GitBranch className="h-3 w-3 shrink-0" />
@@ -184,7 +188,7 @@ export function StatusBar({
                   ●{git.dirty}
                 </span>
               )}
-            </span>
+            </button>
           )}
           {syncDiff && <SyncDiffStatusBar summary={syncDiff.summary} onOpen={syncDiff.onOpen} />}
           {onSharePanel && (

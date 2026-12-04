@@ -1,4 +1,6 @@
-//! Git 仓库信息（内置插件 "git"）：状态栏分支芯片 + 目录右键查看/切换分支。
+//! Git 仓库信息（内置插件 "git"）：状态栏分支芯片 + 目录右键 Git 操作全集——
+//! 查看/切换分支、日志（仓库级/文件级）、提交变更列表、unified diff、工作区状态、
+//! pull/push、文件级拉取远端最新版、强制恢复 HEAD、暂存/提交。
 //!
 //! 全部经系统 git 可执行文件完成（`-C <dir>` 子进程捕获 stdout），不自行解析
 //! `.git` 内部格式——worktree/子模块的 `.git` 是 `gitdir:` 指针文件，交给 git
@@ -6,7 +8,7 @@
 //! git 定位复用 cmdrun 的 PATH 索引式查找（含 macOS GUI 启动缺 PATH 的兜底目录）。
 //!
 //! 错误契约遵循「CODE|中文详情」：GIT_NOT_FOUND / GIT_ERR / GIT_DISABLED。
-//! 非仓库不报错——status/branches 对非仓库分别返回 None / 空表，UI 据此隐藏入口。
+//! 非仓库不报错——status/branches/status_full 对非仓库分别返回 None / 空表，UI 据此隐藏入口。
 
 use serde::Serialize;
 use std::path::Path;
@@ -19,6 +21,9 @@ pub(crate) const ERR_GIT_NOT_FOUND: &str = "GIT_NOT_FOUND";
 pub(crate) const ERR_GIT_ERR: &str = "GIT_ERR";
 /// git 插件被停用（后端门禁；前端入口已隐藏，正常不会走到）
 pub(crate) const ERR_GIT_DISABLED: &str = "GIT_DISABLED";
+/// 目录不是 git 仓库（git_status_dir 专用：前端 hook 捕获后归 null 隐藏状态列，
+/// 与「仓库但工作区干净」的 Ok 空表语义区分——状态列显隐依赖这一区分）
+pub(crate) const ERR_GIT_NOT_REPO: &str = "GIT_NOT_REPO";
 
 /// 单次子进程等待上限：status/branch 5 秒（大仓库 status 也在秒级内），
 /// checkout 60 秒（大仓库切换工作树可达数十秒）
@@ -28,6 +33,18 @@ const TIMEOUT_CHECKOUT: Duration = Duration::from_secs(60);
 const MAX_BRANCHES: usize = 200;
 /// 错误详情（stderr）保留尾部字节数：checkout 冲突的关键信息在末尾
 const ERR_TAIL: usize = 400;
+/// log/diff 子进程等待上限 15 秒（大仓库 log 毫秒~秒级，网络盘仓库留余量）
+const TIMEOUT_LOG: Duration = Duration::from_secs(15);
+/// 网络操作（fetch/pull/push）120 秒：慢远端留足时间，凭据交互已禁用不会挂死
+const TIMEOUT_NETWORK: Duration = Duration::from_secs(120);
+/// log 每页返回上限（配合 --skip 分页，前端「加载更多」）
+const MAX_LOG_PAGE: u32 = 200;
+/// 变更列表/工作区状态返回上限（超大提交/脏工作树截断，防 UI 失控）
+const MAX_CHANGES: usize = 2000;
+/// 提交信息长度上限（字符）
+const MAX_COMMIT_MSG_CHARS: usize = 2000;
+/// diff 文本上限（字节）：超界按换行对齐截断（与 text_diff::MAX_TEXT_BYTES 同量级）
+const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Clone)]
 pub struct GitBrief {
@@ -49,44 +66,106 @@ pub struct GitBranch {
     pub current: bool,
 }
 
+/// 单条提交（log 分页数据源）
+#[derive(Serialize, Clone)]
+pub struct GitCommit {
+    pub hash: String,
+    pub short: String,
+    pub author: String,
+    /// 作者日期 ISO-8601 含时区（%aI）
+    pub date_iso: String,
+    pub subject: String,
+    /// 该提交是否为当前 HEAD（%d 装饰含 HEAD）
+    pub is_head: bool,
+    /// 父提交 hash（%P 空格分隔）；根提交为空串——前端据此用空树对象做 diff 侧
+    pub parents: String,
+}
+
+/// 单条变更（提交详情 / 与任意提交对比的文件列表）
+#[derive(Serialize, Clone)]
+pub struct GitChange {
+    /// A/M/D/R/C/T/U 单字母（R100 等相似度后缀已剥掉）
+    pub status: String,
+    /// 当前路径（rename/copy 的新路径）
+    pub path: String,
+    /// rename/copy 的原路径
+    pub old_path: Option<String>,
+}
+
+/// 工作区状态单条（提交面板数据源；已暂存/未暂存/未跟踪由前端按 XY 分组）
+#[derive(Serialize, Clone)]
+pub struct GitStatusEntry {
+    /// index 侧状态（X 位，'?'/'!' 除外时为空格）
+    pub index_status: String,
+    /// 工作树侧状态（Y 位）
+    pub worktree_status: String,
+    pub path: String,
+    /// rename/copy 的原路径
+    pub old_path: Option<String>,
+}
+
+/// 提交结果（新提交 short hash，供 toast / 芯片刷新）
+#[derive(Serialize, Clone)]
+pub struct GitCommitResult {
+    pub short: String,
+}
+
 /// 定位 git 可执行文件：复用 cmdrun 的 PATH + 兜底目录查找（Windows 含 PATHEXT）
 pub fn find_git() -> Option<String> {
     crate::cmdrun::find_exec("git")
 }
 
-/// 带超时的子进程捕获：git 挂死（网络盘上的仓库等）时不拖死调用方。
+/// 带超时的子进程捕获（stdout 字节流版）：git 挂死（网络盘上的仓库等）时不拖死调用方。
 /// 轮询 try_wait + 到点 kill；stdout/stderr 经管道在子线程收尾避免管道写满死锁。
-fn run_git(
+/// stdout 收原始字节——diff/log 内容与 GBK 路径含非 UTF-8 字节，`read_to_string`
+/// 会在首个非法字节处 Err 并丢弃整段输出；解码统一走 [`decode_git_output`]。
+/// `no_prompt`：fetch/pull/push 等网络操作设 GIT_TERMINAL_PROMPT=0——凭据交互在
+/// CREATE_NO_WINDOW 下无从输入，快速失败给出明确错误好过挂满超时。
+fn run_git_bytes(
     git: &str,
     dir: &Path,
     args: &[&str],
     timeout: Duration,
-) -> Result<(i32, String, String), String> {
-    let mut child = Command::new(git)
-        .arg("-C")
+    no_prompt: bool,
+) -> Result<(i32, Vec<u8>, String), String> {
+    let mut cmd = Command::new(git);
+    cmd.arg("-C")
         .arg(dir)
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0") // 只读命令不抢 index.lock，不干扰用户侧 git 操作
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    if no_prompt {
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+    }
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW：GUI 进程 spawn 控制台程序（git）不闪黑框——
+        // 缺了它右键目录即弹控制台且抢前台，连刚弹出的右键菜单都会被挤掉焦点关闭
+        // （与 extract.rs/compress.rs/shortcut.rs 同口径）
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("{ERR_GIT_ERR}|启动 git 失败: {e}"))?;
 
-    // 管道各由独立线程读到串里：子进程写满 64KB 管道缓冲也不会阻塞
+    // 管道各由独立线程读到内存：子进程写满 64KB 管道缓冲也不会阻塞
     let mut stdout_pipe = child.stdout.take().expect("stdout piped");
     let mut stderr_pipe = child.stderr.take().expect("stderr piped");
     let out_th = std::thread::spawn(move || {
-        let mut s = String::new();
+        let mut buf = Vec::new();
         use std::io::Read;
-        let _ = stdout_pipe.read_to_string(&mut s);
-        s
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
     });
     let err_th = std::thread::spawn(move || {
-        let mut s = String::new();
+        let mut buf = Vec::new();
         use std::io::Read;
-        let _ = stderr_pipe.read_to_string(&mut s);
-        s
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        String::from_utf8_lossy(&buf).into_owned()
     });
 
     let started = Instant::now();
@@ -112,6 +191,18 @@ fn run_git(
             Err(e) => return Err(format!("{ERR_GIT_ERR}|等待 git 退出失败: {e}")),
         }
     }
+}
+
+/// String 版兼容包装（status/branch/checkout 输出恒为 ASCII 安全——porcelain 默认
+/// quotepath 转义非 ASCII 路径），新命令一律直接用 [`run_git_bytes`] + 解码。
+fn run_git(
+    git: &str,
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(i32, String, String), String> {
+    let (code, out, err) = run_git_bytes(git, dir, args, timeout, false)?;
+    Ok((code, String::from_utf8_lossy(&out).into_owned(), err))
 }
 
 /// stderr 尾部作为错误详情（编码损失字符容忍）
@@ -222,6 +313,163 @@ fn validate_branch_name(branch: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ==================== v0.54 功能补全：解析与校验辅助（纯函数，可测） ====================
+
+/// git 输出解码：严格 UTF-8 → GBK 有损回退（简中存量仓库最常见的非 UTF-8 形态；
+/// Big5/日文等字节序列大多也是合法 GBK，会解成错字——与 text_diff::decode_auto 同一取舍）。
+/// 不直接复用 decode_auto：porcelain -z 输出含 NUL 分隔符，其 looks_binary 探测会误判为二进制。
+fn decode_git_output(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            let (cow, _, _) = encoding_rs::GBK.decode(bytes);
+            cow.into_owned()
+        }
+    }
+}
+
+/// 路径参数校验：拒绝空、旗标注入（`-` 开头会被 git 当选项）、控制字符（制表符是合法
+/// 文件名字符放行）与超长。
+fn validate_path_arg(path: &str) -> Result<(), String> {
+    if path.is_empty() || path.len() > 4096 {
+        return Err(format!("{ERR_GIT_ERR}|路径不合法"));
+    }
+    if path.starts_with('-') || path.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(format!("{ERR_GIT_ERR}|路径不合法: {path}"));
+    }
+    Ok(())
+}
+
+/// 路径组校验（restore/stage 的多路径入口）
+fn validate_path_args(paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err(format!("{ERR_GIT_ERR}|未指定路径"));
+    }
+    for p in paths {
+        validate_path_arg(p)?;
+    }
+    Ok(())
+}
+
+/// 提交信息校验：trim 后非空、长度上限
+fn validate_commit_message(message: &str) -> Result<String, String> {
+    let msg = message.trim();
+    if msg.is_empty() {
+        return Err(format!("{ERR_GIT_ERR}|提交信息不能为空"));
+    }
+    if msg.chars().count() > MAX_COMMIT_MSG_CHARS {
+        return Err(format!("{ERR_GIT_ERR}|提交信息过长（上限 {MAX_COMMIT_MSG_CHARS} 字）"));
+    }
+    Ok(msg.to_string())
+}
+
+/// pathspec 字面量前缀：文件名中的 `* ? [` 不被当通配符（`--` 之后仍走 pathspec 匹配）。
+/// Windows 盘符 `F:\...` 以 `F` 开头不触发魔法语法，加上前缀后同样安全。
+fn literal_pathspec(path: &str) -> String {
+    format!(":(literal){path}")
+}
+
+/// 解析 log 单行：`%H\t%h\t%an\t%aI\t%d\t%P\t%s`（splitn(7)）。%P 必须排在 %s 前——
+/// subject 可含制表符，放末段靠 splitn 吞剩余才不串列。%d 形如
+/// " (HEAD -> main, origin/main)" / " (main)" / ""（无装饰，实测带前导空格）；
+/// %P 为空格分隔的父 hash，根提交为空串。
+fn parse_log_line(line: &str) -> Option<GitCommit> {
+    let mut it = line.splitn(7, '\t');
+    let hash = it.next()?.to_string();
+    let short = it.next()?.to_string();
+    let author = it.next()?.to_string();
+    let date_iso = it.next()?.to_string();
+    let deco = it.next().unwrap_or("");
+    let parents = it.next().unwrap_or_default().trim().to_string();
+    let subject = it.next().unwrap_or_default().to_string();
+    if hash.is_empty() || short.is_empty() {
+        return None;
+    }
+    // HEAD 判定：装饰列表里恰有 "HEAD" 或 "HEAD -> xxx"（不含 origin/HEAD 等远程指针）
+    let is_head = deco.split(',').any(|r| {
+        let r = r.trim().trim_start_matches('(').trim_end_matches(')').trim();
+        r == "HEAD" || r.starts_with("HEAD ->")
+    });
+    Some(GitCommit {
+        hash,
+        short,
+        author,
+        date_iso,
+        subject,
+        is_head,
+        parents,
+    })
+}
+
+/// 解析 `diff --name-status -z` / `diff-tree --name-status -z` 的 NUL 流。
+/// 分组为 [状态码, 路径] 或 [状态码, 旧路径, 新路径]（R/C 二路径且**旧在前**——实测
+/// `R100\0a.txt\0x y.txt`；注意 status 的 porcelain -z 是新在前，两处顺序相反）。
+/// 状态码取字母前缀（R100 → R）；尾部残缺组丢弃；状态码不合法即停（防把路径当状态码）。
+fn changes_from_z(out: &str) -> Vec<GitChange> {
+    let mut toks = out.split('\0').filter(|t| !t.is_empty());
+    let mut v = Vec::new();
+    while let Some(code) = toks.next() {
+        let letter: String = code.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        if !matches!(letter.as_str(), "A" | "M" | "D" | "R" | "C" | "T" | "U") {
+            break;
+        }
+        let Some(old) = toks.next() else { break };
+        let renamed = matches!(letter.as_str(), "R" | "C");
+        // R/C 需要两个路径，缺新路径（尾部截断）整组丢弃
+        let new = if renamed {
+            match toks.next() {
+                Some(n) => Some(n),
+                None => break,
+            }
+        } else {
+            None
+        };
+        v.push(GitChange {
+            status: letter,
+            path: new.unwrap_or(old).to_string(),
+            old_path: renamed.then(|| old.to_string()),
+        });
+        if v.len() >= MAX_CHANGES {
+            break;
+        }
+    }
+    v
+}
+
+/// 解析 `status --porcelain=v1 -z --find-renames`：条目为 `XY path`（XY 两字符状态 +
+/// 空格），X=index、Y=worktree，`??` 为未跟踪；X 或 Y 是 R/C 时**下一 token 为原路径**
+/// （实测 `R  新名\0旧名\0`——与 diff -z 顺序相反）。尾部残缺条目丢弃。
+fn status_entries_from_z(out: &str) -> Vec<GitStatusEntry> {
+    let mut toks = out.split('\0').filter(|t| !t.is_empty());
+    let mut v = Vec::new();
+    while let Some(head) = toks.next() {
+        let b = head.as_bytes();
+        if b.len() < 4 || b[2] != b' ' {
+            break;
+        }
+        let (x, y) = (
+            String::from_utf8_lossy(&b[..1]).into_owned(),
+            String::from_utf8_lossy(&b[1..2]).into_owned(),
+        );
+        let path = head[3..].to_string(); // XY 均为 ASCII，字节 3 是字符边界
+        let old_path = if x == "R" || x == "C" || y == "R" || y == "C" {
+            toks.next().map(|s| s.to_string())
+        } else {
+            None
+        };
+        v.push(GitStatusEntry {
+            index_status: x,
+            worktree_status: y,
+            path,
+            old_path,
+        });
+        if v.len() >= MAX_CHANGES {
+            break;
+        }
+    }
+    v
+}
+
 // ==================== 核心（GUI 命令与 web 桥共用） ====================
 // 入参 enabled 由调用方在 spawn_blocking 外同步读取（PluginState 的锁引用
 // 不能跨 'static 闭包）；false = 插件停用 → Err(GIT_DISABLED)。
@@ -292,6 +540,345 @@ pub fn checkout_core(enabled: bool, dir: &str, branch: &str) -> Result<(), Strin
     Ok(())
 }
 
+// ==================== v0.54 功能补全核心（GUI 命令与 web 桥共用） ====================
+
+/// 提交历史（--skip/--max-count 分页，每页 ≤ MAX_LOG_PAGE）。
+/// `file = Some` 时仅列触及该文件的提交（--follow 跨重命名追踪）。
+/// 空仓库（首次提交前）返回空表——git 对 `log` 报 "does not have any commits yet"。
+pub fn log_core(
+    enabled: bool,
+    dir: &str,
+    file: Option<&str>,
+    skip: u32,
+    limit: u32,
+) -> Result<Vec<GitCommit>, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    if let Some(f) = file {
+        validate_path_arg(f)?;
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let mut args: Vec<String> = vec![
+        "-c".into(),
+        "core.quotepath=false".into(), // 非 ASCII 路径原样输出，由 decode_git_output 兜底
+        "log".into(),
+        // \t 分隔：hash、短 hash、作者、ISO 日期、装饰、父 hash、主题。
+        // %P 必须在 %s 之前——subject 常含制表符，靠末段 splitn 吞剩余保证不串列
+        "--pretty=format:%H%x09%h%x09%an%x09%aI%x09%d%x09%P%x09%s".into(),
+        format!("--skip={skip}"),
+        format!("--max-count={}", limit.clamp(1, MAX_LOG_PAGE)),
+    ];
+    if let Some(f) = file {
+        args.push("--follow".into());
+        args.push("--".into());
+        args.push(literal_pathspec(f));
+    }
+    let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, out, err) = run_git_bytes(&git, dir, &argrefs, TIMEOUT_LOG, false)?;
+    if code != 0 {
+        if err.contains("does not have any commits yet") {
+            return Ok(Vec::new());
+        }
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let text = decode_git_output(&out);
+    Ok(text.lines().filter_map(parse_log_line).collect())
+}
+
+/// 变更列表。`against_worktree = true`：该提交 ⇄ 当前工作区（含已暂存+未暂存改动，
+/// 不含未跟踪文件）；false：该提交 ⇄ 其父提交（提交详情）。
+/// 注：merge 提交的 diff-tree 默认无输出（git 惯例），提交详情列表为空属预期。
+/// 重命名经 --find-renames 探测，超出 MAX_CHANGES 截断。
+pub fn commit_changes_core(
+    enabled: bool,
+    dir: &str,
+    commit: &str,
+    against_worktree: bool,
+) -> Result<Vec<GitChange>, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    // 复用 ref 校验（分支名/short hash/HEAD 同构：拒绝空、旗标注入、控制字符）
+    validate_branch_name(commit)?;
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let args: Vec<&str> = if against_worktree {
+        vec![
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--name-status",
+            "-z",
+            "-r",
+            "--find-renames",
+            commit,
+        ]
+    } else {
+        vec![
+            "-c",
+            "core.quotepath=false",
+            "diff-tree",
+            "--root",
+            "-r",
+            "--no-commit-id",
+            "--name-status",
+            "-z",
+            "--find-renames",
+            commit,
+        ]
+    };
+    let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_LOG, false)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(changes_from_z(&decode_git_output(&out)))
+}
+
+/// unified diff 文本（直接喂前端 parseUnifiedDiff → TextDiffDialog patchText）。
+/// `to = None` ⇒ 对工作区（含已暂存+未暂存，提交面板预览传 from="HEAD" 即此形态）；
+/// `file = None` ⇒ 整仓 diff（完整提交补丁由前端传 from="{short}~" to="{short}"）。
+/// 输出超 MAX_DIFF_BYTES 按换行对齐截断（末个残破 hunk 由前端容错丢弃）。
+pub fn file_diff_core(
+    enabled: bool,
+    dir: &str,
+    from: &str,
+    to: Option<&str>,
+    file: Option<&str>,
+) -> Result<String, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    validate_branch_name(from)?;
+    if let Some(t) = to {
+        validate_branch_name(t)?;
+    }
+    if let Some(f) = file {
+        validate_path_arg(f)?;
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let mut args: Vec<String> = vec![
+        "-c".into(),
+        "core.quotepath=false".into(),
+        "-c".into(),
+        "color.ui=false".into(), // 非 tty 本就不着色，显式关闭防配置兜底
+        "diff".into(),
+        "--find-renames".into(),
+        from.to_string(),
+    ];
+    if let Some(t) = to {
+        args.push(t.to_string());
+    }
+    if let Some(f) = file {
+        args.push("--".into());
+        args.push(literal_pathspec(f));
+    }
+    let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, out, err) = run_git_bytes(&git, dir, &argrefs, TIMEOUT_LOG, false)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let mut text = decode_git_output(&out);
+    if text.len() > MAX_DIFF_BYTES {
+        let cut = text
+            .as_bytes()
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map(|p| p + 1)
+            .filter(|&p| p <= MAX_DIFF_BYTES)
+            .unwrap_or(MAX_DIFF_BYTES);
+        // 从字节位对齐回字符边界
+        let mut cut = cut;
+        while cut < text.len() && !text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n……（diff 过大，已截断显示）\n");
+    }
+    Ok(text)
+}
+
+/// 工作区完整状态（提交面板数据源）。未跟踪 X='?'；已暂存 X≠空格/'?'；
+/// 未暂存 Y≠空格。非仓库返回空表。ignored 文件不出现在 porcelain 输出（git 默认）。
+pub fn status_full_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let args = ["status", "--porcelain=v1", "-z", "--find-renames"];
+    let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_STATUS, false)?;
+    if code != 0 {
+        if err.contains("not a git repository") {
+            return Ok(Vec::new());
+        }
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(status_entries_from_z(&decode_git_output(&out)))
+}
+
+/// 目录级工作区状态（详情列表角标数据源）：与 status_full 同一命令，但 `-C` 直接
+/// 指到浏览中的目录——status 输出路径相对 cwd，正好是列表条目形态（直接子项无
+/// `/`，嵌套路径带 `子目录/` 前缀，供前端聚合到目录行）。
+/// 非仓库 Err(GIT_NOT_REPO)——hook 捕获归 null 隐藏状态列；Ok 空表 = 仓库但干净，
+/// 前端状态列仍渲染（空列）。此前非仓库与干净仓库同为 Ok 空表，状态列无法区分。
+pub fn status_dir_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let args = ["status", "--porcelain=v1", "-z", "--find-renames"];
+    let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_STATUS, false)?;
+    if code != 0 {
+        if err.contains("not a git repository") {
+            return Err(format!("{ERR_GIT_NOT_REPO}|不是 git 仓库"));
+        }
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(status_entries_from_z(&decode_git_output(&out)))
+}
+
+/// 仓库级拉取（`git pull --no-edit`，合并提交不开编辑器）。
+/// 成功返回摘要文本（Already up to date / 快进统计）；冲突等失败返回 stderr 尾部。
+pub fn pull_core(enabled: bool, dir: &str) -> Result<String, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let args = ["pull", "--no-edit"];
+    let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_NETWORK, true)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    // 摘要：stdout（快进统计）+ stderr（进度/提示如 "Already up to date" 其实在 stdout，
+    // FETCH_HEAD 输出在 stderr）合并取尾部
+    let mut summary = decode_git_output(&out);
+    summary.push_str(&err);
+    Ok(err_tail(&summary))
+}
+
+/// 推送到上游（`git push`）。真机验证不覆盖（无远端环境），命令面与 pull 同约定。
+pub fn push_core(enabled: bool, dir: &str) -> Result<String, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let args = ["push"];
+    let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_NETWORK, true)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let mut summary = decode_git_output(&out);
+    summary.push_str(&err);
+    Ok(err_tail(&summary))
+}
+
+/// 文件级拉取远端最新版：fetch 上游所在远端 + `checkout <上游> -- <文件>`
+/// （工作区+index 一起恢复，覆盖该文件未提交修改——危险确认在前端）。
+/// 无上游 / 未跟踪文件直接报错。fetch 与 checkout 分两步：先更新远程跟踪引用。
+pub fn file_fetch_restore_core(enabled: bool, dir: &str, file: &str) -> Result<(), String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    validate_path_arg(file)?;
+    let brief = status_brief_core(enabled, dir)?
+        .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
+    let upstream = brief.upstream.ok_or_else(|| {
+        format!("{ERR_GIT_ERR}|当前分支没有上游分支，无法拉取远端最新版")
+    })?;
+    let remote = upstream
+        .split_once('/')
+        .map(|(r, _)| r)
+        .unwrap_or(&upstream);
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let (code, _out, err) = run_git_bytes(&git, dir, &["fetch", remote], TIMEOUT_NETWORK, true)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let f = literal_pathspec(file);
+    let (code, _out, err) = run_git(
+        &git,
+        dir,
+        // file 是前端传入的 UTF-8 String，checkout 的 pathspec 参数直接透传
+        &["checkout", &upstream, "--", &f],
+        TIMEOUT_CHECKOUT,
+    )?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(())
+}
+
+/// 强制恢复 HEAD：`checkout HEAD -- <paths>`（工作区+index 一起还原，
+/// 覆盖未提交修改——危险确认在前端）。
+pub fn restore_head_core(enabled: bool, dir: &str, paths: &[String]) -> Result<(), String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    validate_path_args(paths)?;
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let mut args: Vec<String> = vec!["checkout".into(), "HEAD".into(), "--".into()];
+    args.extend(paths.iter().map(|p| literal_pathspec(p)));
+    let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, _out, err) = run_git(&git, dir, &argrefs, TIMEOUT_CHECKOUT)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(())
+}
+
+/// 暂存 / 取消暂存。取消用 `restore --staged`（git ≥ 2.23，2019 起各平台标配；
+/// 新增文件取消暂存即从 index 移除，文件保留在工作区）。
+pub fn stage_core(enabled: bool, dir: &str, paths: &[String], unstage: bool) -> Result<(), String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    validate_path_args(paths)?;
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let mut args: Vec<String> = if unstage {
+        vec!["restore".into(), "--staged".into(), "--".into()]
+    } else {
+        vec!["add".into(), "--".into()]
+    };
+    args.extend(paths.iter().map(|p| literal_pathspec(p)));
+    let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (code, _out, err) = run_git(&git, dir, &argrefs, TIMEOUT_CHECKOUT)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(())
+}
+
+/// 提交已暂存内容（`git commit -m`），返回新提交 short hash。
+/// 未暂存任何内容时 git 退出码 1 + "no changes added to commit"，按错误透传详情。
+pub fn commit_core(enabled: bool, dir: &str, message: &str) -> Result<GitCommitResult, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let msg = validate_commit_message(message)?;
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let dir = Path::new(dir);
+    let (code, _out, err) = run_git(&git, dir, &["commit", "-m", &msg], TIMEOUT_CHECKOUT)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let (code, out, err) = run_git(&git, dir, &["rev-parse", "--short", "HEAD"], TIMEOUT_STATUS)?;
+    if code != 0 {
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    Ok(GitCommitResult {
+        short: out.trim().to_string(),
+    })
+}
+
 // ==================== Tauri 命令 ====================
 // spawn_blocking：git 子进程最长 5/60 秒，绝不占用 async 运行时线程。
 
@@ -328,6 +915,161 @@ pub async fn git_checkout_branch(
 ) -> Result<(), String> {
     let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
     tauri::async_runtime::spawn_blocking(move || checkout_core(enabled, &dir, &branch))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+// ---- v0.54 功能补全：日志 / 差异 / 状态（读） ----
+
+/// 提交历史（分页；file 模式仅该文件的提交）
+#[tauri::command]
+pub async fn git_log(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    file: Option<String>,
+    skip: u32,
+    limit: u32,
+) -> Result<Vec<GitCommit>, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || {
+        log_core(enabled, &dir, file.as_deref(), skip, limit)
+    })
+    .await
+    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 变更列表（against_worktree：提交⇄工作区 / 提交⇄父提交）
+#[tauri::command]
+pub async fn git_commit_changes(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    commit: String,
+    against_worktree: bool,
+) -> Result<Vec<GitChange>, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || {
+        commit_changes_core(enabled, &dir, &commit, against_worktree)
+    })
+    .await
+    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// unified diff 文本（to/file 均可缺省）
+#[tauri::command]
+pub async fn git_file_diff(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    from: String,
+    to: Option<String>,
+    file: Option<String>,
+) -> Result<String, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || {
+        file_diff_core(enabled, &dir, &from, to.as_deref(), file.as_deref())
+    })
+    .await
+    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 工作区完整状态（提交面板数据源）
+#[tauri::command]
+pub async fn git_status_full(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+) -> Result<Vec<GitStatusEntry>, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || status_full_core(enabled, &dir))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 目录级工作区状态（详情列表角标数据源；路径相对所浏览目录）
+#[tauri::command]
+pub async fn git_status_dir(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+) -> Result<Vec<GitStatusEntry>, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || status_dir_core(enabled, &dir))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+// ---- 写操作（前端确认在后端之前；web read-only 由桥拦） ----
+
+/// 仓库级拉取
+#[tauri::command]
+pub async fn git_pull(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+) -> Result<String, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || pull_core(enabled, &dir))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 推送到上游
+#[tauri::command]
+pub async fn git_push(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+) -> Result<String, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || push_core(enabled, &dir))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 文件级拉取远端最新版（fetch + checkout 上游）
+#[tauri::command]
+pub async fn git_file_fetch_restore(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    file: String,
+) -> Result<(), String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || file_fetch_restore_core(enabled, &dir, &file))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 强制恢复 HEAD（工作区+index 还原）
+#[tauri::command]
+pub async fn git_restore_head(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || restore_head_core(enabled, &dir, &paths))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 暂存 / 取消暂存
+#[tauri::command]
+pub async fn git_stage(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    paths: Vec<String>,
+    unstage: bool,
+) -> Result<(), String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || stage_core(enabled, &dir, &paths, unstage))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+/// 提交已暂存内容，返回新提交 short hash
+#[tauri::command]
+pub async fn git_commit(
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    message: String,
+) -> Result<GitCommitResult, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    tauri::async_runtime::spawn_blocking(move || commit_core(enabled, &dir, &message))
         .await
         .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
 }
@@ -434,5 +1176,161 @@ mod tests {
         let long = format!("{}{}", "x".repeat(500), "冲突详情");
         assert!(err_tail(&long).ends_with("冲突详情"));
         assert!(err_tail(&long).len() <= ERR_TAIL + 4);
+    }
+
+    // ---- v0.54 功能补全：新解析器/校验器 ----
+
+    #[test]
+    fn log_line_basic_fields() {
+        let c = parse_log_line(
+            "df70a78fe4\tdf70a78\t张三\t2026-12-03T23:49:27+08:00\t\taaa1111 bbb2222\t修复 bug",
+        )
+        .unwrap();
+        assert_eq!(c.hash, "df70a78fe4");
+        assert_eq!(c.short, "df70a78");
+        assert_eq!(c.author, "张三");
+        assert_eq!(c.date_iso, "2026-12-03T23:49:27+08:00");
+        assert_eq!(c.subject, "修复 bug");
+        assert!(!c.is_head);
+        assert_eq!(c.parents, "aaa1111 bbb2222");
+    }
+
+    #[test]
+    fn log_line_deco_head_detection() {
+        let mk = |deco: &str| {
+            parse_log_line(&format!("h1\th1\ta\t2026-01-01T00:00:00+00:00\t{deco}\tp\ts"))
+                .unwrap()
+                .is_head
+        };
+        // 实测 %d 形态：带前导空格的括号列表
+        assert!(mk(" (HEAD -> main)"));
+        assert!(mk(" (HEAD -> master, origin/master)"));
+        assert!(mk(" (HEAD, origin/main)"));
+        assert!(!mk(" (origin/main)"));
+        assert!(!mk(" (origin/HEAD)"));
+        assert!(!mk(" (main, feat/x)"));
+        assert!(!mk(""));
+    }
+
+    #[test]
+    fn log_line_subject_keeps_tabs() {
+        // splitn(7)：parents 在第 6 段，subject 末段吞剩余制表符
+        let c = parse_log_line("h\th\ta\td\t\tp1 p2\t主题带\t制表\t符").unwrap();
+        assert_eq!(c.subject, "主题带\t制表\t符");
+        assert_eq!(c.parents, "p1 p2");
+    }
+
+    #[test]
+    fn log_line_root_commit_empty_parents() {
+        // 根提交：%P 空段（deco 后连续两个空段），subject 照常
+        let c = parse_log_line("h\th\ta\td\t\t\t初始提交").unwrap();
+        assert_eq!(c.parents, "");
+        assert_eq!(c.subject, "初始提交");
+    }
+
+    #[test]
+    fn log_line_rejects_bad_lines() {
+        assert!(parse_log_line("").is_none());
+        assert!(parse_log_line("\t\ta\td\t\ts").is_none()); // 空 hash
+        assert!(parse_log_line("h\t\ta\td\t\ts").is_none()); // 空 short
+    }
+
+    #[test]
+    fn changes_from_z_modify_and_rename() {
+        // 实测 diff --name-status -z：`M\0b.txt\0R100\0a.txt\0x y.txt\0`（R/C 旧在前）
+        let v = changes_from_z("M\0b.txt\0R100\0a.txt\0x y.txt\0A\0new.txt\0");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0].status, "M");
+        assert_eq!(v[0].path, "b.txt");
+        assert!(v[0].old_path.is_none());
+        assert_eq!(v[1].status, "R");
+        assert_eq!(v[1].path, "x y.txt"); // 新路径
+        assert_eq!(v[1].old_path.as_deref(), Some("a.txt"));
+        assert_eq!(v[2].status, "A");
+    }
+
+    #[test]
+    fn changes_from_z_truncated_and_garbage() {
+        // 尾部残缺组（R 后只有旧路径）丢弃
+        let v = changes_from_z("M\0a.txt\0R100\0old.txt\0");
+        assert_eq!(v.len(), 1);
+        // 状态码不合法即停（路径开头不会误吞）
+        assert!(changes_from_z("src/main.rs\0other\0").is_empty());
+        assert!(changes_from_z("").is_empty());
+    }
+
+    #[test]
+    fn status_entries_from_z_groups() {
+        // 实测 porcelain -z：`M  b.txt\0?? untracked.txt\0`
+        let v = status_entries_from_z("M  b.txt\0?? untracked.txt\0AM combo.txt\0");
+        assert_eq!(v.len(), 3);
+        assert_eq!(
+            (v[0].index_status.as_str(), v[0].worktree_status.as_str()),
+            ("M", " ")
+        );
+        assert_eq!(v[1].index_status, "?");
+        assert_eq!(v[1].worktree_status, "?");
+        assert_eq!(v[1].path, "untracked.txt");
+        assert_eq!(
+            (v[2].index_status.as_str(), v[2].worktree_status.as_str()),
+            ("A", "M")
+        );
+    }
+
+    #[test]
+    fn status_entries_from_z_rename_new_first() {
+        // 实测 porcelain -z 重命名：`R  新名\0旧名\0`（与 diff -z 顺序相反）
+        let v = status_entries_from_z("R  x y.txt\0a.txt\0RM 新2\0旧2\0");
+        assert_eq!(v[0].path, "x y.txt");
+        assert_eq!(v[0].old_path.as_deref(), Some("a.txt"));
+        assert_eq!(v[1].index_status, "R");
+        assert_eq!(v[1].worktree_status, "M");
+        assert_eq!(v[1].old_path.as_deref(), Some("旧2"));
+    }
+
+    #[test]
+    fn status_entries_multibyte_path_ok() {
+        // XY+空格为 ASCII，多字节路径从字节 3 起完整保留
+        let v = status_entries_from_z("?? 文件 中文.txt\0");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].path, "文件 中文.txt");
+    }
+
+    #[test]
+    fn decode_git_output_utf8_and_gbk() {
+        assert_eq!(decode_git_output("中文 ok".as_bytes()), "中文 ok");
+        // GBK 字节流（UTF-8 下非法）→ GBK 回退解码还原
+        let (gbk, _, _) = encoding_rs::GBK.encode("中文");
+        assert_eq!(decode_git_output(&gbk), "中文");
+        // -z 的 NUL 分隔符不被误判二进制
+        assert_eq!(decode_git_output(b"M  a\0b\0"), "M  a\0b\0");
+    }
+
+    #[test]
+    fn path_arg_validation() {
+        assert!(validate_path_arg("").is_err());
+        assert!(validate_path_arg("-rf").is_err());
+        assert!(validate_path_arg("a\u{0}b").is_err());
+        assert!(validate_path_arg("a\nb").is_err());
+        // 制表符是合法文件名字符
+        assert!(validate_path_arg("a\tb.txt").is_ok());
+        assert!(validate_path_arg(r"F:\dir\文 件.txt").is_ok());
+        assert!(validate_path_arg(&"x".repeat(4097)).is_err());
+        assert!(validate_path_args(&[]).is_err());
+        assert!(validate_path_args(&["a".into(), "b".into()]).is_ok());
+    }
+
+    #[test]
+    fn commit_message_validation() {
+        assert!(validate_commit_message("").is_err());
+        assert!(validate_commit_message("   \n\t ").is_err());
+        assert!(validate_commit_message(&"字".repeat(MAX_COMMIT_MSG_CHARS + 1)).is_err());
+        assert_eq!(validate_commit_message("  初始提交\n").unwrap(), "初始提交");
+    }
+
+    #[test]
+    fn literal_pathspec_prefixes() {
+        assert_eq!(literal_pathspec(r"F:\a b\*.txt"), r":(literal)F:\a b\*.txt");
+        assert_eq!(literal_pathspec("src/[weird].rs"), ":(literal)src/[weird].rs");
     }
 }

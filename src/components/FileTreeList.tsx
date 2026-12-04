@@ -29,7 +29,7 @@ import { DragGhost } from "@/components/DragGhost";
 import { ROW_HEIGHT, visibleRange } from "@/lib/virtual-scroll";
 import type { DiffMarkMap } from "@/lib/sync-link";
 import { TAG_DEFS, type FileTags, type MenuConfig, type TagDef, type TagNames, type TagScheme } from "@/lib/persist";
-import { BlankContextMenuContent, EntryContextMenuContent } from "@/components/EntryContextMenu";
+import { BlankContextMenuContent, EntryContextMenuContent, type GitAction } from "@/components/EntryContextMenu";
 import { rank } from "@/lib/fuzzy";
 import { isMac } from "@/lib/keymap";
 import { isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
@@ -100,7 +100,7 @@ export function FileTreeList({
   vscodeDetected,
   gitTools,
   pluginGit,
-  onGitCheckout,
+  onGitAction,
   quickTools,
   onOpenWith,
   onOpenTerminal,
@@ -197,7 +197,7 @@ export function FileTreeList({
   vscodeDetected: boolean;
   gitTools: import("@/lib/openerApi").GitToolItem[];
   pluginGit: boolean;
-  onGitCheckout: (dir: string, branch: string) => void;
+  onGitAction: (a: GitAction) => void;
   quickTools: import("@/lib/openerApi").QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
@@ -996,7 +996,7 @@ export function FileTreeList({
                           vscodeDetected={vscodeDetected}
                           gitTools={gitTools}
                           pluginGit={pluginGit}
-                          onGitCheckout={onGitCheckout}
+                          onGitAction={onGitAction}
                           quickTools={quickTools}
                           onOpenVscode={onOpenVscode}
                           onOpenGitTool={onOpenGitTool}
@@ -1087,7 +1087,7 @@ export function FileTreeList({
             onOpenTerminal={onOpenTerminal}
             onOpenGitTool={onOpenGitTool}
             pluginGit={pluginGit}
-            onGitCheckout={onGitCheckout}
+            onGitAction={onGitAction}
             expandedMenu={expandedMenu}
             onToggleGroup={toggleMenuGroup}
             onNewFolder={onNewFolder}

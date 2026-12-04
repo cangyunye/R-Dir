@@ -12,6 +12,7 @@ import {
   CheckSquare,
   Clipboard,
   Copy,
+  Download,
   FileArchive,
   FileDiff,
   FilePlus2,
@@ -19,8 +20,10 @@ import {
   FolderPlus,
   GitBranch,
   GitCompare,
+  GitCommitHorizontal,
   Crosshair,
   ExternalLink,
+  History,
   Info,
   ListTree,
   MonitorDown,
@@ -38,6 +41,7 @@ import {
   Undo2,
   Redo2,
   Link2,
+  Upload,
 } from "lucide-react";
 import type { FileEntry } from "@/lib/types";
 import type { FileTags, MenuConfig, TagNames } from "@/lib/persist";
@@ -144,6 +148,25 @@ function isLocalPath(path: string): boolean {
   return !isSftpPath(path) && !isNfsPath(path) && !isHttpPath(path);
 }
 
+/** 条目所在目录（文件级 git 动作的作用域 = 父目录）。纯字符串切割：
+ *  仅用于本地绝对路径（git 菜单已被 isLocalPath 门控），不走 IPC。 */
+function parentDirOf(path: string): string {
+  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return i > 0 ? path.slice(0, i) : path;
+}
+
+/** v0.54 Git 菜单动作统一回调（App 侧实现确认/执行/刷新/提示；危险操作确认都在 App） */
+export type GitAction =
+  | { kind: "checkout"; dir: string; branch: string }
+  | { kind: "log"; dir: string; file?: string }
+  | { kind: "compareCommitRepo"; dir: string }
+  | { kind: "compareCommitFile"; dir: string; file: string }
+  | { kind: "pullRepo"; dir: string }
+  | { kind: "pushRepo"; dir: string }
+  | { kind: "pullFile"; dir: string; file: string }
+  | { kind: "restoreHead"; dir: string; paths: string[] }
+  | { kind: "commit"; dir: string };
+
 /** 「Git 分支」组的分支列表体：MenuGroup 展开才挂载 → 挂载即拉取（懒加载）。
  *  当前分支置灰打勾；点击其余分支交给 onPick（App 侧确认脏工作树 → checkout）。 */
 function GitBranchItems({ dir, onPick }: { dir: string; onPick: (dir: string, branch: string) => void }) {
@@ -191,22 +214,28 @@ function GitBranchItems({ dir, onPick }: { dir: string; onPick: (dir: string, br
   );
 }
 
-/** 「Git 分支」折叠组：菜单挂载即探测仓库（目录右键一次 git status，秒级内），
- *  非仓库显示禁用项；是仓库则展开时拉取分支列表。折叠组收起即卸载（MenuGroup），
- *  每次展开重新拉取——checkout 后再次打开自然是新状态。 */
-function GitBranchGroup({
+/** 「Git」折叠组（v0.54 由「Git 分支」扩容）：菜单挂载即探测仓库（右键一次 git
+ *  status，秒级内）。探测期间与非仓库都渲染 null——整组不出现（非仓库右键无 Git
+ *  入口，仓库右键组短暂延迟出现）。
+ *  仓库级（filePath 缺省）：日志 / 与提交比较 / 拉取 / 推送 + 分支列表（展开才拉取，
+ *  折叠组收起即卸载——checkout 后再次打开自然是新状态）；
+ *  文件级（filePath 传入）：拉取远端最新版 / 恢复 HEAD 版本 / 文件日志 / 与提交比较。 */
+function GitGroup({
   dir,
+  filePath,
   expanded,
   onToggle,
-  onCheckout,
+  onAction,
 }: {
   dir: string;
+  /** 文件级模式：传该文件路径；缺省 = 仓库级（分支列表等） */
+  filePath?: string;
   expanded: boolean;
   onToggle: (id: string) => void;
-  onCheckout: (dir: string, branch: string) => void;
+  onAction: (a: GitAction) => void;
 }) {
   const t = useT();
-  // null = 探测中；false = 非 git 仓库
+  // null = 探测中；false = 非 git 仓库（两者都不渲染组）
   const [isRepo, setIsRepo] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
@@ -222,17 +251,57 @@ function GitBranchGroup({
       alive = false;
     };
   }, [dir]);
+  if (isRepo !== true) return null;
+  const fileMode = filePath !== undefined;
   return (
     <MenuGroup
       id="gitOps"
-      label={t("Git 分支")}
+      label={t("Git")}
       icon={<GitBranch className="mr-2 h-4 w-4" />}
       expanded={expanded}
       onToggle={onToggle}
     >
-      {isRepo === null && <ContextMenuItem disabled>{t("读取中…")}</ContextMenuItem>}
-      {isRepo === false && <ContextMenuItem disabled>{t("不是 Git 仓库")}</ContextMenuItem>}
-      {isRepo === true && <GitBranchItems dir={dir} onPick={onCheckout} />}
+      {fileMode ? (
+        <>
+          <ContextMenuItem onClick={() => onAction({ kind: "pullFile", dir, file: filePath! })}>
+            <Download className="mr-2 h-4 w-4" /> {t("拉取最新版")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "restoreHead", dir, paths: [filePath!] })}>
+            <Undo2 className="mr-2 h-4 w-4" /> {t("恢复 HEAD 版本")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "log", dir, file: filePath })}>
+            <History className="mr-2 h-4 w-4" /> {t("文件 Git 日志")}
+          </ContextMenuItem>
+          <ContextMenuItem
+            onClick={() => onAction({ kind: "compareCommitFile", dir, file: filePath! })}
+          >
+            <GitCompare className="mr-2 h-4 w-4" /> {t("与提交比较此文件…")}
+          </ContextMenuItem>
+        </>
+      ) : (
+        <>
+          <ContextMenuItem onClick={() => onAction({ kind: "log", dir })}>
+            <History className="mr-2 h-4 w-4" /> {t("Git 日志")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "compareCommitRepo", dir })}>
+            <GitCompare className="mr-2 h-4 w-4" /> {t("与提交比较…")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "pullRepo", dir })}>
+            <Download className="mr-2 h-4 w-4" /> {t("拉取仓库")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "pushRepo", dir })}>
+            <Upload className="mr-2 h-4 w-4" /> {t("推送到远端")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "commit", dir })}>
+            <GitCommitHorizontal className="mr-2 h-4 w-4" /> {t("Git 提交…")}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <GitBranchItems
+            dir={dir}
+            onPick={(d, b) => onAction({ kind: "checkout", dir: d, branch: b })}
+          />
+        </>
+      )}
     </MenuGroup>
   );
 }
@@ -257,10 +326,11 @@ export interface EntryMenuProps {
   /** v0.29.0 右键「Git 打开」折叠组（仅目录） */
   gitTools: GitToolItem[];
   onOpenGitTool: (toolId: string, path: string) => void;
-  /** Git 集成插件开关（停用 = 不出「Git 分支」组；探测/切换由 App 侧处理） */
+  /** Git 集成插件开关（停用 = 不出「Git」组；探测/确认/执行由 App 侧处理） */
   pluginGit: boolean;
-  /** 切换分支（App：脏工作树确认 → git checkout → 刷新窗格 + 轻提示） */
-  onGitCheckout: (dir: string, branch: string) => void;
+  /** Git 动作统一回调（分支切换/日志/与提交比较/拉取/推送/恢复 HEAD/提交面板；
+   *  危险操作的确认都在 App 侧） */
+  onGitAction: (a: GitAction) => void;
   /** v0.29.0 常用工具条（菜单第一行横排图标；目录=工作区、文件=打开文件） */
   quickTools: QuickToolItem[];
   onOpenQuickTool: (id: string, path: string) => void;
@@ -331,7 +401,7 @@ export function EntryContextMenuContent({
   gitTools,
   onOpenGitTool,
   pluginGit,
-  onGitCheckout,
+  onGitAction,
   quickTools,
   onOpenQuickTool,
   onConfigureQuickTools,
@@ -505,13 +575,15 @@ export function EntryContextMenuContent({
           )}
         </MenuGroup>
       )}
-      {show("gitOps") && entry.is_dir && pluginGit && isLocalPath(entry.path) && (
-        // Git 集成（内置插件 "git"）：仓库目录查看/切换分支；非仓库组内禁用项
-        <GitBranchGroup
-          dir={entry.path}
+      {show("gitOps") && pluginGit && isLocalPath(entry.path) && (
+        // Git 集成（内置插件 "git"）：目录 = 仓库级动作+分支列表；文件 = 文件级动作
+        // （作用于父目录仓库）。非仓库整组不渲染（探测在组挂载时进行）
+        <GitGroup
+          dir={entry.is_dir ? entry.path : parentDirOf(entry.path)}
+          filePath={entry.is_dir ? undefined : entry.path}
           expanded={expandedMenu === "gitOps"}
           onToggle={onToggleGroup}
-          onCheckout={onGitCheckout}
+          onAction={onGitAction}
         />
       )}
       {show("share") && entry.is_dir && (
@@ -738,7 +810,7 @@ export function BlankContextMenuContent({
   onOpenTerminal,
   onOpenGitTool,
   pluginGit,
-  onGitCheckout,
+  onGitAction,
   expandedMenu,
   onToggleGroup,
   onNewFolder,
@@ -775,9 +847,9 @@ export function BlankContextMenuContent({
   gitBash?: GitToolItem;
   onOpenTerminal: (shellId: string, path: string) => void;
   onOpenGitTool: (toolId: string, path: string) => void;
-  /** Git 集成插件开关（空白处菜单的「Git 分支」组作用于当前目录） */
+  /** Git 集成插件开关（空白处菜单的「Git」组作用于当前目录） */
   pluginGit: boolean;
-  onGitCheckout: (dir: string, branch: string) => void;
+  onGitAction: (a: GitAction) => void;
   expandedMenu: string | null;
   onToggleGroup: (id: string) => void;
   onNewFolder: () => void;
@@ -850,12 +922,13 @@ export function BlankContextMenuContent({
         </>
       )}
       {pluginGit && isLocalPath(currentDir) && (
-        // Git 集成：分支切换作用于当前目录（空白处即当前目录内）
-        <GitBranchGroup
+        // Git 集成：仓库级动作+分支列表，作用于当前目录（空白处即当前目录内）；
+        // 非仓库整组不渲染（探测在组挂载时进行）
+        <GitGroup
           dir={currentDir}
           expanded={expandedMenu === "gitOps"}
           onToggle={onToggleGroup}
-          onCheckout={onGitCheckout}
+          onAction={onGitAction}
         />
       )}
       <ContextMenuItem onClick={onNewFolder}>

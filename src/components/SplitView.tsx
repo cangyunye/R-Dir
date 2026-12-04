@@ -18,6 +18,7 @@ import { canNativeDragOut } from "@/lib/native-drag";
 import { splitPathSegments } from "@/lib/path-segments";
 import type { IconSize, PaneNode, PaneState, SplitDir, ViewMode } from "@/lib/types";
 import type { IconPositionMap } from "@/lib/api";
+import type { GitAction } from "@/components/EntryContextMenu";
 import type { EntryAliases, FileTags, MenuConfig, TagDef, TagScheme } from "@/lib/persist";
 import { FileList, type RenameState } from "@/components/FileList";
 import { FileTreeList } from "@/components/FileTreeList";
@@ -76,10 +77,10 @@ export interface PaneHandlers {
   /** v0.29.0 右键「Git 打开」折叠组（目录） */
   gitTools: GitToolItem[];
   onOpenGitTool: (toolId: string, path: string) => void;
-  /** Git 集成插件开关（「Git 分支」组显隐） */
+  /** Git 集成插件开关（「Git」组显隐） */
   pluginGit: boolean;
-  /** 切换分支（App：脏工作树确认 → checkout → 刷新窗格） */
-  onGitCheckout: (dir: string, branch: string) => void;
+  /** Git 动作统一回调（分支/日志/比较/拉取/推送/恢复 HEAD/提交；确认与执行在 App） */
+  onGitAction: (a: GitAction) => void;
   /** v0.29.0 常用工具条（右键菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenQuickTool: (id: string, path: string) => void;
@@ -607,7 +608,7 @@ const PaneView = memo(function PaneView({
         vscodeDetected={h.vscodeDetected}
         gitTools={h.gitTools}
         pluginGit={h.pluginGit}
-        onGitCheckout={h.onGitCheckout}
+        onGitAction={h.onGitAction}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
@@ -698,7 +699,7 @@ const PaneView = memo(function PaneView({
         vscodeDetected={h.vscodeDetected}
         gitTools={h.gitTools}
         pluginGit={h.pluginGit}
-        onGitCheckout={h.onGitCheckout}
+        onGitAction={h.onGitAction}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
@@ -820,7 +821,7 @@ const PaneView = memo(function PaneView({
             vscodeDetected={h.vscodeDetected}
             gitTools={h.gitTools}
         pluginGit={h.pluginGit}
-        onGitCheckout={h.onGitCheckout}
+        onGitAction={h.onGitAction}
             quickTools={h.quickTools}
             onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
             onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}

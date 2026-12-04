@@ -51,7 +51,7 @@ import { ThumbImage } from "@/components/ThumbImage";
 import { TagDots } from "@/components/TagView";
 import { type RenameState } from "@/components/FileList";
 import { RenameInput, routeRenameRowPress } from "@/components/RenameInput";
-import { BlankContextMenuContent, EntryContextMenuContent } from "@/components/EntryContextMenu";
+import { BlankContextMenuContent, EntryContextMenuContent, type GitAction } from "@/components/EntryContextMenu";
 import type { QuickToolItem } from "@/lib/openerApi";
 import {
   ContextMenu,
@@ -168,7 +168,7 @@ export function IconGrid({
   vscodeDetected,
   gitTools,
   pluginGit,
-  onGitCheckout,
+  onGitAction,
   quickTools,
   onOpenWith,
   onOpenTerminal,
@@ -270,10 +270,10 @@ export function IconGrid({
   /** v0.29.0 右键「用 VSCode 打开」（文件/目录均可） */
   vscodeDetected: boolean;
   gitTools: GitToolItem[];
-  /** Git 集成插件开关（「Git 分支」组显隐） */
+  /** Git 集成插件开关（「Git」组显隐） */
   pluginGit: boolean;
-  /** 切换分支（App：脏工作树确认 → checkout → 刷新窗格） */
-  onGitCheckout: (dir: string, branch: string) => void;
+  /** Git 动作统一回调（分支/日志/比较/拉取/推送/恢复 HEAD/提交；确认与执行在 App） */
+  onGitAction: (a: GitAction) => void;
   /** v0.29.0 常用工具条（菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
@@ -1094,7 +1094,7 @@ export function IconGrid({
                         vscodeDetected={vscodeDetected}
                         gitTools={gitTools}
                         pluginGit={pluginGit}
-                        onGitCheckout={onGitCheckout}
+                        onGitAction={onGitAction}
                         quickTools={quickTools}
                         onOpenVscode={onOpenVscode}
                         onOpenGitTool={onOpenGitTool}
@@ -1193,7 +1193,7 @@ export function IconGrid({
             onOpenTerminal={onOpenTerminal}
             onOpenGitTool={onOpenGitTool}
             pluginGit={pluginGit}
-            onGitCheckout={onGitCheckout}
+            onGitAction={onGitAction}
             expandedMenu={expandedMenu}
             onToggleGroup={toggleMenuGroup}
             onNewFolder={onNewFolder}

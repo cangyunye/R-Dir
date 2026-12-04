@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Link2, Share2, TerminalSquare } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, GitBranch, Link2, Share2, TerminalSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry, SortDir, SortKey } from "@/lib/types";
@@ -25,7 +25,7 @@ import type { OpenerItem, ShellItem, GitToolItem, QuickToolItem } from "@/lib/op
 import { ROW_HEIGHT, visibleRange } from "@/lib/virtual-scroll";
 import type { DiffMarkMap } from "@/lib/sync-link";
 import { TagMarker } from "@/components/TagView";
-import { BlankContextMenuContent, EntryContextMenuContent } from "@/components/EntryContextMenu";
+import { BlankContextMenuContent, EntryContextMenuContent, type GitAction } from "@/components/EntryContextMenu";
 import { rank } from "@/lib/fuzzy";
 import { isMac } from "@/lib/keymap";
 import { isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
@@ -34,6 +34,8 @@ import { canNativeDragOut, fileUriList, setNativeDragOut, setHtml5Drag } from "@
 import { rowClickIntent } from "@/lib/row-click";
 import { useDragRubberBand } from "@/hooks/useDragRubberBand";
 import { useStaleListing } from "@/hooks/useStaleListing";
+import { useGitDirStatus } from "@/hooks/useGitDirStatus";
+import { GitStatusBadge } from "@/components/GitStatusBadge";
 import {
   getNameColumnWidth,
   resetNameColumnWidth,
@@ -59,6 +61,10 @@ const COLUMNS: { key: SortKey | null; label: string; width: string }[] = [
   { key: "type", label: "类型", width: "80px" },
   { key: null, label: "权限", width: "88px" },
 ];
+
+/** git 状态列宽（v0.54 方案A）：仓库目录内名称列前置的窄列，字母纵向成扫描轨；
+ *  独立格子自行居中，与名称字体/字重/缩放彻底解耦（内联角标的对齐问题整类根治） */
+const GIT_STATUS_COL_W = 20;
 
 /** 打开方式：只显示用户通过“选择其他应用…”注册的自定义工具。
  * 说明：内置工具与系统默认应用依赖跨平台路径探测（mac .app / win 注册表），
@@ -122,7 +128,7 @@ export function FileList({
   vscodeDetected,
   gitTools,
   pluginGit,
-  onGitCheckout,
+  onGitAction,
   quickTools,
   onOpenWith,
   onOpenTerminal,
@@ -225,10 +231,10 @@ export function FileList({
   /** v0.29.0 右键「用 VSCode 打开」（文件/目录均可；未探测到置灰） */
   vscodeDetected: boolean;
   gitTools: GitToolItem[];
-  /** Git 集成插件开关（「Git 分支」组显隐） */
+  /** Git 集成插件开关（「Git」组显隐） */
   pluginGit: boolean;
-  /** 切换分支（App：脏工作树确认 → checkout → 刷新窗格） */
-  onGitCheckout: (dir: string, branch: string) => void;
+  /** Git 动作统一回调（分支/日志/比较/拉取/推送/恢复 HEAD/提交；确认与执行在 App） */
+  onGitAction: (a: GitAction) => void;
   /** v0.29.0 常用工具条（菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
@@ -411,6 +417,25 @@ export function FileList({
     nameColW > 0
       ? `minmax(0, ${nameColW}px) 84px 132px 80px minmax(88px, 1fr)`
       : COLUMNS.map((c) => c.width).join(" ");
+
+  // ---- v0.54 详情列表 git 状态角标：本地目录 + git 插件启用时按目录探测，
+  //      entries 引用作 bump（列表重载/刷新/git 写操作后角标随之更新；hook 内 400ms 防抖） ----
+  const gitStatusMap = useGitDirStatus(
+    pluginGit &&
+      currentDir &&
+      !isSftpPath(currentDir) &&
+      !isNfsPath(currentDir) &&
+      !isHttpPath(currentDir)
+      ? currentDir
+      : null,
+    entries,
+  );
+  // 状态列显隐：仓库探测成功（map 非 null，空仓库也是空 Map）→ 名称列前置窄列；
+  // 非仓库/插件停用/探测失败整列不渲染，五列布局与旧版完全一致。
+  // 行与表头同模板（rowGridCols），20px 前置不参与排序/列宽拖拽（拖拽按位移算，无索引耦合）。
+  const hasGitCol = gitStatusMap !== null;
+  const rowGridCols = hasGitCol ? `${GIT_STATUS_COL_W}px ${gridCols}` : gridCols;
+
   const colResizeRef = useRef<{
     startX: number;
     startW: number;
@@ -856,8 +881,15 @@ export function FileList({
                 Windows 常驻滚动条下列边界与行对齐；macOS 覆盖式滚动条槽宽为 0 无变化） */}
       <div
         className="grid shrink-0 items-center overflow-hidden border-b bg-background text-xs font-medium text-muted-foreground select-none [scrollbar-gutter:stable]"
-        style={{ gridTemplateColumns: gridCols }}
+        style={{ gridTemplateColumns: rowGridCols }}
       >
+        {/* git 状态列表头：GitBranch 记号（同状态栏芯片/右键 Git 组的既有 git 图标，
+            不用 star——GitHub 语境里 star = 收藏，语义不对）。不排序不拖拽 */}
+        {hasGitCol && (
+          <div key="git-status" aria-hidden="true" title={t("Git 状态")} className="flex h-7 items-center justify-center">
+            <GitBranch className="h-3.5 w-3.5 text-muted-foreground/60" />
+          </div>
+        )}
         {COLUMNS.map((col) => (
           <button
             key={col.label}
@@ -967,6 +999,7 @@ export function FileList({
           const isPrimary = primary === entry.path;
           const isRenaming = renaming?.path === entry.path;
           const mark = diffMarks?.[entry.name];
+          const gitSt = gitStatusMap?.get(entry.name) ?? null;
           const targets = selectionSet.has(entry.path) ? selection : [entry.path];
           return (
             <ContextMenu
@@ -1120,11 +1153,20 @@ export function FileList({
                       "bg-primary/15 ring-2 ring-inset ring-primary",
                   )}
                   style={{
-                    gridTemplateColumns: gridCols,
+                    gridTemplateColumns: rowGridCols,
                     height: ROW_HEIGHT,
                   }}
                 >
-                  <div className="relative flex min-w-0 items-center gap-2 px-2 py-1">
+                  {/* git 状态列（仓库内）：字母在独立格子居中，纵向成扫描轨。
+                      格子全部带 key：map null↔非null 切换时插列按身份匹配，
+                      否则按位置复用会把名称格错位成状态格（悬停定时器捕获的
+                      span 变 detached，scrollWidth 归零，截断提示失灵） */}
+                  {hasGitCol && (
+                    <div key="git-status" data-git-col="" className="flex items-center justify-center">
+                      {gitSt && <GitStatusBadge status={gitSt} />}
+                    </div>
+                  )}
+                  <div key="name" className="relative flex min-w-0 items-center gap-2 px-2 py-1">
                     {mark && (
                       <span
                         data-diff-mark={mark.status}
@@ -1162,19 +1204,20 @@ export function FileList({
                         {showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir)}
                       </span>
                     )}
+                    {/* git 状态角标已移至行首独立状态列（v0.54 方案A） */}
                     {/* 重命名会话中不渲染：扩宽输入框已越过名称格，药丸会被挤出格宽 */}
                     {tagScheme === "pills" && !isRenaming && (
                       <TagMarker path={entry.path} fileTags={fileTags} tags={tags} tagNames={tagNames} scheme="pills" />
                     )}
                   </div>
-                  <div className="px-2 text-right tabular-nums text-muted-foreground">
+                  <div key="size" className="px-2 text-right tabular-nums text-muted-foreground">
                     {entry.is_dir ? "—" : formatSize(entry.size)}
                   </div>
-                  <div className="px-2 tabular-nums text-muted-foreground">
+                  <div key="modified" className="px-2 tabular-nums text-muted-foreground">
                     {formatTime(entry.modified)}
                   </div>
-                  <div className="px-2 text-muted-foreground">{t(extLabel(entry))}</div>
-                  <div className="px-2 font-mono text-xs text-muted-foreground">
+                  <div key="type" className="px-2 text-muted-foreground">{t(extLabel(entry))}</div>
+                  <div key="permissions" className="px-2 font-mono text-xs text-muted-foreground">
                     {entry.permissions}
                   </div>
                 </div>
@@ -1191,7 +1234,7 @@ export function FileList({
                 vscodeDetected={vscodeDetected}
                 gitTools={gitTools}
                 pluginGit={pluginGit}
-                onGitCheckout={onGitCheckout}
+                onGitAction={onGitAction}
                 quickTools={quickTools}
                 onOpenVscode={onOpenVscode}
                 onOpenGitTool={onOpenGitTool}
@@ -1294,7 +1337,7 @@ export function FileList({
             onOpenTerminal={onOpenTerminal}
             onOpenGitTool={onOpenGitTool}
             pluginGit={pluginGit}
-            onGitCheckout={onGitCheckout}
+            onGitAction={onGitAction}
             expandedMenu={expandedMenu}
             onToggleGroup={toggleMenuGroup}
             onNewFolder={onNewFolder}

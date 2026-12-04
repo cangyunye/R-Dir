@@ -121,6 +121,91 @@ export const gitBranchList = (dir: string) =>
 export const gitCheckoutBranch = (dir: string, branch: string) =>
   invoke<void>("git_checkout_branch", { dir, branch });
 
+// ---- v0.54 Git 功能补全（日志 / 差异 / 状态 / 提交 / 同步） ----
+
+/** 单条提交（log 分页数据源） */
+export interface GitCommit {
+  hash: string;
+  short: string;
+  author: string;
+  /** 作者日期 ISO-8601 含时区 */
+  date_iso: string;
+  subject: string;
+  /** 该提交是否为当前 HEAD */
+  is_head: boolean;
+  /** 父提交 hash（空格分隔）；根提交为空串（diff 侧据此用空树对象） */
+  parents: string;
+}
+
+/** 提交历史分页；file 模式仅列触及该文件的提交（--follow 跨重命名） */
+export const gitLog = (dir: string, file?: string, skip = 0, limit = 200) =>
+  invoke<GitCommit[]>("git_log", { dir, file: file ?? null, skip, limit });
+
+/** 单条变更（提交详情 / 与任意提交对比） */
+export interface GitChange {
+  /** A/M/D/R/C/T/U 单字母 */
+  status: string;
+  /** 当前路径（rename 新路径） */
+  path: string;
+  /** rename/copy 原路径 */
+  old_path: string | null;
+}
+
+/** 变更列表：againstWorktree=true 该提交⇄工作区；false 该提交⇄父提交 */
+export const gitCommitChanges = (dir: string, commit: string, againstWorktree: boolean) =>
+  invoke<GitChange[]>("git_commit_changes", { dir, commit, againstWorktree });
+
+/** unified diff 文本（to 缺省=对工作区；file 缺省=整仓） */
+export const gitFileDiff = (dir: string, from: string, to?: string, file?: string) =>
+  invoke<string>("git_file_diff", { dir, from, to: to ?? null, file: file ?? null });
+
+/** 工作区状态单条（提交面板数据源） */
+export interface GitStatusEntry {
+  /** index 侧状态（X 位，'?'=未跟踪） */
+  index_status: string;
+  /** 工作树侧状态（Y 位） */
+  worktree_status: string;
+  path: string;
+  /** rename/copy 原路径 */
+  old_path: string | null;
+}
+
+/** 工作区完整状态；已暂存 X≠空格/'?'，未暂存 Y≠空格，未跟踪 X=='?' */
+export const gitStatusFull = (dir: string) =>
+  invoke<GitStatusEntry[]>("git_status_full", { dir });
+
+/** 目录级工作区状态（详情列表角标数据源）：路径相对所浏览目录——
+ *  直接子项无 `/`，嵌套改动带 `子目录/` 前缀（前端聚合到目录行） */
+export const gitStatusDir = (dir: string) =>
+  invoke<GitStatusEntry[]>("git_status_dir", { dir });
+
+/** 仓库级拉取；成功返回摘要文本 */
+export const gitPull = (dir: string) => invoke<string>("git_pull", { dir });
+
+/** 推送到上游；成功返回摘要文本 */
+export const gitPush = (dir: string) => invoke<string>("git_push", { dir });
+
+/** 文件级拉取远端最新版（fetch + checkout 上游，覆盖该文件本地修改） */
+export const gitFileFetchRestore = (dir: string, file: string) =>
+  invoke<void>("git_file_fetch_restore", { dir, file });
+
+/** 强制恢复 HEAD（工作区+index 还原，覆盖未提交修改） */
+export const gitRestoreHead = (dir: string, paths: string[]) =>
+  invoke<void>("git_restore_head", { dir, paths });
+
+/** 暂存 / 取消暂存 */
+export const gitStage = (dir: string, paths: string[], unstage: boolean) =>
+  invoke<void>("git_stage", { dir, paths, unstage });
+
+/** 提交结果（新提交 short hash） */
+export interface GitCommitResult {
+  short: string;
+}
+
+/** 提交已暂存内容 */
+export const gitCommit = (dir: string, message: string) =>
+  invoke<GitCommitResult>("git_commit", { dir, message });
+
 
 /** 复制条目到目标目录；返回实际创建路径列表（冲突自动改名，供撤销记录） */
 export const copyEntries = async (paths: string[], dest: string) => {

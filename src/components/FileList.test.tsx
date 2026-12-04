@@ -75,7 +75,7 @@ function makeProps(overrides: Partial<FileListProps> = {}) {
     vscodeDetected: false,
     gitTools: [],
     pluginGit: true,
-    onGitCheckout: noop,
+    onGitAction: noop,
     quickTools: [],
     onOpenWith: noop,
     onOpenTerminal: noop,

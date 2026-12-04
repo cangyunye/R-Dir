@@ -42,6 +42,33 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.getByRole("menuitem", { name: "Delete (trash)" })).toBeVisible();
   });
 
+  test("Git 菜单：仓库内右键 Git 组为英文（v0.54 批次回归）", async ({ page }) => {
+    // 注入 git 仓库预设（tauri-mock __RDIR_MOCK_GIT_REPO__）
+    await page.addInitScript(() => {
+      (window as unknown as Record<string, unknown>).__RDIR_MOCK_GIT_REPO__ = true;
+    });
+    await page.reload();
+    await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+    // 空白右键 → Git 组展开：仓库级动作全英文
+    const body = page.locator("[data-filelist-body]");
+    const box = (await body.boundingBox())!;
+    await body.click({ button: "right", position: { x: 120, y: box.height - 14 } });
+    const menu = page.locator('[data-slot="context-menu-content"]');
+    await menu.getByText("Git", { exact: true }).click();
+    await expect(menu.getByText("Git log")).toBeVisible();
+    await expect(menu.getByText("Compare with commit…")).toBeVisible();
+    await expect(menu.getByText("Pull repository")).toBeVisible();
+    await expect(menu.getByText("Push to remote")).toBeVisible();
+    await expect(menu.getByText("Git commit…")).toBeVisible();
+    await page.keyboard.press("Escape");
+    // 文件右键：文件级动作英文
+    await page.locator(`[data-path="${HOME}/Notes.txt"]`).click({ button: "right" });
+    await menu.getByText("Git", { exact: true }).click();
+    await expect(menu.getByText("Pull latest version")).toBeVisible();
+    await expect(menu.getByText("Restore HEAD version")).toBeVisible();
+    await expect(menu.getByText("File Git log")).toBeVisible();
+  });
+
   test("状态栏与工具栏：为英文", async ({ page }) => {
     await expect(page.getByText("6 items")).toBeVisible();
     await expect(page.getByTitle("Back")).toBeVisible();

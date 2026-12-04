@@ -3654,10 +3654,21 @@ pub fn run() {
         // 插件注册表（v0.5）
         list_plugins,
         set_plugin_enabled,
-        // Git 集成插件（分支芯片 + 目录右键查看/切换分支）
+        // Git 集成插件（分支芯片 + 目录右键查看/切换分支 + v0.54 日志/差异/提交/同步）
         gitinfo::git_status_brief,
         gitinfo::git_branch_list,
         gitinfo::git_checkout_branch,
+        gitinfo::git_log,
+        gitinfo::git_commit_changes,
+        gitinfo::git_file_diff,
+        gitinfo::git_status_full,
+        gitinfo::git_status_dir,
+        gitinfo::git_pull,
+        gitinfo::git_push,
+        gitinfo::git_file_fetch_restore,
+        gitinfo::git_restore_head,
+        gitinfo::git_stage,
+        gitinfo::git_commit,
         // 插件注册表更新检查（设置 → 插件「检查更新」）
         plugin_registry::plugins_check_updates,
         // HTTP autoindex 插件（v0.6）

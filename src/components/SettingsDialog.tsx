@@ -104,7 +104,7 @@ const CONTEXT_MENU_ITEMS: { id: string; label: string }[] = [
   { id: "openWith", label: "打开方式" },
   { id: "terminal", label: "在此处打开终端" },
   { id: "git", label: "Git 打开" },
-  { id: "gitOps", label: "Git 分支（查看/切换）" },
+  { id: "gitOps", label: "Git（分支/日志/提交/比较…）" },
   { id: "share", label: "分享此目录…" },
   { id: "compress", label: "压缩为" },
   { id: "extract", label: "解压" },

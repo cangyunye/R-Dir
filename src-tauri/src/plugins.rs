@@ -210,11 +210,19 @@ pub fn builtin_plugins(enabled_map: &HashMap<String, bool>, nfs_installed: bool)
     v.push(PluginInfo {
         id: "git".into(),
         name: "Git 集成".into(),
-        description: "本地 git 仓库在状态栏显示当前分支与改动数，目录右键查看/切换分支".into(),
-        version: "0.1".into(),
+        // v0.54 扩容后口径：不止状态栏芯片，右键已成一套 Git 操作面
+        description: "本地 git 仓库：状态栏分支芯片；目录/文件右键 Git 日志、提交、拉取/推送、恢复 HEAD、与任意提交比较、分支切换".into(),
+        version: "0.2".into(),
         source: "builtin".into(),
         protocols: vec![],
-        operations: vec!["status".into(), "branch".into()],
+        operations: vec![
+            "status".into(),
+            "branch".into(),
+            "log".into(),
+            "diff".into(),
+            "commit".into(),
+            "sync".into(),
+        ],
         enabled: enabled("git"),
         configurable: false,
         installed: true,

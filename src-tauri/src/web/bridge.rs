@@ -370,6 +370,135 @@ async fn c_git_checkout_branch(ctx: &WebCtx, args: &Value) -> Result<Value, Stri
         .map(|_| Value::Null)
 }
 
+// ---- v0.54 功能补全（读 4 条 @ read；写 6 条 @ write，--read-only 服务端拒绝） ----
+
+/// 镜像 lib.rs git_log（提交历史分页）
+async fn c_git_log(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let file: Option<String> = opt_arg(args, "file")?;
+    let skip: u32 = opt_arg(args, "skip")?.unwrap_or(0);
+    let limit: u32 = opt_arg(args, "limit")?.unwrap_or(200);
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::log_core(enabled, &dir, file.as_deref(), skip, limit))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_commit_changes
+async fn c_git_commit_changes(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let commit: String = arg(args, "commit")?;
+    let against_worktree: bool = arg(args, "againstWorktree")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || {
+        crate::gitinfo::commit_changes_core(enabled, &dir, &commit, against_worktree)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_file_diff（unified diff 文本）
+async fn c_git_file_diff(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let from: String = arg(args, "from")?;
+    let to: Option<String> = opt_arg(args, "to")?;
+    let file: Option<String> = opt_arg(args, "file")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || {
+        crate::gitinfo::file_diff_core(enabled, &dir, &from, to.as_deref(), file.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_status_full（工作区完整状态）
+async fn c_git_status_full(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::status_full_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_status_dir（目录级状态，路径相对所浏览目录）
+async fn c_git_status_dir(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::status_dir_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_pull（网络写操作 → @ write）
+async fn c_git_pull(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::pull_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_push
+async fn c_git_push(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::push_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_file_fetch_restore（fetch + checkout 上游恢复单文件）
+async fn c_git_file_fetch_restore(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let file: String = arg(args, "file")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::file_fetch_restore_core(enabled, &dir, &file))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| Value::Null)
+}
+
+/// 镜像 lib.rs git_restore_head（强制恢复 HEAD，覆盖未提交修改）
+async fn c_git_restore_head(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let paths: Vec<String> = arg(args, "paths")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::restore_head_core(enabled, &dir, &paths))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| Value::Null)
+}
+
+/// 镜像 lib.rs git_stage（暂存/取消暂存）
+async fn c_git_stage(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let paths: Vec<String> = arg(args, "paths")?;
+    let unstage: bool = arg(args, "unstage")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::stage_core(enabled, &dir, &paths, unstage))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| Value::Null)
+}
+
+/// 镜像 lib.rs git_commit（提交已暂存内容）
+async fn c_git_commit(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let message: String = arg(args, "message")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::commit_core(enabled, &dir, &message))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
 /// 镜像 lib.rs plugins_check_updates（纯网络读 + 本地 install.json 读 → @ read；
 /// 实际安装动作仍走 NFS 伴生插件族豁免清单，web 不提供）
 async fn c_plugins_check_updates(ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
@@ -1262,6 +1391,18 @@ web_commands! {
     "plugins_check_updates" => c_plugins_check_updates @ read,
     "git_status_brief" => c_git_status_brief @ read,
     "git_branch_list" => c_git_branch_list @ read,
+    // v0.54 Git 功能补全：读 4 条 @ read，写 6 条 @ write（--read-only 拒后 6 条）
+    "git_log" => c_git_log @ read,
+    "git_commit_changes" => c_git_commit_changes @ read,
+    "git_file_diff" => c_git_file_diff @ read,
+    "git_status_full" => c_git_status_full @ read,
+    "git_status_dir" => c_git_status_dir @ read,
+    "git_pull" => c_git_pull @ write,
+    "git_push" => c_git_push @ write,
+    "git_file_fetch_restore" => c_git_file_fetch_restore @ write,
+    "git_restore_head" => c_git_restore_head @ write,
+    "git_stage" => c_git_stage @ write,
+    "git_commit" => c_git_commit @ write,
     "thumb_get" => c_thumb_get @ read,
     "preview_data" => c_preview_data @ read,
     "probe_local_file" => c_probe_local_file @ read,

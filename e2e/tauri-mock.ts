@@ -779,12 +779,106 @@ export async function installTauriMock(page: Page): Promise<void> {
           installed: true,
         }));
       },
-      // Git 集成命令：mock 路径不是真实仓库 → 无芯片无分支（checkout 记录调用供断言）
-      git_status_brief: () => null,
-      git_branch_list: () => [],
+      // Git 集成命令：mock 路径默认非仓库 → 无芯片无 Git 组（checkout 记录调用供断言）。
+      // __RDIR_MOCK_GIT_REPO__ 注入「git 仓库」预设（v0.54 面板回归）：main 领先 1 +
+      // 脏 3 处 + 3 提交夹具 + 变更/diff；写命令全部记录进 gitOps（__RDIR_E2E_MOCK__ 断言）。
+      git_status_brief: () =>
+        (window as unknown as { __RDIR_MOCK_GIT_REPO__?: boolean }).__RDIR_MOCK_GIT_REPO__
+          ? { repo_root: HOME, branch: "main", upstream: "origin/main", ahead: 1, behind: 0, dirty: 3 }
+          : null,
+      git_branch_list: () =>
+        (window as unknown as { __RDIR_MOCK_GIT_REPO__?: boolean }).__RDIR_MOCK_GIT_REPO__
+          ? [
+              { name: "main", current: true },
+              { name: "feature/x", current: false },
+            ]
+          : [],
       git_checkout_branch: (a: Record<string, unknown>) => {
         gitCheckouts.push({ dir: String(a.dir), branch: String(a.branch) });
         return null;
+      },
+      // 提交历史（新→旧）；file 模式仅触及该文件的提交（c3 未触及）
+      git_log: (a: Record<string, unknown>) => {
+        const all = [
+          { hash: "ccc3333ccc3333ccc3333ccc3333ccc3333ccc33", short: "ccc3333", author: "Mock", date_iso: "2026-12-03T12:00:00+08:00", subject: "c3: 领先上游一个提交", is_head: true, parents: "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22" },
+          { hash: "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22", short: "bbb2222", author: "Mock", date_iso: "2026-12-02T11:00:00+08:00", subject: "c2: 重命名 app.txt→main.txt 并追加一行", is_head: false, parents: "aaa1111aaa1111aaa1111aaa1111aaa1111aaa11" },
+          { hash: "aaa1111aaa1111aaa1111aaa1111aaa1111aaa11", short: "aaa1111", author: "Mock", date_iso: "2026-12-01T10:00:00+08:00", subject: "c1: 初始提交", is_head: false, parents: "" },
+        ];
+        const list = a.file ? all.filter((c) => c.short !== "ccc3333") : all;
+        const skip = Number(a.skip ?? 0);
+        return list.slice(skip, skip + Number(a.limit ?? 200));
+      },
+      // 变更列表：againstWorktree = 提交⇄工作区（夹具脏 docs.md）；否则提交⇄父提交
+      git_commit_changes: (a: Record<string, unknown>) => {
+        const commit = String(a.commit);
+        if (a.againstWorktree) {
+          return commit.startsWith("aaa")
+            ? [
+                { status: "A", path: "docs.md", old_path: null },
+                { status: "M", path: "src/main.txt", old_path: null },
+              ]
+            : [{ status: "M", path: "docs.md", old_path: null }];
+        }
+        if (commit.startsWith("ccc")) return [{ status: "A", path: "src/new.txt", old_path: null }];
+        if (commit.startsWith("bbb"))
+          return [
+            { status: "R", path: "src/main.txt", old_path: "src/app.txt" },
+            { status: "A", path: "docs.md", old_path: null },
+          ];
+        return [
+          { status: "A", path: "README.md", old_path: null },
+          { status: "A", path: "src/app.txt", old_path: null },
+        ];
+      },
+      // unified diff 夹具（面板点变更行 → TextDiffDialog 渲染）
+      git_file_diff: () =>
+        [
+          "diff --git a/docs.md b/docs.md",
+          "--- a/docs.md",
+          "+++ b/docs.md",
+          "@@ -1 +1,2 @@",
+          " docs v1",
+          "+modified but unstaged",
+        ].join("\n"),
+      // 提交面板数据源：已暂存 1 + 未暂存 1 + 未跟踪 1
+      git_status_full: () => [
+        { index_status: "A", worktree_status: " ", path: "src/staged.txt", old_path: null },
+        { index_status: " ", worktree_status: "M", path: "docs.md", old_path: null },
+        { index_status: "?", worktree_status: "?", path: "untracked.txt", old_path: null },
+      ],
+      // 目录级状态（详情列表角标）：HOME 直接子项 Notes.txt 未暂存修改 + Documents 子目录聚合（未跟踪）。
+      // 非仓库 reject GIT_NOT_REPO（裸串，对齐 Tauri Err(String) 形态）——hook 据此归 null
+      // 不渲染行首状态列；空数组 = 仓库但干净 = 状态列仍渲染（空列），两者语义必须区分
+      git_status_dir: () =>
+        (window as unknown as { __RDIR_MOCK_GIT_REPO__?: boolean }).__RDIR_MOCK_GIT_REPO__
+          ? [
+              { index_status: " ", worktree_status: "M", path: "Notes.txt", old_path: null },
+              { index_status: "?", worktree_status: "?", path: "Documents/pending.txt", old_path: null },
+            ]
+          : Promise.reject("GIT_NOT_REPO|不是 git 仓库"),
+      git_pull: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_pull", args: a });
+        return "Already up to date.";
+      },
+      git_push: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_push", args: a });
+        return "Everything up-to-date";
+      },
+      git_file_fetch_restore: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_file_fetch_restore", args: a });
+        return null;
+      },
+      git_restore_head: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_restore_head", args: a });
+        return null;
+      },
+      git_stage: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_stage", args: a });
+        return null;
+      },
+      git_commit: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_commit", args: a });
+        return { short: "ddd4444" };
       },
       // 插件更新检查：默认返回「已安装且无更新」，addInitScript 设 __RDIR_MOCK_PLUGIN_UPDATES__
       // 可注入 { hasUpdate: true, latest, hostOk, note } 等场景（更新徽标/一键更新回归）
@@ -1206,6 +1300,8 @@ export async function installTauriMock(page: Page): Promise<void> {
     const sftpSetGroup: { ids: string[]; group: string }[] = [];
     /** git_checkout_branch 调用记录（分支切换 e2e 断言用） */
     const gitCheckouts: { dir: string; branch: string }[] = [];
+    /** v0.54 Git 写操作记录（pull/push/stage/commit/restore_head/file_fetch_restore） */
+    const gitOps: { cmd: string; args: Record<string, unknown> }[] = [];
     const sftpConnects: string[] = [];
     /** v0.53 建连可取消回归：每次 sftp_connect 的 (服务器 id, requestId) 与取消调用记录 */
     const sftpConnectRequests: { id: string; requestId: string | null }[] = [];
@@ -1294,7 +1390,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       }
       return origFetch ? origFetch(input, init) : Promise.reject(new Error("fetch unavailable"));
     }) as typeof window.fetch;
-    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, servers: SFTP_SERVERS };
+    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, gitCheckouts, gitOps, servers: SFTP_SERVERS };
   });
 }
 

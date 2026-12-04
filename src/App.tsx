@@ -144,10 +144,19 @@ import {
   createShortcuts,
   gitStatusBrief,
   gitCheckoutBranch,
+  gitPull,
+  gitPush,
+  gitFileDiff,
+  gitFileFetchRestore,
+  gitRestoreHead,
   type GitBrief,
 } from "@/lib/api";
 import { isArchiveExt } from "@/lib/filekind";
 import { ConnectDialog } from "@/components/ConnectDialog";
+import { GitLogDialog, type GitLogRequest } from "@/components/GitLogDialog";
+import { GitCommitDialog } from "@/components/GitCommitDialog";
+import { CommitPickerDialog, type CommitPick } from "@/components/CommitPickerDialog";
+import type { GitAction } from "@/components/EntryContextMenu";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import type { SectionId as SettingsSectionId } from "@/components/SettingsDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
@@ -1228,9 +1237,46 @@ useEffect(() => {
       alive = false;
     };
   }, [pluginGit, activePanePath, activePaneRefreshKey]);
-  /** 切换分支（右键「Git 分支」组）：脏工作树先确认（改动会尝试带入目标分支，
-   *  冲突由 git 自身安全中止），成功后刷新浏览该目录的窗格 + 中央轻提示；
-   *  refreshKey bump 顺带重取分支简报，芯片即时反映新分支。 */
+  // v0.54 Git 面板请求对象（动作置值、关闭置 null——与 propertiesEntries 同款模式）
+  const [gitLogReq, setGitLogReq] = useState<GitLogRequest | null>(null);
+  const [gitCommitReq, setGitCommitReq] = useState<string | null>(null);
+  const [gitPickReq, setGitPickReq] = useState<
+    | { mode: "repo"; dir: string }
+    | { mode: "file"; dir: string; file: string }
+    | null
+  >(null);
+
+  /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
+   *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
+   *  （refreshKey bump 顺带重取分支简报）。不做物理路径规范化——
+   *  macOS /tmp→/private/tmp 等符号链接会让 rev-parse 的根与窗格逻辑路径
+   *  对不上；祖先/后代关系在逻辑路径上就成立，其余位置由 fs_watch 兜底。 */
+  const refreshGitRelatedPanes = useCallback(
+    (dir: string) => {
+      const norm = (p: string) => p.replace(/\/+$/, "");
+      const d = norm(dir);
+      setTabs((ts) =>
+        ts.map((tab) => {
+          let changed = false;
+          const panes = { ...tab.panes };
+          for (const [id, pane] of Object.entries(panes)) {
+            const pp = norm(pane.path);
+            const related =
+              pp === d || pp.startsWith(`${d}/`) || d.startsWith(`${pp}/`);
+            if (related) {
+              panes[Number(id)] = { ...pane, refreshKey: pane.refreshKey + 1 };
+              changed = true;
+            }
+          }
+          return changed ? { ...tab, panes } : tab;
+        }),
+      );
+    },
+    [setTabs],
+  );
+
+  /** 切换分支（右键「Git」组）：脏工作树先确认（改动会尝试带入目标分支，
+   *  冲突由 git 自身安全中止），成功后刷新浏览该目录的窗格 + 中央轻提示。 */
   const handleGitCheckout = useCallback(
     async (dir: string, branch: string) => {
       try {
@@ -1248,34 +1294,106 @@ useEffect(() => {
           if (!ok) return;
         }
         await gitCheckoutBranch(dir, branch);
-        // checkout 作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」
-        // 的窗格（refreshKey bump 顺带重取分支简报）。不做物理路径规范化——
-        // macOS /tmp→/private/tmp 等符号链接会让 rev-parse 的根与窗格逻辑路径
-        // 对不上；祖先/后代关系在逻辑路径上就成立，其余位置由 fs_watch 兜底。
-        const norm = (p: string) => p.replace(/\/+$/, "");
-        const d = norm(dir);
-        setTabs((ts) =>
-          ts.map((tab) => {
-            let changed = false;
-            const panes = { ...tab.panes };
-            for (const [id, pane] of Object.entries(panes)) {
-              const pp = norm(pane.path);
-              const related =
-                pp === d || pp.startsWith(`${d}/`) || d.startsWith(`${pp}/`);
-              if (related) {
-                panes[Number(id)] = { ...pane, refreshKey: pane.refreshKey + 1 };
-                changed = true;
-              }
-            }
-            return changed ? { ...tab, panes } : tab;
-          }),
-        );
+        refreshGitRelatedPanes(dir);
         flashClipboardTip(t("已切换到 {branch}", { branch }), 2000);
       } catch (e) {
         showError(String(e));
       }
     },
-    [appConfirm, t, setTabs, flashClipboardTip, showError],
+    [appConfirm, t, refreshGitRelatedPanes, flashClipboardTip, showError],
+  );
+
+  /** v0.54 Git 动作统一入口（右键「Git」组 / 状态栏芯片）：读操作开面板，写操作
+   *  确认后执行。会覆盖未提交修改的危险动作（恢复 HEAD / 文件级拉取）用 danger 确认。 */
+  const handleGitAction = useCallback(
+    (a: GitAction) => {
+      if (a.kind === "checkout") {
+        void handleGitCheckout(a.dir, a.branch);
+        return;
+      }
+      if (a.kind === "log") {
+        setGitLogReq({ dir: a.dir, file: a.file });
+        return;
+      }
+      if (a.kind === "compareCommitRepo") {
+        setGitPickReq({ mode: "repo", dir: a.dir });
+        return;
+      }
+      if (a.kind === "compareCommitFile") {
+        setGitPickReq({ mode: "file", dir: a.dir, file: a.file });
+        return;
+      }
+      if (a.kind === "commit") {
+        setGitCommitReq(a.dir);
+        return;
+      }
+      // 写操作：确认 → 执行 → 刷新（网络/恢复类失败详情原样透出）
+      void (async () => {
+        const nameOf = (p: string) =>
+          p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+        try {
+          if (a.kind === "pullRepo") {
+            const ok = await appConfirm({
+              title: t("拉取仓库"),
+              message: t("从上游拉取并合并远端变更？如有冲突将安全中止，详情见错误提示。"),
+              confirmLabel: t("拉取"),
+            });
+            if (!ok) return;
+            const summary = await gitPull(a.dir);
+            flashClipboardTip(
+              summary.split("\n")[0].slice(0, 120) || t("拉取完成"),
+              2600,
+            );
+            refreshGitRelatedPanes(a.dir);
+          } else if (a.kind === "pushRepo") {
+            const ok = await appConfirm({
+              title: t("推送到远端"),
+              message: t("把本地提交推送到上游分支？"),
+              confirmLabel: t("推送"),
+            });
+            if (!ok) return;
+            const summary = await gitPush(a.dir);
+            flashClipboardTip(
+              summary.split("\n")[0].slice(0, 120) || t("推送完成"),
+              2600,
+            );
+            refreshGitRelatedPanes(a.dir);
+          } else if (a.kind === "pullFile") {
+            const name = nameOf(a.file);
+            const ok = await appConfirm({
+              title: t("拉取最新版"),
+              message: t(
+                "从远端上游恢复「{name}」的最新版，将覆盖该文件的本地未提交修改，且不可恢复。",
+                { name },
+              ),
+              confirmLabel: t("拉取"),
+              danger: true,
+            });
+            if (!ok) return;
+            await gitFileFetchRestore(a.dir, a.file);
+            flashClipboardTip(t("已恢复远端最新版：{name}", { name }), 2400);
+            refreshGitRelatedPanes(a.dir);
+          } else if (a.kind === "restoreHead") {
+            const ok = await appConfirm({
+              title: t("恢复 HEAD 版本"),
+              message: t(
+                "丢弃 {n} 个路径的未提交修改，恢复到最近一次提交的内容，且不可恢复。",
+                { n: a.paths.length },
+              ),
+              confirmLabel: t("恢复"),
+              danger: true,
+            });
+            if (!ok) return;
+            await gitRestoreHead(a.dir, a.paths);
+            flashClipboardTip(t("已恢复 HEAD 版本"), 2400);
+            refreshGitRelatedPanes(a.dir);
+          }
+        } catch (e) {
+          showError(String(e));
+        }
+      })();
+    },
+    [handleGitCheckout, appConfirm, t, flashClipboardTip, showError, refreshGitRelatedPanes],
   );
   // v0.29.0 常用工具条：清单 + 本机编辑器检测建议（设置页改动后经 refreshQuickTools 刷新）
   const [quickTools, setQuickTools] = useState<QuickToolItem[]>([]);
@@ -6040,7 +6158,7 @@ useEffect(() => {
     vscodeDetected: vscodeOk,
     gitTools,
     pluginGit,
-    onGitCheckout: handleGitCheckout,
+    onGitAction: handleGitAction,
     pluginOpener: plugins?.find((p) => p.id === "opener")?.enabled ?? true,
     pluginTerminal: plugins?.find((p) => p.id === "terminal")?.enabled ?? true,
     onOpenWith: handleOpenWith,
@@ -6148,7 +6266,7 @@ useEffect(() => {
     handleOpenTerminal,
     handleOpenVscode,
     handleOpenGitTool,
-    handleGitCheckout,
+    handleGitAction,
     quickTools,
     openQuickToolsSettings,
     handleAddCustomOpener,
@@ -6647,6 +6765,9 @@ useEffect(() => {
             : undefined
         }
         baseHint={compareBaseHint}
+        onGitOpen={
+          gitBrief && activePanePath ? () => setGitLogReq({ dir: activePanePath }) : undefined
+        }
         git={
           pluginGit && gitBrief
             ? {
@@ -6995,6 +7116,58 @@ useEffect(() => {
             setTextDiffSource({ kind: "patchText", text });
           }}
           onClose={() => setGitDiffOpen(false)}
+        />
+      )}
+
+      {/* v0.54 Git 集成：日志面板 / 提交面板 / 提交选择器（读操作入面板，diff 复用 TextDiffDialog） */}
+      {gitLogReq && (
+        <GitLogDialog
+          key={`${gitLogReq.dir}:${gitLogReq.file ?? ""}`}
+          req={gitLogReq}
+          onOpenDiff={(title, text) => setTextDiffSource({ kind: "patchText", text, title })}
+          onClose={() => setGitLogReq(null)}
+        />
+      )}
+      {gitPickReq && (
+        <CommitPickerDialog
+          dir={gitPickReq.dir}
+          fileName={gitPickReq.mode === "file" ? gitPickReq.file.split(/[\\/]/).pop() : undefined}
+          pair={gitPickReq.mode === "file"}
+          onPick={(c: CommitPick) => {
+            if (gitPickReq.mode !== "repo") return;
+            const d = gitPickReq.dir;
+            setGitPickReq(null);
+            setGitLogReq({ dir: d, initialCommit: c.hash, initialMode: "vsWorktree" });
+          }}
+          onPickPair={(baseC, targetC) => {
+            if (gitPickReq.mode !== "file") return;
+            const { dir, file } = gitPickReq;
+            setGitPickReq(null);
+            const nameOf = file.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || file;
+            void gitFileDiff(dir, baseC.hash, targetC?.hash, file)
+              .then((text) => {
+                const label = (c: CommitPick | null) => c?.short ?? t("工作区");
+                setTextDiffSource({
+                  kind: "patchText",
+                  text,
+                  title: `${nameOf}（${label(baseC)} → ${label(targetC)}）`,
+                });
+              })
+              .catch(showError);
+          }}
+          onClose={() => setGitPickReq(null)}
+        />
+      )}
+      {gitCommitReq && (
+        <GitCommitDialog
+          dir={gitCommitReq}
+          onCommitted={(short) => {
+            flashClipboardTip(t("已提交 {short}", { short }), 2400);
+            refreshGitRelatedPanes(gitCommitReq);
+            setGitCommitReq(null);
+          }}
+          onOpenDiff={(title, text) => setTextDiffSource({ kind: "patchText", text, title })}
+          onClose={() => setGitCommitReq(null)}
         />
       )}
 
