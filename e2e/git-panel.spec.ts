@@ -260,9 +260,15 @@ test.describe("Git 集成面板（v0.54）", () => {
     await expect(diff).toContainText("Notes.txt");
   });
 
-  test("空白右键 → 拉取仓库：完整输出进 Git 输出窗口（不再塞气泡），可 Esc 关闭", async ({
+  test("空白右键 → 拉取仓库：窗口启动即开、最小化到任务面板可重开（v0.54.1 流式）", async ({
     page,
   }) => {
+    // mock 命令注入 1.2s 延迟：验证窗口先于完成出现 + 最小化/重开时间窗
+    await page.addInitScript(() => {
+      (window as unknown as { __RDIR_IPC_DELAY__?: Record<string, number> }).__RDIR_IPC_DELAY__ = {
+        git_pull: 1200,
+      };
+    });
     await installTauriMock(page);
     await withGitRepo(page);
     await page.goto("/");
@@ -277,16 +283,25 @@ test.describe("Git 集成面板（v0.54）", () => {
     await menu.getByText("拉取仓库").click();
     // 确认框 → 拉取
     await page.getByRole("button", { name: "拉取" }).click();
-    // 完整输出进窗口（mock 返回 "Already up to date."）
+    // 窗口启动即开（命令尚在跑：不塞气泡）
     const win = page.locator("[data-git-output]");
+    await expect(win).toBeVisible();
+    await expect(page.locator("[data-toast]")).toHaveCount(0);
+    // 最小化 → 窗口收起、任务面板出现 git 行（进行中）
+    await win.locator('[data-git-output-minimize=""]').click();
+    await expect(win).toHaveCount(0);
+    const row = page.locator('[data-git-task-row=""]');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("拉取仓库");
+    // 命令完成 → 行落完成态；点击行重开窗口 → 完整输出可见
+    await expect(row).toContainText("完成", { timeout: 6000 });
+    await row.click();
     await expect(win).toBeVisible();
     await expect(win.locator('[data-testid="git-output-text"]')).toContainText(
       "Already up to date.",
     );
-    // 不再发首行气泡
-    await expect(page.locator("[data-toast]")).toHaveCount(0);
-    // Esc 关闭
-    await page.keyboard.press("Escape");
-    await expect(win).toHaveCount(0);
+    // 关闭窗口 → 已完成任务随后清除
+    await win.locator('[data-git-output-minimize=""]').click();
+    await expect(page.locator('[data-git-task-row=""]')).toHaveCount(0, { timeout: 3000 });
   });
 });

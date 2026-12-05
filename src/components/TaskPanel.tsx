@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import { formatSize } from "@/lib/format";
 import type { TransferProgress } from "@/lib/types";
+
+/** Git 命令任务行数据（pull/push 流式输出，App 侧聚合） */
+export interface GitTaskState {
+  id: string;
+  title: string;
+  dir: string;
+  /** 实时输出行（随 git-output 事件追加） */
+  lines: string[];
+  done: boolean;
+  failed: boolean;
+}
 
 /** 任务面板行数据：App 侧把 transfer-progress 事件流按 id 聚合出的单任务快照 */
 export interface TaskPanelTask {
@@ -59,12 +70,19 @@ const CANCELLABLE = new Set<TransferProgress["phase"]>(["download", "copy", "mov
  */
 export function TaskPanel({
   tasks,
+  gitTasks = [],
+  onOpenGitTask,
+  onDismissGitTask,
   onCancel,
   onClose,
   /** 面板高度变化上报（App 用它把中央气泡改为左下角且自适应堆叠在其上方） */
   onHeightChange,
 }: {
   tasks: TaskPanelTask[];
+  /** Git 命令任务行（pull/push 流式），点击行重开输出窗口 */
+  gitTasks?: GitTaskState[];
+  onOpenGitTask?: (id: string) => void;
+  onDismissGitTask?: (id: string) => void;
   /** 取消进行中的任务（App 侧按 id 前缀路由 cancel_transfer / cancel_http_download） */
   onCancel?: (task: TaskPanelTask) => void;
   /** 关闭已结束的任务行（未等到自动清除时手动关） */
@@ -103,7 +121,7 @@ export function TaskPanel({
         title={t("展开")}
       >
         <span className="font-medium">{t("任务")}</span>
-        <span className="tabular-nums text-muted-foreground">{tasks.length}</span>
+        <span className="tabular-nums text-muted-foreground">{tasks.length + gitTasks.length}</span>
         <ChevronUp className="h-3 w-3 text-muted-foreground" />
       </button>
     );
@@ -118,7 +136,7 @@ export function TaskPanel({
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-2">
         <span className="text-xs font-semibold">{t("任务")}</span>
         <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
-          {t("{n} 个任务", { n: tasks.length })}
+          {t("{n} 个任务", { n: tasks.length + gitTasks.length })}
         </span>
         <button
           type="button"
@@ -133,6 +151,43 @@ export function TaskPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {tasks.map((task) => (
           <TaskRow key={task.id} task={task} onCancel={onCancel} onClose={onClose} />
+        ))}
+        {gitTasks.map((g) => (
+          <div
+            key={g.id}
+            data-git-task-row=""
+            data-git-task-id={g.id}
+            onClick={() => onOpenGitTask?.(g.id)}
+            className={cn(
+              "mt-1 cursor-pointer rounded-md bg-muted/40 px-2 py-1.5",
+              g.done && "opacity-70",
+            )}
+            title={g.lines.length > 0 ? g.lines[g.lines.length - 1] : undefined}
+          >
+            <div className="flex items-center gap-1.5">
+              {!g.done && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
+              {g.done && !g.failed && <Check className="h-3.5 w-3.5 shrink-0 text-ok" />}
+              {g.failed && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />}
+              <span className={cn("min-w-0 flex-1 truncate text-xs", g.failed && "text-destructive")}>
+                {g.title}
+              </span>
+              <span className="shrink-0 text-[10px] text-muted-foreground">
+                {g.done ? (g.failed ? t("失败") : t("完成")) : t("进行中…")}
+              </span>
+              <button
+                type="button"
+                data-git-task-close=""
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDismissGitTask?.(g.id);
+                }}
+                title={t("关闭")}
+                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         ))}
       </div>
     </div>

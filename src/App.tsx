@@ -372,7 +372,8 @@ import { StatusBar } from "@/components/StatusBar";
 import { TaskPanel, type TaskPanelTask } from "@/components/TaskPanel";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { ZipBrowseDialog, type ZipBrowseRequest } from "@/components/ZipBrowseDialog";
-import { GitOutputDialog, type GitOutputRequest } from "@/components/GitOutputDialog";
+import { GitOutputDialog } from "@/components/GitOutputDialog";
+import type { GitTaskState } from "@/components/TaskPanel";
 import type { ArchiveUiProps } from "@/components/preview/ArchiveInline";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ShareDialog } from "@/components/ShareDialog";
@@ -1109,6 +1110,37 @@ useEffect(() => {
     };
   }, []);
 
+  /** Git 流式输出：git-output 事件按 id 追加到任务行（120ms 批量冲刷防渲染风暴） */
+  useEffect(() => {
+    let disposed = false;
+    const buf = new Map<string, string[]>();
+    let timer: number | null = null;
+    const flush = () => {
+      timer = null;
+      const pending = [...buf.entries()];
+      buf.clear();
+      if (pending.length === 0) return;
+      setGitTasks((ts) =>
+        ts.map((x) => {
+          const add = pending.find(([id]) => id === x.id)?.[1];
+          return add ? { ...x, lines: [...x.lines, ...add] } : x;
+        }),
+      );
+    };
+    const un = listen<{ id: string; line: string }>("git-output", (e) => {
+      if (disposed) return;
+      const arr = buf.get(e.payload.id) ?? [];
+      arr.push(e.payload.line);
+      buf.set(e.payload.id, arr);
+      if (timer === null) timer = window.setTimeout(flush, 120);
+    });
+    return () => {
+      disposed = true;
+      if (timer !== null) window.clearTimeout(timer);
+      un.then((f) => f());
+    };
+  }, []);
+
   /** 解析 sftp://user@host:port 的 authority */
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? null;
@@ -1361,8 +1393,57 @@ useEffect(() => {
   const [zipBrowseReq, setZipBrowseReq] = useState<ZipBrowseRequest | null>(null);
   /** v0.54.1 任务面板高度：左下角气泡在其上方自适应堆叠（面板行数/折叠变化实时跟随） */
   const [taskPanelH, setTaskPanelH] = useState(0);
-  /** Git 命令输出窗口（pull/push 长输出不再塞气泡，气泡只留短结果） */
-  const [gitOutputReq, setGitOutputReq] = useState<GitOutputRequest | null>(null);
+  /** Git 命令任务（pull/push 流式：窗口启动即开、输出随 git-output 事件逐行流入，
+   *  最小化到左下角任务行可随时重开；完成的行 6s 后自动清除——窗口开着时顺延到关闭） */
+  const [gitTasks, setGitTasks] = useState<GitTaskState[]>([]);
+  const [gitOutputId, setGitOutputId] = useState<string | null>(null);
+  const gitOutputIdRef = useRef<string | null>(null);
+  gitOutputIdRef.current = gitOutputId;
+  /** 启动一条 Git 命令任务：面板行 + 输出窗口立即出现，完成/失败落终态 */
+  const runGitTask = useCallback(
+    (title: string, dir: string, run: (id: string) => Promise<string>) => {
+      const id = `git-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
+      setGitTasks((ts) => [...ts, { id, title, dir, lines: [], done: false, failed: false }]);
+      setGitOutputId(id);
+      const settle = (failed: boolean, summary?: string, errText?: string) => {
+        setGitTasks((ts) =>
+          ts.map((x) =>
+            x.id === id
+              ? {
+                  ...x,
+                  done: true,
+                  failed,
+                  lines: failed
+                    ? [...x.lines, errText ?? ""]
+                    : summary
+                      ? summary.split("\n")
+                      : x.lines,
+                }
+              : x,
+          ),
+        );
+        // 完成行 6s 后自动清除；窗口开着时顺延到关闭（见 closeGitOutput）
+        window.setTimeout(() => {
+          setGitTasks((ts) => ts.filter((x) => !(x.id === id && gitOutputIdRef.current !== id)));
+        }, 6000);
+      };
+      run(id)
+        .then((summary) => settle(false, summary))
+        .catch((e) => {
+          const raw = String(e);
+          const msg = raw.includes("|") ? raw.split("|").slice(1).join("|") : raw;
+          settle(true, undefined, msg);
+        });
+    },
+    [],
+  );
+  /** 关闭输出窗口：已完成任务随后清除（用户已审阅），未完成的继续保留到完成 */
+  const closeGitOutput = useCallback(() => {
+    setGitOutputId(null);
+    window.setTimeout(() => {
+      setGitTasks((ts) => ts.filter((x) => !x.done));
+    }, 300);
+  }, []);
 
   /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
    *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
@@ -1457,9 +1538,8 @@ useEffect(() => {
               confirmLabel: t("拉取"),
             });
             if (!ok) return;
-            const summary = await gitPull(a.dir);
-            // v0.54 完整输出进 Git 输出窗口（气泡只显示首行 120 字符，长输出憋在一起）
-            setGitOutputReq({ title: t("拉取仓库"), dir: a.dir, summary });
+            // v0.54.1 流式：窗口启动即开，输出随 git-output 事件逐行流入
+            runGitTask(t("拉取仓库"), a.dir, (id) => gitPull(a.dir, id));
             refreshGitRelatedPanes(a.dir);
           } else if (a.kind === "pushRepo") {
             const ok = await appConfirm({
@@ -1468,8 +1548,7 @@ useEffect(() => {
               confirmLabel: t("推送"),
             });
             if (!ok) return;
-            const summary = await gitPush(a.dir);
-            setGitOutputReq({ title: t("推送到远端"), dir: a.dir, summary });
+            runGitTask(t("推送到远端"), a.dir, (id) => gitPush(a.dir, id));
             refreshGitRelatedPanes(a.dir);
           } else if (a.kind === "pullFile") {
             const name = nameOf(a.file);
@@ -6210,7 +6289,7 @@ useEffect(() => {
     !!confirmDelete ||
     !!propertiesEntries ||
     !!batchRenameReq ||
-    !!gitOutputReq ||
+    !!gitOutputId ||
     sftp.connectOpen ||
     sftp.masterKeyOpen ||
     sftp.importPwOpen ||
@@ -6945,9 +7024,13 @@ useEffect(() => {
       )}
 
       {/* v0.54 任务面板：左下角浮动卡片，取代状态栏单槽传输指示 */}
-      {tasks.length > 0 && (
+      {/* v0.54 任务面板：左下角浮动卡片（传输 + Git 命令任务），取代状态栏单槽传输指示 */}
+      {(tasks.length > 0 || gitTasks.length > 0) && (
         <TaskPanel
           tasks={tasks}
+          gitTasks={gitTasks}
+          onOpenGitTask={(id) => setGitOutputId(id)}
+          onDismissGitTask={(id) => setGitTasks((ts) => ts.filter((x) => x.id !== id))}
           onHeightChange={setTaskPanelH}
           onCancel={(task) => {
             // v0.23 SFTP 递归传输的 id 带 sftp: 前缀走通用取消；
@@ -7386,10 +7469,18 @@ useEffect(() => {
         />
       )}
 
-      {/* v0.54 Git 命令输出窗口（pull/push 长输出） */}
-      {gitOutputReq && (
-        <GitOutputDialog req={gitOutputReq} onClose={() => setGitOutputReq(null)} />
-      )}
+      {/* v0.54 Git 命令输出窗口（流式，最小化到任务面板） */}
+      {gitOutputId &&
+        (() => {
+          const task = gitTasks.find((x) => x.id === gitOutputId);
+          return task ? (
+            <GitOutputDialog
+              task={task}
+              onMinimize={closeGitOutput}
+              onClose={closeGitOutput}
+            />
+          ) : null;
+        })()}
 
       {gitLogReq && (
         <GitLogDialog

@@ -193,6 +193,116 @@ fn run_git_bytes(
     }
 }
 
+/// 流式版（v0.54）：pull/push 输出逐行实时回调（git 进度写 stderr，stdout 与
+/// stderr 双线程按行读、经通道汇聚保持大致顺序），超时/退出语义与 [`run_git_bytes`]
+/// 一致。行内字节按行 lossy 解码——换行符不会出现在 UTF-8 多字节序列内部，逐行
+/// 解码不会撕裂多字节字符。返回合并后的完整文本（末行换行已展平为行序列）。
+#[allow(clippy::too_many_arguments)]
+fn run_git_streaming(
+    git: &str,
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+    no_prompt: bool,
+    on_line: &mut dyn FnMut(&[u8]),
+) -> Result<Vec<u8>, String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+
+    let mut cmd = Command::new(git);
+    cmd.arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null());
+    if no_prompt {
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{ERR_GIT_ERR}|启动 git 失败: {e}"))?;
+    let stdout_pipe = child.stdout.take().expect("stdout piped");
+    let stderr_pipe = child.stderr.take().expect("stderr piped");
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    // 双管道类型不同（ChildStdout/ChildStderr）：泛型按 Read 泵行。
+    // 按原始字节行回传（read_until）——终态解码统一走 decode_git_output（GBK 名
+    // 保真）；换行符 0x0A 不会出现在 UTF-8/GBK 多字节序列内部，按行切不撕裂字符。
+    fn pump<R: std::io::Read>(pipe: R, tx: mpsc::Sender<Vec<u8>>) {
+        let reader = BufReader::new(pipe);
+        for line in reader.split(b'\n') {
+            let _ = tx.send(line.unwrap_or_default());
+        }
+    }
+    let tx_out = tx.clone();
+    let out_th = std::thread::spawn(move || pump(stdout_pipe, tx_out));
+    let err_th = std::thread::spawn(move || pump(stderr_pipe, tx));
+
+    let started = Instant::now();
+    let mut text: Vec<u8> = Vec::new();
+    let mut done_lines = false;
+    loop {
+        // 20ms 轮询兼顾超时检查与行到达；退出后排水完剩余行再收尾
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(line) => {
+                on_line(&line);
+                text.extend_from_slice(&line);
+                text.push(b'\n');
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => done_lines = true,
+        }
+        if !done_lines {
+            if out_th.is_finished() && err_th.is_finished() {
+                // 双线程收尾后再排干通道残余
+                while let Ok(line) = rx.try_recv() {
+                    on_line(&line);
+                    text.extend_from_slice(&line);
+                    text.push(b'\n');
+                }
+                done_lines = true;
+            }
+            continue;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let _ = out_th.join();
+                let _ = err_th.join();
+                let code = status.code().unwrap_or(-1);
+                if code != 0 {
+                    // 错误正文取尾部 6 行（解码后保持原顺序）
+                    let tail_text = decode_git_output(&text);
+                    let mut tail_lines: Vec<&str> =
+                        tail_text.lines().rev().take(6).collect::<Vec<_>>();
+                    tail_lines.reverse();
+                    let tail: String = tail_lines.join("\n");
+                    return Err(format!("{ERR_GIT_ERR}|{}", if tail.is_empty() { format!("git 退出码 {code}") } else { tail }));
+                }
+                return Ok(text);
+            }
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "{ERR_GIT_ERR}|git 执行超时（{} 秒）",
+                        timeout.as_secs()
+                    ));
+                }
+            }
+            Err(e) => return Err(format!("{ERR_GIT_ERR}|等待 git 退出失败: {e}")),
+        }
+    }
+}
+
 /// String 版兼容包装（status/branch/checkout 输出恒为 ASCII 安全——porcelain 默认
 /// quotepath 转义非 ASCII 路径），新命令一律直接用 [`run_git_bytes`] + 解码。
 fn run_git(
@@ -1065,28 +1175,97 @@ pub async fn git_status_dir(
 
 // ---- 写操作（前端确认在后端之前；web read-only 由桥拦） ----
 
-/// 仓库级拉取
-#[tauri::command]
-pub async fn git_pull(
-    state: tauri::State<'_, crate::AppState>,
-    dir: String,
-) -> Result<String, String> {
-    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
-    tauri::async_runtime::spawn_blocking(move || pull_core(enabled, &dir))
-        .await
-        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+/// v0.54 Git 输出流帧：逐行实时推前端（任务面板/输出窗口按 id 配对）
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitOutputLine {
+    pub id: String,
+    pub line: String,
 }
 
-/// 推送到上游
+/// 拉取上游（v0.54 流式版）：输出逐行经 `git-output` 事件实时推前端（id 配对
+/// 任务面板行），命令返回值仍为合并后的完整文本（窗口终态以此为准）。web 桥
+/// 仍走 [`pull_core`]（无流式，窗口在完成时一次性填充）。
 #[tauri::command]
-pub async fn git_push(
+pub async fn git_pull(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
     dir: String,
+    id: String,
 ) -> Result<String, String> {
     let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
-    tauri::async_runtime::spawn_blocking(move || push_core(enabled, &dir))
-        .await
-        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+    let sink = crate::events::EventSink::from(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        pull_streaming_core(enabled, &dir, &id, &sink)
+    })
+    .await
+    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+fn pull_streaming_core(
+    enabled: bool,
+    dir: &str,
+    id: &str,
+    sink: &crate::events::EventSink,
+) -> Result<String, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let d = Path::new(dir);
+    let args = ["pull", "--no-edit"];
+    let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
+        sink.emit(
+            "git-output",
+            &GitOutputLine {
+                id: id.to_string(),
+                line: String::from_utf8_lossy(line).into_owned(),
+            },
+        );
+    })?;
+    // 原始字节在流式 runner 内已合并；进度多在 stderr（run_git_bytes 同约定）
+    Ok(err_tail(&decode_git_output(&text)))
+}
+
+/// 推送到上游（v0.54 流式版，同 pull）
+#[tauri::command]
+pub async fn git_push(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    dir: String,
+    id: String,
+) -> Result<String, String> {
+    let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
+    let sink = crate::events::EventSink::from(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        push_streaming_core(enabled, &dir, &id, &sink)
+    })
+    .await
+    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+}
+
+fn push_streaming_core(
+    enabled: bool,
+    dir: &str,
+    id: &str,
+    sink: &crate::events::EventSink,
+) -> Result<String, String> {
+    if !enabled {
+        return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
+    }
+    let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    let d = Path::new(dir);
+    let args = ["push"];
+    let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
+        sink.emit(
+            "git-output",
+            &GitOutputLine {
+                id: id.to_string(),
+                line: String::from_utf8_lossy(line).into_owned(),
+            },
+        );
+    })?;
+    Ok(err_tail(&decode_git_output(&text)))
 }
 
 /// 文件级拉取远端最新版（fetch + checkout 上游）

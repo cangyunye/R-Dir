@@ -180,10 +180,13 @@ export const gitStatusDir = (dir: string) =>
   invoke<GitStatusEntry[]>("git_status_dir", { dir });
 
 /** 仓库级拉取；成功返回摘要文本 */
-export const gitPull = (dir: string) => invoke<string>("git_pull", { dir });
+/** 拉取上游（v0.54 流式：id 配对 git-output 事件流，命令返回完整输出文本） */
+export const gitPull = (dir: string, id?: string) =>
+  invoke<string>("git_pull", { dir, id: id ?? "" });
 
-/** 推送到上游；成功返回摘要文本 */
-export const gitPush = (dir: string) => invoke<string>("git_push", { dir });
+/** 推送到上游；成功返回摘要文本（流式同 pull） */
+export const gitPush = (dir: string, id?: string) =>
+  invoke<string>("git_push", { dir, id: id ?? "" });
 
 /** 文件级拉取远端最新版（fetch + checkout 上游，覆盖该文件本地修改） */
 export const gitFileFetchRestore = (dir: string, file: string) =>
