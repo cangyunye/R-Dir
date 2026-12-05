@@ -22,8 +22,9 @@ use base64::Engine as _;
 use tauri::AppHandle;
 
 use crate::extract::{
-    decode_archive_name, is_apple_double, map_zip_err, normalize_entry_name, open_zip_archive,
-    zip_read_opts, ERR_NEED_PASSWORD, ERR_WRONG_PASSWORD,
+    archive_kind, decode_archive_name, decompress, is_apple_double, map_zip_err,
+    normalize_entry_name, open_zip_archive, tar_entry_name, zip_read_opts, ArchiveKind, TarComp,
+    ERR_NEED_PASSWORD, ERR_WRONG_PASSWORD,
 };
 use crate::progress::{emit, Throttle, TransferProgress};
 
@@ -60,6 +61,8 @@ pub struct ZipEntry {
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZipListing {
+    /// "zip" | "tar"（前端据此显隐编辑类操作：删/加仅 zip 支持）
+    pub kind: String,
     pub entries: Vec<ZipEntry>,
     pub total_files: usize,
     pub total_bytes: u64,
@@ -212,9 +215,28 @@ pub fn zip_list_core(
     if !enabled {
         return Err(disabled());
     }
-    let pw = password.map(|p| p.as_bytes().to_vec());
-    let mut z = open_zip_archive(Path::new(path), password)?;
-    let raw = scan_zip_entries(&mut z, &pw)?;
+    let fname = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match archive_kind(&fname) {
+        Some(ArchiveKind::Zip) => {
+            let pw = password.map(|p| p.as_bytes().to_vec());
+            let mut z = open_zip_archive(Path::new(path), password)?;
+            let raw = scan_zip_entries(&mut z, &pw)?;
+            Ok(bucket_listing(raw, dir, "zip"))
+        }
+        // v0.54.1 tar 家族（tar/tgz/tar.gz/tar.bz2/tbz）接入只读浏览：顺序流扫描
+        Some(ArchiveKind::Tar(comp)) => {
+            let raw = scan_tar_entries(Path::new(path), comp)?;
+            Ok(bucket_listing(raw, dir, "tar"))
+        }
+        _ => Err("仅支持 zip / tar 系压缩包查看".into()),
+    }
+}
+
+/// 条目 → 目录分桶（zip/tar 共用）：当前目录直接文件 + 子目录聚合（字节/文件数）
+fn bucket_listing(raw: Vec<RawEntry>, dir: &str, kind: &str) -> ZipListing {
     let total_files = raw.iter().filter(|e| !e.is_dir).count();
     let total_bytes = raw.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
     let encrypted = raw.iter().any(|e| e.encrypted);
@@ -293,15 +315,87 @@ pub fn zip_list_core(
             encrypted: false,
         });
     }
-    Ok(ZipListing {
+    ZipListing {
+        kind: kind.into(),
         entries,
         total_files,
         total_bytes,
         encrypted,
-    })
+    }
 }
 
 // ==================== 核心：读单条目 ====================
+
+/// tar 家族条目扫描（顺序解压流）：过滤规则与 tar_read_by_index 严格一致（否则索引错位）
+fn scan_tar_entries(path: &Path, comp: Option<TarComp>) -> Result<Vec<RawEntry>, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("无法打开归档：{e}"))?;
+    let mut ar = tar::Archive::new(decompress(f, comp));
+    ar.set_preserve_permissions(false);
+    let entries = ar.entries().map_err(|e| format!("无法读取归档：{e}"))?;
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for e in entries {
+        let mut e = e.map_err(|err| format!("归档数据损坏：{err}"))?;
+        let decoded = tar_entry_name(&e);
+        if !tar_entry_listed(&decoded, &mut seen) {
+            continue;
+        }
+        let et = e.header().entry_type();
+        out.push(RawEntry {
+            is_dir: et.is_dir(),
+            size: e.header().size().unwrap_or(0),
+            modified: e
+                .header()
+                .mtime()
+                .ok()
+                .map(|secs| (secs.min(i64::MAX as u64) as i64) * 1000),
+            index: out.len(),
+            encrypted: false,
+            unix_mode: e.header().mode().ok(),
+            raw_utf8: true,
+            name: decoded,
+        });
+    }
+    Ok(out)
+}
+
+/// 过滤判定（AppleDouble/空名/重名去重）——列表与按索引读取共用，防索引漂移
+fn tar_entry_listed(decoded: &str, seen: &mut BTreeSet<String>) -> bool {
+    let name = normalize_entry_name(decoded);
+    if is_apple_double(&name) || name.is_empty() {
+        return false;
+    }
+    seen.insert(name)
+}
+
+/// tar 家族按索引读取：顺序流走到第 index 个已列出条目（≤10MB，超限不读直接拒）
+fn tar_read_by_index(path: &Path, comp: Option<TarComp>, index: usize) -> Result<Vec<u8>, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("无法打开归档：{e}"))?;
+    let mut ar = tar::Archive::new(decompress(f, comp));
+    ar.set_preserve_permissions(false);
+    let entries = ar.entries().map_err(|e| format!("无法读取归档：{e}"))?;
+    let mut seen = BTreeSet::new();
+    let mut listed = 0usize;
+    for e in entries {
+        let mut e = e.map_err(|err| format!("归档数据损坏：{err}"))?;
+        let decoded = tar_entry_name(&e);
+        if !tar_entry_listed(&decoded, &mut seen) {
+            continue;
+        }
+        if listed == index {
+            let size = e.header().size().unwrap_or(0);
+            if size > MAX_PREVIEW_BYTES {
+                return Err("ARCHIVE_FILE_TOO_BIG".into());
+            }
+            let mut buf = Vec::with_capacity(size as usize);
+            e.read_to_end(&mut buf)
+                .map_err(|err| format!("读取压缩包条目失败：{err}"))?;
+            return Ok(buf);
+        }
+        listed += 1;
+    }
+    Err(format!("条目索引越界：{index}"))
+}
 
 pub fn zip_read_file_core(
     enabled: bool,
@@ -311,6 +405,25 @@ pub fn zip_read_file_core(
 ) -> Result<ZipFileContent, String> {
     if !enabled {
         return Err(disabled());
+    }
+    let fname = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // tar 家族：顺序流按索引读（无密码概念；解码跟随列表，读取无需 pw）
+    if let Some(comp) = (|| match archive_kind(&fname) {
+        Some(ArchiveKind::Tar(comp)) => Some(comp),
+        _ => None,
+    })() {
+        let bytes = tar_read_by_index(Path::new(path), comp, index)?;
+        return Ok(ZipFileContent {
+            base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            size: bytes.len() as u64,
+            truncated: false,
+        });
+    }
+    if !matches!(archive_kind(&fname), Some(ArchiveKind::Zip)) {
+        return Err("仅支持 zip / tar 系压缩包查看".into());
     }
     let pw = password.map(|p| p.as_bytes().to_vec());
     let has_pw = pw.is_some();
@@ -651,6 +764,14 @@ pub fn zip_delete_core(
     if !enabled {
         return Err(disabled());
     }
+    // v0.54.1 编辑仅 zip：tar 家族只读浏览（重写 tar 的成本/风险更高，本期不做）
+    let fname = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !matches!(archive_kind(&fname), Some(ArchiveKind::Zip)) {
+        return Err("ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into());
+    }
     if names.is_empty() {
         return Err("未选择要删除的条目".into());
     }
@@ -683,6 +804,14 @@ pub fn zip_add_core(
 ) -> Result<ZipAddOutcome, String> {
     if !enabled {
         return Err(disabled());
+    }
+    // v0.54.1 编辑仅 zip（同 zip_delete_entries 护栏）
+    let fname = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !matches!(archive_kind(&fname), Some(ArchiveKind::Zip)) {
+        return Err("ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into());
     }
     if fs_paths.is_empty() {
         return Err("未选择要添加的文件".into());
@@ -1185,6 +1314,104 @@ mod tests {
         );
         let flag = noflag();
         assert!(zip_delete_core(false, NO_SINK, "t8", &flag, p, &["a.txt".into()], None).is_err());
+    }
+
+    /// 写一个测试 tar（gz=true 走 gzip 压缩层）
+    fn make_tar(tag: &str, gz: bool, entries: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let dir = setup(tag);
+        let path = dir.join(if gz { "t.tar.gz" } else { "t.tar" });
+        let f = std::fs::File::create(&path).unwrap();
+        let mut b = tar::Builder::new(if gz {
+            Box::new(flate2::write::GzEncoder::new(f, flate2::Compression::default())) as Box<dyn std::io::Write>
+        } else {
+            Box::new(f) as Box<dyn std::io::Write>
+        });
+        for (name, data) in entries {
+            if data.is_empty() && name.ends_with('/') {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(0);
+                h.set_entry_type(tar::EntryType::Directory);
+                h.set_cksum();
+                b.append_data(&mut h, name.trim_end_matches('/'), std::io::empty()).unwrap();
+                continue;
+            }
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, *name, *data).unwrap();
+        }
+        b.into_inner().unwrap();
+        path
+    }
+
+    #[test]
+    fn tar_list_and_read() {
+        let path = make_tar(
+            "tar-list",
+            true,
+            &[
+                ("docs/", b""),
+                ("docs/a.txt", b"12345"),
+                ("docs/sub/", b""),
+                ("docs/sub/deep.txt", b"1234567"),
+                ("root.txt", b"xy"),
+            ],
+        );
+        let p = path.to_str().unwrap();
+        let l = zip_list_core(true, p, "", None).unwrap();
+        assert_eq!(l.kind, "tar");
+        let mut names: Vec<String> = l.entries.iter().map(|e| e.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["docs", "root.txt"]);
+        let docs = l.entries.iter().find(|e| e.name == "docs").unwrap();
+        assert_eq!(docs.size, 12); // 5 + 7
+        assert_eq!(docs.files, 2);
+        // 进入 docs 读 deep.txt（索引来自 docs 层清单）
+        let l2 = zip_list_core(true, p, "docs", None).unwrap();
+        let sub = l2.entries.iter().find(|e| e.name == "sub").unwrap();
+        let deep = zip_list_core(true, p, "docs/sub", None).unwrap();
+        assert_eq!(deep.entries.len(), 1);
+        let content = zip_read_file_core(true, p, deep.entries[0].index, None).unwrap();
+        assert_eq!(
+            String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&content.base64).unwrap()).unwrap(),
+            "1234567"
+        );
+        // 越界 + 超限
+        assert!(zip_read_file_core(true, p, 999, None).is_err());
+        let big = make_tar("tar-big", false, &[("big.bin", &vec![0u8; 11 * 1024 * 1024])]);
+        let lb = zip_list_core(true, &big.to_str().unwrap(), "", None).unwrap();
+        assert_eq!(
+            zip_read_file_core(true, &big.to_str().unwrap(), lb.entries[0].index, None).unwrap_err(),
+            "ARCHIVE_FILE_TOO_BIG"
+        );
+    }
+
+    #[test]
+    fn tar_edit_rejected() {
+        let path = make_tar("tar-edit", false, &[("a.txt", b"1")]);
+        let p = path.to_str().unwrap();
+        let flag = noflag();
+        let err = zip_delete_core(true, NO_SINK, "t9", &flag, p, &["a.txt".into()], None).unwrap_err();
+        assert!(err.starts_with("ARCHIVE_TAR_READONLY"), "got: {err}");
+        let add = dir_of(&path).join("x.txt");
+        std::fs::write(&add, b"x").unwrap();
+        let flag = noflag();
+        let err = zip_add_core(
+            true,
+            NO_SINK,
+            "t10",
+            &flag,
+            p,
+            "",
+            &[add.to_string_lossy().into_owned()],
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("ARCHIVE_TAR_READONLY"), "got: {err}");
+        // 原包未破坏
+        assert_eq!(zip_list_core(true, p, "", None).unwrap().kind, "tar");
     }
 
     fn dir_of(path: &std::path::Path) -> std::path::PathBuf {

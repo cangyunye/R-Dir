@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -61,19 +61,40 @@ export function TaskPanel({
   tasks,
   onCancel,
   onClose,
+  /** 面板高度变化上报（App 用它把中央气泡改为左下角且自适应堆叠在其上方） */
+  onHeightChange,
 }: {
   tasks: TaskPanelTask[];
   /** 取消进行中的任务（App 侧按 id 前缀路由 cancel_transfer / cancel_http_download） */
   onCancel?: (task: TaskPanelTask) => void;
   /** 关闭已结束的任务行（未等到自动清除时手动关） */
   onClose?: (task: TaskPanelTask) => void;
+  onHeightChange?: (height: number) => void;
 }) {
   const t = useT();
   const [collapsed, setCollapsed] = useState(false);
+  const rootRef = useRef<HTMLElement | null>(null);
+  // 折叠态是 <button>、展开态是 <div>：回调 ref 双态通用（React 19 ref 型变不收宽引用）
+  const setRoot = (el: HTMLElement | null) => {
+    rootRef.current = el;
+  };
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || !onHeightChange) return;
+    const ro = new ResizeObserver(() => onHeightChange(el.offsetHeight));
+    ro.observe(el);
+    onHeightChange(el.offsetHeight);
+    return () => {
+      ro.disconnect();
+      onHeightChange(0);
+    };
+  }, [onHeightChange]);
 
   if (collapsed) {
     return (
       <button
+        ref={setRoot}
         type="button"
         data-task-panel=""
         data-task-collapsed="true"
@@ -90,6 +111,7 @@ export function TaskPanel({
 
   return (
     <div
+      ref={setRoot}
       data-task-panel=""
       className="fixed bottom-7 left-2 z-[45] flex max-h-[46vh] w-[360px] max-w-[92vw] flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-elevate"
     >

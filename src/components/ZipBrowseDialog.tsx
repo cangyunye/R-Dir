@@ -441,6 +441,7 @@ export function ZipBrowseDialog({
             >
               <Download className="h-3 w-3" /> {t("全部解压")}
             </button>
+            {listing?.kind === "zip" && (
             <button
               type="button"
               data-zip-add=""
@@ -450,6 +451,8 @@ export function ZipBrowseDialog({
             >
               <FilePlus2 className="h-3 w-3" /> {t("添加文件")}
             </button>
+            )}
+            {listing?.kind === "zip" && (
             <button
               type="button"
               data-zip-delete=""
@@ -459,6 +462,7 @@ export function ZipBrowseDialog({
             >
               <Trash2 className="h-3 w-3" /> {t("删除")}
             </button>
+            )}
           </div>
         </div>
 

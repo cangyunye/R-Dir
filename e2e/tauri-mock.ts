@@ -423,8 +423,10 @@ export async function installTauriMock(page: Page): Promise<void> {
       // v0.54 压缩包查看插件：zip 不落地浏览（JS 虚拟清单，真实解码由 Rust 单测覆盖）
       zip_list: (a) => {
         const dir = String(a.dir ?? "");
+        const isTar = String(a.path ?? "").endsWith("backup.tar.gz");
         if (dir === "docs") {
           return {
+            kind: isTar ? "tar" : "zip",
             entries: [{ name: "readme.txt", isDir: false, size: 7, files: 0, modified: null, index: 2, encrypted: false }],
             totalFiles: 3,
             totalBytes: 100,
@@ -432,6 +434,7 @@ export async function installTauriMock(page: Page): Promise<void> {
           };
         }
         return {
+          kind: isTar ? "tar" : "zip",
           entries: [
             { name: "docs", isDir: true, size: 100, files: 2, modified: null, index: 0, encrypted: false },
             { name: "a.txt", isDir: false, size: 9, files: 0, modified: null, index: 1, encrypted: false },

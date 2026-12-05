@@ -15,6 +15,7 @@ import {
   PREVIEW_TEXT_MAX_BYTES,
   previewKindOf,
 } from "@/lib/preview";
+import { browsableArchiveOf } from "@/lib/filekind";
 import type { FileEntry } from "@/lib/types";
 import { useT } from "@/lib/LanguageProvider";
 import { ImageView } from "./ImageView";
@@ -71,9 +72,9 @@ export function PreviewBody({
     case "doc":
       return <DocCard entry={entry} />;
     default:
-      // v0.54 压缩包查看：zip 且插件开启 → 小体积内嵌只读浏览 / 大体积信息卡带「打开浏览窗口」；
-      // 其余格式（tar 系 / rar / 7z）维持信息卡
-      if (archiveUi && !entry.is_dir && entry.extension?.toLowerCase() === "zip") {
+      // v0.54 压缩包查看：zip/tar 系且插件开启 → 小体积内嵌只读浏览 / 大体积信息卡
+      // 带「打开浏览窗口」；rar / 7z 维持信息卡（archiveUi 由 App 按 browsable 装配）
+      if (archiveUi && !entry.is_dir && browsableArchiveOf(entry.name)) {
         return (
           <ArchiveInline entry={entry} ui={archiveUi} big={entry.size > ARCHIVE_INLINE_MAX_BYTES} />
         );

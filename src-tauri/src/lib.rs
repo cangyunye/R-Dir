@@ -1677,6 +1677,7 @@ fn register_transfer_cancel(
 fn emit_sftp_transfer_end(
     sink: &EventSink,
     phase: &str,
+    id: &str,
     total_files: usize,
     r: &Result<impl Sized, String>,
 ) {
@@ -1688,6 +1689,9 @@ fn emit_sftp_transfer_end(
     let mut p = progress::TransferProgress::start(phase, label, total_files);
     p.done_files = total_files;
     p.done = true;
+    // v0.54 收尾帧必须带任务 id：任务面板按 id 聚合，缺 id 的 done 会落到匿名槽位
+    // 导致原任务行永远不结束（v0.18.1 缺 done 的同族问题，这次是缺 id）
+    p.id = Some(id.to_string());
     progress::emit(sink, &p);
 }
 
@@ -1831,7 +1835,7 @@ pub(crate) async fn sftp_download_to_core(
     )
     .await;
     state.transfer_cancels.lock().unwrap().remove(&id);
-    emit_sftp_transfer_end(&sink, "download", plan.files, &result);
+    emit_sftp_transfer_end(&sink, "download", &id, plan.files, &result);
     result
 }
 
@@ -1868,7 +1872,7 @@ pub(crate) async fn sftp_upload_core(
     let mut cb = sftp_xfer_progress(sink.clone(), "upload", id.clone(), label, plan.files, flag);
     let result = sftp::upload_path(&pool, &local, &dest, &name, &mut cb).await;
     state.transfer_cancels.lock().unwrap().remove(&id);
-    emit_sftp_transfer_end(&sink, "upload", plan.files, &result);
+    emit_sftp_transfer_end(&sink, "upload", &id, plan.files, &result);
     result
 }
 
@@ -2048,7 +2052,7 @@ async fn sftp_relay_stream(
         let mut g = dst_sess.lock().await;
         let _ = g.remove(&partial).await;
     }
-    emit_sftp_transfer_end(sink, "upload", 1, &result);
+    emit_sftp_transfer_end(sink, "upload", id, 1, &result);
     result
 }
 
@@ -2116,7 +2120,7 @@ async fn sftp_relay_staged_run(
         Ok(p) => p,
         Err(e) => {
             let r: Result<String, String> = Err(e);
-            emit_sftp_transfer_end(sink, "download", plan.files, &r);
+            emit_sftp_transfer_end(sink, "download", id, plan.files, &r);
             return r;
         }
     };
@@ -2134,7 +2138,7 @@ async fn sftp_relay_staged_run(
         flag.clone(),
     );
     let result = sftp::upload_path(&pool, &staged, dest_dir, name, &mut cb).await;
-    emit_sftp_transfer_end(sink, "upload", up_plan.files, &result);
+    emit_sftp_transfer_end(sink, "upload", id, up_plan.files, &result);
     result
 }
 
@@ -2307,7 +2311,7 @@ async fn nfs_download_to(
         )
         .await;
     state.transfer_cancels.lock().unwrap().remove(&id);
-    emit_sftp_transfer_end(&sink, "download", plan.files, &result);
+    emit_sftp_transfer_end(&sink, "download", &id, plan.files, &result);
     result
 }
 
@@ -2363,7 +2367,7 @@ async fn nfs_upload(
         })
         .await;
     state.transfer_cancels.lock().unwrap().remove(&id);
-    emit_sftp_transfer_end(&sink, "upload", plan.files, &result);
+    emit_sftp_transfer_end(&sink, "upload", &id, plan.files, &result);
     result
 }
 
@@ -2663,7 +2667,7 @@ async fn copy_entries(
             progress::emit(&sink, &p);
             true
         });
-        emit_transfer_end(&sink, "copy", n, &r);
+        emit_transfer_end(&sink, "copy", &id_task, n, &r);
         r
     })
     .await
@@ -2725,7 +2729,7 @@ async fn move_entries(
             progress::emit(&sink, &p);
             true
         });
-        emit_transfer_end(&sink, "move", n, &r);
+        emit_transfer_end(&sink, "move", &id_task, n, &r);
         r
     })
     .await
@@ -2739,6 +2743,7 @@ async fn move_entries(
 pub(crate) fn emit_transfer_end(
     sink: &EventSink,
     phase: &str,
+    id: &str,
     total: usize,
     r: &Result<impl Sized, String>,
 ) {
@@ -2758,7 +2763,8 @@ pub(crate) fn emit_transfer_end(
             file_done: 0,
             file_total: 0,
             done: true,
-            id: None,
+            // v0.54 收尾帧带任务 id（同 emit_sftp_transfer_end，缺 id 会让面板行卡转圈）
+            id: Some(id.to_string()),
         },
     );
 }
@@ -2833,7 +2839,7 @@ async fn copy_entries_plan(
             progress::emit(&sink, &p);
             true
         });
-        emit_transfer_end(&sink, "copy", n, &r);
+        emit_transfer_end(&sink, "copy", &id_task, n, &r);
         r
     })
     .await
@@ -2896,7 +2902,7 @@ async fn move_entries_plan(
             progress::emit(&sink, &p);
             true
         });
-        emit_transfer_end(&sink, "move", n, &r);
+        emit_transfer_end(&sink, "move", &id_task, n, &r);
         r
     })
     .await

@@ -442,6 +442,8 @@ export interface ZipEntry {
 }
 
 export interface ZipListing {
+  /** "zip" | "tar"（tar 家族只读浏览：删/加条目仅 zip 支持） */
+  kind: string;
   entries: ZipEntry[];
   totalFiles: number;
   totalBytes: number;

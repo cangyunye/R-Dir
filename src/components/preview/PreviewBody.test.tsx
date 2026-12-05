@@ -10,6 +10,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   previewData: vi.fn().mockResolvedValue(null),
   // v0.54 压缩包查看：ArchiveInline 列目录桩
   zipList: vi.fn().mockResolvedValue({
+    kind: "zip",
     entries: [],
     totalFiles: 0,
     totalBytes: 0,
@@ -161,10 +162,21 @@ describe("PreviewBody 压缩包查看（v0.54 archive 分支）", () => {
     expect(screen.queryByTestId("preview-info")).toBeNull();
   });
 
-  it("tar.gz（未接入）+ 插件开启 → 仍走信息卡", () => {
+  it("tar.gz（v0.54.1 tar 家族接入）→ 内嵌只读浏览器", async () => {
     render(
       <PreviewBody
         entry={entry("/mock/home/a.tar.gz", { extension: "gz" })}
+        archiveUi={archiveUi}
+      />,
+    );
+    await waitFor(() => expect(document.querySelector('[data-archive-inline=""]')).toBeTruthy());
+    expect(screen.queryByTestId("preview-info")).toBeNull();
+  });
+
+  it("rar（不可浏览）+ 插件开启 → 仍走信息卡", () => {
+    render(
+      <PreviewBody
+        entry={entry("/mock/home/a.rar", { extension: "rar" })}
         archiveUi={archiveUi}
       />,
     );

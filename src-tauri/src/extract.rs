@@ -45,12 +45,13 @@ pub struct ExtractOutcome {
 
 /// tar 的压缩层（None = 纯打包）
 #[derive(Clone, Copy, PartialEq)]
-enum TarComp {
+pub(crate) enum TarComp {
     Gz,
     Bz2,
 }
 
-enum ArchiveKind {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ArchiveKind {
     Zip,
     /// tar 家族（tar / tar.gz / tgz / tar.bz2 / tbz）
     Tar(Option<TarComp>),
@@ -60,7 +61,7 @@ enum ArchiveKind {
     SysTar,
 }
 
-fn archive_kind(file_name: &str) -> Option<ArchiveKind> {
+pub(crate) fn archive_kind(file_name: &str) -> Option<ArchiveKind> {
     let n = file_name.to_lowercase();
     if n.ends_with(".zip") {
         Some(ArchiveKind::Zip)
@@ -428,7 +429,7 @@ fn write_stream(
 // ==================== tar 家族（crate） ====================
 
 /// tar 条目名的原始字节（tar crate 在 unix 上保真存放非 UTF-8 字节）
-fn tar_entry_name<R: Read>(e: &tar::Entry<R>) -> String {
+pub(crate) fn tar_entry_name<R: Read>(e: &tar::Entry<R>) -> String {
     let raw = e
         .path()
         .map(|p| p.as_os_str().as_encoded_bytes().to_vec())
@@ -441,6 +442,7 @@ fn extract_tar(
     target_dir: &Path,
     mode: &str,
     comp: Option<TarComp>,
+    only: Option<&[String]>,
     overwrite: bool,
     cb: Cb,
     check_cancel: &dyn Fn() -> bool,
@@ -455,6 +457,8 @@ fn extract_tar(
     let f = std::fs::File::open(path).map_err(|e| format!("无法打开归档：{e}"))?;
     let mut ar = tar::Archive::new(decompress(f, comp));
     ar.set_preserve_permissions(false);
+    let only_set: Option<std::collections::BTreeSet<String>> =
+        only.map(|names| names.iter().map(|n| normalize_entry_name(n)).collect());
     let mut files = 0usize;
     let mut skipped = 0usize;
     let mut bytes_total = 0u64;
@@ -466,10 +470,17 @@ fn extract_tar(
             return Err(cancelled());
         }
         let mut e = e.map_err(|err| format!("归档数据损坏：{err}"))?;
-        let name = tar_entry_name(&e);
+        let name = normalize_entry_name(&tar_entry_name(&e));
         if is_apple_double(&name) {
             skipped += 1;
             continue;
+        }
+        // v0.54.1 单文件/多选解压：按规范化条目名过滤（zip 同语义）
+        if let Some(set) = &only_set {
+            if !set.contains(name.as_str()) {
+                skipped += 1;
+                continue;
+            }
         }
         let et = e.header().entry_type();
         if et.is_symlink() || matches!(et, tar::EntryType::Link) {
@@ -534,7 +545,7 @@ fn scan_tar(path: &Path, comp: Option<TarComp>) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn decompress(f: std::fs::File, comp: Option<TarComp>) -> Box<dyn Read> {
+pub(crate) fn decompress(f: std::fs::File, comp: Option<TarComp>) -> Box<dyn Read> {
     match comp {
         Some(TarComp::Gz) => Box::new(flate2::read::GzDecoder::new(f)),
         Some(TarComp::Bz2) => Box::new(bzip2::read::BzDecoder::new(f)),
@@ -798,10 +809,7 @@ pub(crate) fn run_extract(
             guard(extract_zip(src, target, mode, password, only, overwrite, cb, &check))
         }
         ArchiveKind::Tar(comp) => {
-            if only.is_some() {
-                return Err("该格式暂不支持按条目解压（仅 zip 支持）".into());
-            }
-            guard(extract_tar(src, target, mode, comp, overwrite, cb, &check))
+            guard(extract_tar(src, target, mode, comp, only, overwrite, cb, &check))
         }
         ArchiveKind::Single(comp) => {
             if only.is_some() {
@@ -830,6 +838,8 @@ pub(crate) fn run_extract(
     let mut p = TransferProgress::start("extract", &label, total_files);
     p.done_files = total_files;
     p.done = true;
+    // v0.54 收尾帧带任务 id（任务面板按 id 聚合，缺 id 原行卡转圈）
+    p.id = Some(id.to_string());
     emit(sink, &p);
     r
 }
@@ -1144,7 +1154,7 @@ mod tests {
         assert!(st.success(), "系统 tar 打包失败");
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_tar(&archive, &target, "smart", Some(TarComp::Gz), false, nocb(), &not_cancelled).unwrap();
+        let out = extract_tar(&archive, &target, "smart", Some(TarComp::Gz), None, false, nocb(), &not_cancelled).unwrap();
         // 单顶层 src 且不撞 → 就地
         assert_eq!(Path::new(&out.dest), &target);
         assert_eq!(std::fs::read(target.join("src/a.txt")).unwrap(), b"hello");
@@ -1186,7 +1196,7 @@ mod tests {
         let _ = st; // --transform 各平台行为不一，失败也不影响主断言
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_tar(&archive, &target, "smart", None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_tar(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
         assert_eq!(std::fs::read(target.join("src/a.txt")).unwrap(), b"hello");
         assert!(!target.join("src/._a.txt").exists(), "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);

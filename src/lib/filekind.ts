@@ -105,6 +105,27 @@ export function fileKindOf(entry: {
  *  裸 .xz 例外：后端暂不支持（macOS bsdtar 对裸 xz 有 mtree 误判、Windows 无解压器） */
 const EXTRACTABLE_EXTS = new Set([...ARCHIVE_EXTS].filter((e) => e !== "xz"));
 
+/**
+ * v0.54 压缩包查看支持范围（应用内窗口化浏览）：zip 全功能（含删/加），
+ * tar 家族（tar/tar.gz/tgz/tar.bz2/tbz）只读浏览；rar/7z/xz 不支持（走系统关联/解压）。
+ * 用完整文件名后缀判定——tar.gz 的 FileEntry.extension 是最后一段 "gz"，不可用。
+ */
+export function browsableArchiveOf(name: string): "zip" | "tar" | null {
+  const n = name.toLowerCase();
+  if (n.endsWith(".zip")) return "zip";
+  if (
+    n.endsWith(".tar") ||
+    n.endsWith(".tar.gz") ||
+    n.endsWith(".tgz") ||
+    n.endsWith(".tar.bz2") ||
+    n.endsWith(".tbz") ||
+    n.endsWith(".tbz2")
+  ) {
+    return "tar";
+  }
+  return null;
+}
+
 export function isArchiveExt(ext: string): boolean {
   return EXTRACTABLE_EXTS.has(ext.toLowerCase());
 }

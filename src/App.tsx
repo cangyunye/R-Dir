@@ -151,7 +151,7 @@ import {
   gitRestoreHead,
   type GitBrief,
 } from "@/lib/api";
-import { isArchiveExt } from "@/lib/filekind";
+import { isArchiveExt, browsableArchiveOf } from "@/lib/filekind";
 import { ConnectDialog } from "@/components/ConnectDialog";
 import { GitLogDialog, type GitLogRequest } from "@/components/GitLogDialog";
 import { GitCommitDialog } from "@/components/GitCommitDialog";
@@ -1010,7 +1010,14 @@ useEffect(() => {
     const un = listen<TransferProgress>("transfer-progress", (e) => {
       if (disposed) return;
       const p = e.payload;
-      const key = p.id ?? `anon:${p.phase}`;
+      // v0.54.1 兜底：后端已全量补收尾帧 id，此处仍对无 id 帧按 phase 配对唯一运行中
+      // 任务（遗漏处防卡转圈）；多个同 phase 运行中时不猜，落匿名槽位
+      let frameId = p.id;
+      if (!frameId) {
+        const running = tasksRef.current.filter((x) => !x.done && x.phase === p.phase);
+        if (running.length === 1) frameId = running[0].id;
+      }
+      const key = frameId ?? `anon:${p.phase}`;
       let a = acc.get(key);
       if (!a) {
         a = { base: 0, lastFileDone: 0, lastFileTotal: 0, lastTs: 0, speed: 0 };
@@ -1351,6 +1358,8 @@ useEffect(() => {
   // 压缩包查看插件（内置 "archive"）：zip 双击/右键 → 浏览窗口（大）/ 预览栏内嵌（小）
   const pluginArchive = plugins?.find((p) => p.id === "archive")?.enabled ?? true;
   const [zipBrowseReq, setZipBrowseReq] = useState<ZipBrowseRequest | null>(null);
+  /** v0.54.1 任务面板高度：左下角气泡在其上方自适应堆叠（面板行数/折叠变化实时跟随） */
+  const [taskPanelH, setTaskPanelH] = useState(0);
 
   /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
    *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
@@ -3228,9 +3237,9 @@ useEffect(() => {
           .catch(() => openFileExternal(entry.path));
         return;
       }
-      // v0.54 压缩包查看插件：zip 双击应用内浏览——小（≤16MB）内嵌预览栏（只读）、
-      // 大开浏览窗口；其余压缩格式（tar 系 / rar / 7z）与插件停用时维持系统关联打开
-      if (pluginArchive && entry.extension?.toLowerCase() === "zip") {
+      // v0.54 压缩包查看插件：zip/tar 系双击应用内浏览——小（≤16MB）内嵌预览栏
+      // （tar 只读），大开浏览窗口；rar/7z 与插件停用时维持系统关联打开
+      if (pluginArchive && browsableArchiveOf(entry.name)) {
         if (entry.size <= ARCHIVE_INLINE_MAX_BYTES) {
           // 预览栏内容跟随焦点窗格主选中：把该 zip 设为选中并拉出预览栏
           setTabs((ts) =>
@@ -6284,7 +6293,7 @@ useEffect(() => {
    *  非 zip / 插件停用 → undefined（PreviewBody 回退信息卡） */
   const makeArchiveUi = useCallback(
     (entry: FileEntry | null): ArchiveUiProps | undefined => {
-      if (!pluginArchive || !entry || entry.extension?.toLowerCase() !== "zip") return undefined;
+      if (!pluginArchive || !entry || !browsableArchiveOf(entry.name)) return undefined;
       // zip_list 走本地文件系统打开压缩包：远程 zip（sftp/http/nfs）不接入，回退信息卡
       if (isSftpPath(entry.path) || isNfsPath(entry.path) || isHttpPath(entry.path)) return undefined;
       return {
@@ -6416,6 +6425,7 @@ useEffect(() => {
     // （双击已走 openEntry 同语义分支；插件停用时 onBrowseArchive 缺省，菜单项不显示）
     onBrowseArchive: pluginArchive
       ? (paneId, entry) => {
+          if (!browsableArchiveOf(entry.name)) return;
           if (entry.size <= ARCHIVE_INLINE_MAX_BYTES) {
             // 预览栏内容跟随焦点窗格主选中：右键目标未必在选中态，先聚焦
             setTabs((ts) =>
@@ -6939,6 +6949,7 @@ useEffect(() => {
       {tasks.length > 0 && (
         <TaskPanel
           tasks={tasks}
+          onHeightChange={setTaskPanelH}
           onCancel={(task) => {
             // v0.23 SFTP 递归传输的 id 带 sftp: 前缀走通用取消；
             // 无前缀的 download 是 HTTP 下载（id = url，走专用断点续传取消）
@@ -7427,7 +7438,8 @@ useEffect(() => {
         />
       )}
 
-      {/* v0.14 复制/剪切成功提示：窗内居中，约 1 秒消失；v0.53 升级 iOS 弹窗卡片——
+      {/* v0.14 复制/剪切成功提示；v0.53 iOS 弹窗卡片；v0.54.1 挪到左下角（任务面板
+          上方自适应堆叠，marginBottom 随面板实高），约 1 秒消失——
           圆角大卡 + 着色圆形图标槽 + 雅模式丝滑入场（index.css data-toast-card）；
           error 变体 = 传输/覆盖失败（红系同造型、停留更久）。
           宽度贴合内容：短文案不撑开（v0.53 卡片化一度写死 min-w-56，「已复制」右侧大片留白），
@@ -7440,7 +7452,8 @@ useEffect(() => {
           key={clipboardTip.tick}
           data-toast=""
           data-variant={clipboardTip.variant ?? "info"}
-          className="pointer-events-none fixed inset-0 z-[90] flex items-center justify-center"
+          style={{ marginBottom: taskPanelH > 0 ? taskPanelH + 8 : 0 }}
+          className="pointer-events-none fixed bottom-7 left-2 z-[90] flex w-[440px] max-w-[92vw] justify-start"
         >
           <div
             data-toast-card=""

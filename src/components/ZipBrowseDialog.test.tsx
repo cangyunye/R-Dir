@@ -37,6 +37,7 @@ const entry = (name: string, over: Partial<ZipListing["entries"][number]> = {}):
 });
 
 const rootListing: ZipListing = {
+  kind: "zip",
   entries: [entry("docs", { isDir: true, size: 12, files: 2, index: 0 }), entry("a.txt")],
   totalFiles: 2,
   totalBytes: 22,
@@ -75,6 +76,7 @@ describe("ZipBrowseDialog（v0.54 压缩包查看窗口）", () => {
     // 进入 docs：zipList 收到子目录路径
     mockList.mockResolvedValueOnce({
       ...rootListing,
+      kind: "zip",
       entries: [entry("a.txt")],
     });
     fireEvent.click(screen.getByText("docs"));

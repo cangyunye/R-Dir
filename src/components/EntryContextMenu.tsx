@@ -49,7 +49,7 @@ import { TAG_DEFS, tagLabel, type TagDef } from "@/lib/persist";
 import type { OpenerItem, ShellItem, GitToolItem, QuickToolItem } from "@/lib/openerApi";
 import { isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
 import { openersForEntry } from "@/lib/openers";
-import { isArchiveExt } from "@/lib/filekind";
+import { browsableArchiveOf, isArchiveExt } from "@/lib/filekind";
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -625,7 +625,7 @@ export function EntryContextMenuContent({
           </ContextMenuItem>
         </MenuGroup>
       )}
-      {onBrowseArchive && !entry.is_dir && entry.extension?.toLowerCase() === "zip" && show("extract") && (
+      {onBrowseArchive && !entry.is_dir && browsableArchiveOf(entry.name) && show("extract") && (
         // v0.54 压缩包查看：zip 应用内窗口化浏览（双击同语义；tar 系 / rar / 7z 不显示）
         <ContextMenuItem onClick={() => onBrowseArchive(entry)}>
           <FileArchive className="mr-2 h-4 w-4" /> {t("查看内容")}

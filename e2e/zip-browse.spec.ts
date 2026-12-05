@@ -53,6 +53,9 @@ test("Z3 双击大 zip（>16MB）→ 独立浏览窗口：导航/解压选中/Es
   await expect(win.locator('[data-zip-row=""]')).toHaveCount(1);
   // 解压选中（readme.txt）→ extract_archive 收到 only
   await win.locator('[data-zip-row=""]', { hasText: "readme.txt" }).click();
+  // zip：编辑类按钮（添加/删除）可见（tar 家族只读浏览无此二钮）
+  await expect(win.locator('[data-zip-add=""]')).toBeVisible();
+  await expect(win.locator('[data-zip-delete=""]')).toBeVisible();
   await win.locator('[data-zip-extract-sel=""]').click();
   const calls = await page.evaluate(
     () => (window as unknown as { __RDIR_E2E_MOCK__?: { extractCalls: { only: string[] | null; path: string }[] } }).__RDIR_E2E_MOCK__!.extractCalls,
@@ -72,23 +75,24 @@ test("Z4 右键 zip「查看内容」入口（小 zip → 预览栏内嵌）", a
   await expect(page.locator('[data-archive-inline=""]')).toBeVisible();
 });
 
-test("Z5 tar.gz 双击维持外部打开（未接入应用内浏览）；右键无「查看内容」", async ({ page }) => {
+test("Z5 tar.gz 双击 → 内嵌只读浏览器（v0.54.1 tar 家族接入）；无添加/删除按钮", async ({ page }) => {
+  // 右键有「查看内容」（tar 系只读浏览）
   await page.locator(`[data-path="${ARCHIVES}/backup.tar.gz"]`).click({ button: "right" });
-  // 「查看内容」只对 zip 显示
-  await expect(page.getByText("查看内容")).toHaveCount(0);
+  await expect(page.getByText("查看内容")).toBeVisible();
   await page.keyboard.press("Escape");
-  // 双击 → 外部打开（mock 记录 open_local_file 链路）
+  // 双击 → 应用内内嵌浏览器（不再外部打开）
   await page.locator(`[data-path="${ARCHIVES}/backup.tar.gz"]`).dblclick();
-  await expect
-    .poll(async () => {
-      const opened = await page.evaluate(
-        () => (window as unknown as { __RDIR_E2E_MOCK__?: { opened: string[] } }).__RDIR_E2E_MOCK__!.opened,
-      );
-      return opened.some((p) => p.includes("backup.tar.gz"));
-    })
-    .toBeTruthy();
-  await expect(page.locator('[data-archive-inline=""]')).toHaveCount(0);
-  await expect(page.locator('[data-zip-browse=""]')).toHaveCount(0);
+  const inline = page.locator('[data-archive-inline=""]');
+  await expect(inline).toBeVisible();
+  // tar 清单（桩同构）：进入 docs 点 readme.txt 可内嵌预览
+  await inline.locator('[data-archive-row=""]', { hasText: "docs" }).click();
+  await inline.locator('[data-archive-row=""]', { hasText: "readme.txt" }).click();
+  await expect(inline.locator('[data-testid="zip-entry-text"]')).toContainText("hello zip");
+  // 只读：无取消（任务面板取消）之外的操作面本就没有添加/删除；确认不落外部打开
+  const opened = await page.evaluate(
+    () => (window as unknown as { __RDIR_E2E_MOCK__?: { opened: string[] } }).__RDIR_E2E_MOCK__!.opened,
+  );
+  expect(opened.some((p) => p.includes("backup.tar.gz"))).toBe(false);
 });
 
 test("Z6 停用 archive 插件 → 双击 zip 回退系统关联打开", async ({ browser }) => {
