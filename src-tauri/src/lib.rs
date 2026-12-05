@@ -3500,6 +3500,8 @@ pub fn run() {
         clipboard_write_files,
         clipboard_read_files,
         clipboard_clear_files,
+        // 原生拖出仅 windows/macos 有命令实现（拖出.rs 双平台），linux 编译需裁剪
+        #[cfg(any(windows, target_os = "macos"))]
         drag_out_files,
         query_modifiers,
         #[cfg(target_os = "macos")]
