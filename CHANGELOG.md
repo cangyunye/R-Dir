@@ -6,6 +6,14 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.53.1 (2026-12-05)
+
+> 修复：仓库子目录中文件级 Git diff 的两种空结果误报「Unrecognized diff content」，以及磁盘文件名与 git 追踪名大小写分歧时日志 / 差异静默为空。
+
+- **修复：子目录文件 diff 报「Unrecognized diff content」**——两种合法空结果被当解析失败：①提交内容与比较端一致时 git diff 合法输出空串（文件日志「与当前比较」且工作区未再改动的常见场景）；②二进制文件 diff 只有一行 "Binary files … differ"。现分别渲染「两个文件相同，无差异」空态与二进制提示，其余仍保留解析错误。
+- **修复：磁盘文件名与 git 追踪名大小写分歧时日志 / 差异静默为空**——win/mac 大小写不敏感文件系统上磁盘名（readme.md）与追踪名（README.md）常见大小写分歧，git pathspec 树匹配按字节比较整段落空。文件 diff 走 :(icase,literal)（--follow 不支持 icase，文件日志空结果时用 git ls-files 解析追踪拼写重试一次）；文件路径统一在后端剥成相对浏览目录的 pathspec（前缀比较忽略大小写）。
+- 测试：vitest 910 绿（TextDiffDialog 增空结果三态 3 条）；用户真实仓库（中文子目录 + 大小写分歧）web 模式探针 6 项 ALL PASS。
+
 ## v0.53.0 (2026-12-04)
 
 > 搜索类型过滤贯通三引擎 + Git 集成插件成长为一个完整的操作面（日志 / 提交 / 拉取推送 / 任意提交比较 / 详情列表状态角标）+ SFTP 建连可取消 + 插件更新模块 + 侧栏分组折叠 + 操作气泡 iOS 卡片化 + 六语言补全。
