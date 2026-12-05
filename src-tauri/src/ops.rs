@@ -64,7 +64,7 @@ fn kind(is_dir: bool) -> &'static str {
 /// 规则：目录 vs 目录视为可合并，不产生冲突（递归下钻）；其余（文件 vs 文件、
 /// 文件 vs 目录、目录 vs 文件）均为冲突，逐条返回。
 pub fn scan_conflicts(paths: &[String], dest: &str) -> Result<Vec<Conflict>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -81,7 +81,7 @@ pub fn scan_conflicts(paths: &[String], dest: &str) -> Result<Vec<Conflict>, Str
 /// 单独报出（scan_conflicts 对目录 vs 目录走合并不报），并给出 `name (2)`
 /// 风格的唯一建议名，供「同目录复制 → 询问是否新增目录」一键改名。
 pub fn scan_dir_duplicates(paths: &[String], dest: &str) -> Result<Vec<DupDir>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -160,7 +160,7 @@ pub fn copy_entries_plan(
     plan: &HashMap<String, Resolution>,
     mut cb: ProgressCb,
 ) -> Result<Vec<String>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -185,7 +185,7 @@ pub fn move_entries_plan(
     plan: &HashMap<String, Resolution>,
     mut cb: ProgressCb,
 ) -> Result<Vec<(String, String)>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -316,7 +316,7 @@ pub(crate) fn split_ext(name: &str) -> (String, String) {
 /// 复制条目（目录递归）到目标目录，同名**覆盖**（目录整体替换、类型冲突亦覆盖）。
 /// 返回每个条目的实际创建路径（供撤销栈记录）。
 pub fn copy_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<Vec<String>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -337,7 +337,7 @@ pub fn copy_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<
 /// 移动条目：同卷 rename，跨卷回退为复制 + 删除。
 /// 返回每对 (源路径, 目标路径)，供撤销栈反向移动。
 pub fn move_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<Vec<(String, String)>, String> {
-    let dest = Path::new(dest);
+    let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
     }
@@ -863,12 +863,26 @@ fn rename_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// io 错误加一句人话：拒绝访问多半是只读/锁定/占用，直说比 os error 5 有用。
+/// io 错误加一句人话：拒绝访问直说两大真实来源，比 os error 5 有用。
+/// （实测主源：盘根目录/受保护目录普通权限不可写，与"占用"无关——笼统的占用
+/// 提示曾让用户误判源文件被锁）
 fn io_hint(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
-        format!("{e}（文件可能为只读、已锁定或正被其他程序占用）")
+        format!("{e}（目标目录可能需要管理员权限——盘根目录/受保护目录；也可能为只读、已锁定或正被其他程序占用）")
     } else {
         e.to_string()
+    }
+}
+
+/// 目标目录防歧义：裸盘符 "C:" 在 Win32 是盘相对路径（指向该盘当前目录，写入位置
+/// 不可预测），统一补成根 "C:\"。其余路径原样返回。
+fn normalize_dest(dest: &str) -> String {
+    let t = dest.trim();
+    let b = t.as_bytes();
+    if b.len() == 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
+        format!("{t}\\")
+    } else {
+        dest.to_string()
     }
 }
 
@@ -1648,3 +1662,28 @@ mod tests {
         assert!(dups.is_empty(), "同名文件不是目录重复: {dups:?}");
     }
 }
+
+#[cfg(test)]
+mod dest_norm_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_drive_relative_dest() {
+        assert_eq!(normalize_dest("C:"), "C:\\");
+        assert_eq!(normalize_dest("d:"), "d:\\");
+        assert_eq!(normalize_dest("C:\\"), "C:\\");
+        assert_eq!(normalize_dest("C:\\Users"), "C:\\Users");
+        assert_eq!(normalize_dest("/mock/home"), "/mock/home");
+        assert_eq!(normalize_dest(""), "");
+    }
+
+    #[test]
+    fn permission_denied_hint_mentions_target_dir() {
+        let e = std::io::Error::from_raw_os_error(5);
+        let msg = io_hint(e);
+        assert!(msg.contains("目标目录可能需要管理员权限"), "got: {msg}");
+        assert!(msg.contains("只读、已锁定"), "got: {msg}");
+    }
+}
+
+// MARKER_TEST_XYZ
