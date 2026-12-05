@@ -33,6 +33,8 @@ function setup(over: Partial<Parameters<typeof SettingsDialog>[0]> = {}) {
       onPreviewEnabledChange={() => {}}
       previewWidth={360}
       onPreviewWidthChange={() => {}}
+      previewDisplayMode="side"
+      onPreviewDisplayModeChange={() => {}}
       plugins={[]}
       onTogglePlugin={() => {}}
       uiFontSize={15}
@@ -231,5 +233,37 @@ describe("SettingsDialog 插件分区 NFS 三态（v0.40）", () => {
     setup({ plugins: [nfsExternal(true)], onUninstallNfsPlugin });
     fireEvent.click(screen.getByText("卸载"));
     expect(onUninstallNfsPlugin).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SettingsDialog 预览展示位置（v0.54）", () => {
+  /** 进预览分区再操作（setup 默认落在「打开方式」分区） */
+  function setupPreview(over: Partial<Parameters<typeof SettingsDialog>[0]> = {}) {
+    const onPreviewDisplayModeChange = vi.fn();
+    setup({ onPreviewDisplayModeChange, ...over });
+    fireEvent.click(screen.getByRole("button", { name: "预览" }));
+    return { onPreviewDisplayModeChange };
+  }
+
+  it("侧边/居中两段钮，当前模式高亮（aria-pressed）", () => {
+    setupPreview({ previewDisplayMode: "center" });
+    expect(screen.getByTestId("preview-mode-side")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("preview-mode-center")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("点「居中大窗」→ onPreviewDisplayModeChange(\"center\")", () => {
+    const { onPreviewDisplayModeChange } = setupPreview();
+    fireEvent.click(screen.getByTestId("preview-mode-center"));
+    expect(onPreviewDisplayModeChange).toHaveBeenCalledWith("center");
+  });
+
+  it("居中模式时宽度滑杆行置灰（pointer-events-none）", () => {
+    setupPreview({ previewDisplayMode: "center" });
+    expect(screen.getByText("预览栏默认宽度").closest("div")!).toHaveClass("pointer-events-none");
+  });
+
+  it("侧边模式时宽度滑杆行可调（不置灰）", () => {
+    setupPreview({ previewDisplayMode: "side" });
+    expect(screen.getByText("预览栏默认宽度").closest("div")!).not.toHaveClass("pointer-events-none");
   });
 });

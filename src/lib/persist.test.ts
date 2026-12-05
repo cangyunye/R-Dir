@@ -404,18 +404,24 @@ describe("autoUiFontSize", () => {
 // ---- v0.41 预览栏偏好 ----
 describe("preview prefs（rfm.preview）", () => {
   it("启动一律关闭：忽略上次保存的 enabled，宽度跟随偏好", () => {
-    savePreviewPrefs({ enabled: true, expanded: false, width: 480 });
-    expect(loadPreviewPrefs()).toEqual({ enabled: false, expanded: true, width: 480 });
+    savePreviewPrefs({ enabled: true, expanded: false, width: 480, displayMode: "side" });
+    expect(loadPreviewPrefs()).toEqual({ enabled: false, expanded: true, width: 480, displayMode: "side" });
   });
   it("宽度越界收敛到 280–720", () => {
-    savePreviewPrefs({ enabled: true, expanded: true, width: 100 });
+    savePreviewPrefs({ enabled: true, expanded: true, width: 100, displayMode: "side" });
     expect(loadPreviewPrefs().width).toBe(280);
-    savePreviewPrefs({ enabled: true, expanded: true, width: 9999 });
+    savePreviewPrefs({ enabled: true, expanded: true, width: 9999, displayMode: "side" });
     expect(loadPreviewPrefs().width).toBe(720);
   });
   it("损坏数据回落默认宽度", () => {
     localStorage.setItem("rfm.preview", "{oops");
-    expect(loadPreviewPrefs()).toEqual({ enabled: false, expanded: true, width: 360 });
+    expect(loadPreviewPrefs()).toEqual({ enabled: false, expanded: true, width: 360, displayMode: "side" });
+  });
+  it("v0.54 展示模式跟随偏好；非法值回落 side", () => {
+    savePreviewPrefs({ enabled: false, expanded: true, width: 360, displayMode: "center" });
+    expect(loadPreviewPrefs().displayMode).toBe("center");
+    localStorage.setItem("rfm.preview", JSON.stringify({ width: 400, displayMode: "float" }));
+    expect(loadPreviewPrefs().displayMode).toBe("side");
   });
 });
 

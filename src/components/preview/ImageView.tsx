@@ -57,12 +57,15 @@ export function ImageView({
   mtime,
   fallback,
   className,
+  onNaturalSize,
 }: {
   path: string;
   mtime: number | null;
   /** 原图不可预览（格式不支持/读取失败）时的回退渲染 */
   fallback: React.ReactNode;
   className?: string;
+  /** v0.54 居中大窗图片自适应：img 加载成功回报自然尺寸；切换/失败回报 null（未传 = 不上报） */
+  onNaturalSize?: (size: { w: number; h: number } | null) => void;
 }) {
   const t = useT();
   const key = `${path}|${mtime ?? 0}`;
@@ -76,6 +79,9 @@ export function ImageView({
   const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  // 回调进 ref：效果依赖不随调用方匿名函数变化而重触发
+  const onNaturalSizeRef = useRef(onNaturalSize);
+  onNaturalSizeRef.current = onNaturalSize;
 
   // 路径/_mtime 变化：重置视图与加载态
   useEffect(() => {
@@ -83,6 +89,7 @@ export function ImageView({
     setFailed(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    onNaturalSizeRef.current?.(null);
   }, [path, mtime]);
 
   useEffect(() => {
@@ -96,10 +103,14 @@ export function ImageView({
           setUrl(d);
         } else {
           setFailed(true);
+          onNaturalSizeRef.current?.(null);
         }
       })
       .catch(() => {
-        if (!cancelled) setFailed(true);
+        if (!cancelled) {
+          setFailed(true);
+          onNaturalSizeRef.current?.(null);
+        }
       });
     return () => {
       cancelled = true;
@@ -126,6 +137,20 @@ export function ImageView({
     ro.observe(box);
     return () => ro.disconnect();
   }, [url, recomputeFit]);
+
+  // img onLoad：适配比重算 + 自然尺寸上报（居中大窗图片自适应用）
+  const handleImgLoad = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      const img = e.currentTarget;
+      onNaturalSizeRef.current?.(
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { w: img.naturalWidth, h: img.naturalHeight }
+          : null,
+      );
+      recomputeFit();
+    },
+    [recomputeFit],
+  );
 
   const applyZoom = useCallback(
     (nextZoom: number, cx?: number, cy?: number) => {
@@ -206,7 +231,7 @@ export function ImageView({
             src={url}
             alt=""
             draggable={false}
-            onLoad={recomputeFit}
+            onLoad={handleImgLoad}
             className="max-h-full max-w-full object-contain"
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,

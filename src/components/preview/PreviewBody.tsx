@@ -39,12 +39,15 @@ export function PreviewBody({
   entry,
   onOpenExternal,
   archiveUi,
+  onImageNaturalSize,
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
   onOpenExternal?: (path: string) => void;
-  /** v0.54 压缩包查看插件（App 侧按 zip + 插件开关 + 体积装配；缺省 = 信息卡） */
+  /** v0.54 压缩包查看插件（App 侧按 zip/tar + 插件开关 + 体积装配；缺省 = 信息卡） */
   archiveUi?: ArchiveUiProps;
+  /** v0.54 居中大窗图片自适应：原图加载后回报自然宽高（仅 image 分支透传；未传 = 不上报） */
+  onImageNaturalSize?: (size: { w: number; h: number } | null) => void;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -58,6 +61,7 @@ export function PreviewBody({
           mtime={entry.modified}
           className="h-full w-full"
           fallback={<InfoCard entry={entry} onOpenExternal={onOpenExternal} />}
+          onNaturalSize={onImageNaturalSize}
         />
       );
     case "text":
@@ -68,7 +72,7 @@ export function PreviewBody({
       );
     case "text-probe":
       // v0.42 未知类型：内容探测路由（图片/文本/二进制/超大），门槛判定在 TextProbe 内
-      return <TextProbe entry={entry} onOpenExternal={onOpenExternal} />;
+      return <TextProbe entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={onImageNaturalSize} />;
     case "doc":
       return <DocCard entry={entry} />;
     default:
