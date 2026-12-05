@@ -1214,6 +1214,15 @@ fn pull_streaming_core(
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
     let d = Path::new(dir);
     let args = ["pull", "--no-edit"];
+    // v0.54.1 立即回显命令行：git 在网络连接阶段（SSH/TCP 握手）不产生任何输出，
+    // 没有这条窗口会一直停在占位文案，用户无法区分「已启动」与「远端无响应」
+    sink.emit(
+        "git-output",
+        &GitOutputLine {
+            id: id.to_string(),
+            line: "$ git pull --no-edit".to_string(),
+        },
+    );
     let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
         sink.emit(
             "git-output",
@@ -1256,6 +1265,14 @@ fn push_streaming_core(
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
     let d = Path::new(dir);
     let args = ["push"];
+    // v0.54.1 立即回显命令行（同 pull：连接阶段无输出，区分已启动与无响应）
+    sink.emit(
+        "git-output",
+        &GitOutputLine {
+            id: id.to_string(),
+            line: "$ git push".to_string(),
+        },
+    );
     let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
         sink.emit(
             "git-output",
