@@ -63,6 +63,13 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Install Linux deps (tauri v2)
+        # ubuntu 裸 runner 缺 webkit2gtk/gtk 系统库（glib/gobject/gio build script 编译失败）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+
       - name: Rust tests
         # --workspace 带上 rdir-nfs（client feature 启用客户端与协议/服务循环测试）
         run: cargo test --workspace --features rdir-nfs/client
