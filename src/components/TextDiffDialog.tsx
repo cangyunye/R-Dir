@@ -196,6 +196,8 @@ export function TextDiffDialog({
 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** patchText 解析出 0 section 但文本含 "Binary files … differ"：二进制文件无文本 diff */
+  const [binaryNote, setBinaryNote] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
   const [stats, setStats] = useState({ additions: 0, deletions: 0 });
   const [same, setSame] = useState(false);
@@ -278,6 +280,7 @@ export function TextDiffDialog({
       const token = ++loadTokenRef.current;
       const alive = () => token === loadTokenRef.current;
       const st = scrollRef.current?.scrollTop ?? 0;
+      setBinaryNote(false);
       setLoading(true);
       setError(null);
       setExpanded(new Set());
@@ -313,7 +316,32 @@ export function TextDiffDialog({
           if (!alive()) return;
           const parsed = parseUnifiedDiff(text);
           if (parsed.length === 0) {
-            throw new Error(t("未识别出 diff 内容（需要 unified diff 格式：git diff 输出或 .patch 文件）"));
+            // git 的两种合法空结果（v0.53.0 日志面板的文件 diff 入口会命中）：
+            // ① 提交内容与比较端一致 → 空输出（如「与当前比较」时工作区未再改动）；
+            // ② 二进制文件 → 一行 "Binary files … differ"，无 hunk。
+            // 都不是解析失败，走友好空态而非报错。
+            if (!text.trim()) {
+              setSections([]);
+              setStats({ additions: 0, deletions: 0 });
+              setSame(true);
+              setCoarse(false);
+              setLossy(false);
+              setLossySides({ left: false, right: false });
+              setEols({});
+              setSideLines({ left: [], right: [] });
+            } else if (/^Binary files\b.*\bdiffer$/m.test(text.trim())) {
+              setSections([]);
+              setStats({ additions: 0, deletions: 0 });
+              setSame(false);
+              setBinaryNote(true);
+              setCoarse(false);
+              setLossy(false);
+              setLossySides({ left: false, right: false });
+              setEols({});
+              setSideLines({ left: [], right: [] });
+            } else {
+              throw new Error(t("未识别出 diff 内容（需要 unified diff 格式：git diff 输出或 .patch 文件）"));
+            }
           }
           setSections(parsed.map((s) => ({ leftName: s.leftName, rightName: s.rightName, rows: s.rows })));
           const total = parsed.reduce(
@@ -1066,6 +1094,15 @@ export function TextDiffDialog({
               </div>
             ) : error ? (
               <div className="p-4 text-xs text-destructive">{error}</div>
+            ) : binaryNote ? (
+              <div className="flex h-32 items-center justify-center gap-2 text-xs text-muted-foreground">
+                <TriangleAlert className="h-4 w-4" />
+                {t("二进制文件不支持文本比较（diff 里只有 Binary files 说明行）")}
+              </div>
+            ) : sections.length === 0 && same && !loading ? (
+              <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">
+                {t("两个文件相同，无差异")}
+              </div>
             ) : (
               <div className="text-xs">
                 <div style={{ height: range.padTop }} />

@@ -524,3 +524,41 @@ describe("TextDiffDialog（v0.19 文本比较）", () => {
   });
 });
 
+
+describe("TextDiffDialog patchText 空结果语义（v0.53.1 回归）", () => {
+  beforeEach(() => {
+    diffTextFiles.mockReset();
+    readTextFile.mockReset();
+  });
+
+  it("空 diff 文本 → 无差异空态（不报「未识别出 diff 内容」）", () => {
+    render(<TextDiffDialog source={{ kind: "patchText", text: "", title: "a.md" }} onClose={vi.fn()} />);
+    expect(screen.getByText("两个文件相同，无差异")).toBeTruthy();
+    expect(screen.queryByText(/未识别出 diff 内容/)).toBeNull();
+  });
+
+  it("Binary files 说明行 → 二进制提示（图片等二进制文件无文本 diff）", () => {
+    render(
+      <TextDiffDialog
+        source={{ kind: "patchText", text: "Binary files a/img.png and b/img.png differ\n" }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/二进制文件不支持文本比较/)).toBeTruthy();
+    expect(screen.queryByText(/未识别出 diff 内容/)).toBeNull();
+  });
+
+  it("合法 patch → 正常渲染 hunk（既有行为不回归）", () => {
+    const patch = [
+      "diff --git a/a.txt b/a.txt",
+      "--- a/a.txt",
+      "+++ b/a.txt",
+      "@@ -1 +1,2 @@",
+      " old",
+      "+new line",
+    ].join("\n");
+    render(<TextDiffDialog source={{ kind: "patchText", text: patch, title: "a.txt" }} onClose={vi.fn()} />);
+    expect(screen.getByText(/new line/)).toBeTruthy();
+    expect(screen.queryByText(/未识别出 diff 内容/)).toBeNull();
+  });
+});

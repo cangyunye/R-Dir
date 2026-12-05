@@ -369,6 +369,54 @@ fn literal_pathspec(path: &str) -> String {
     format!(":(literal){path}")
 }
 
+/// 文件 diff/历史用的 pathspec：非 Linux 平台加 icase——win/mac 文件系统大小写
+/// 不敏感，磁盘文件名与 git 追踪名可能大小写分歧（readme.md vs README.md），
+/// 树匹配按字节比较会整段落空（静默空 diff/空日志）；Linux 严格区分大小写不加。
+fn file_pathspec(path: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        format!(":(icase,literal){path}")
+    } else {
+        literal_pathspec(path)
+    }
+}
+
+/// 前端传来的文件路径是绝对路径（entry.path），而 pathspec 相对 `-C` 目录解析：
+/// 绝对且以该目录为前缀时剥成相对（反斜杠归一斜杠；win/mac 前缀比较忽略大小写），
+/// 不在目录下（理论不可达，前端门控）则原样返回。
+fn relative_to_dir(dir: &str, path: &str) -> String {
+    let nd = dir.replace('\\', "/");
+    let nd = nd.trim_end_matches('/');
+    let np = path.replace('\\', "/");
+    let prefix = format!("{nd}/");
+    let hit = np.len() > prefix.len()
+        && if cfg!(any(windows, target_os = "macos")) {
+            np[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        } else {
+            np.starts_with(&prefix)
+        };
+    if hit {
+        np[prefix.len()..].to_string()
+    } else {
+        np
+    }
+}
+
+/// 磁盘名 → git 追踪名的大小写纠正：`ls-files -- :(icase,literal)rel` 返回追踪拼写。
+/// 用于 log --follow（--follow 不支持 icase 魔法）空结果时的重试。
+fn tracked_name_icase(git: &str, dir: &Path, rel: &str) -> Option<String> {
+    let ps = format!(":(icase,literal){rel}");
+    let (code, out, _err) =
+        run_git_bytes(git, dir, &["ls-files", "-z", "--", &ps], TIMEOUT_STATUS, false).ok()?;
+    if code != 0 {
+        return None;
+    }
+    decode_git_output(&out)
+        .split('\0')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 /// 解析 log 单行：`%H\t%h\t%an\t%aI\t%d\t%P\t%s`（splitn(7)）。%P 必须排在 %s 前——
 /// subject 可含制表符，放末段靠 splitn 吞剩余才不串列。%d 形如
 /// " (HEAD -> main, origin/main)" / " (main)" / ""（无装饰，实测带前导空格）；
@@ -559,32 +607,50 @@ pub fn log_core(
         validate_path_arg(f)?;
     }
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
-    let dir = Path::new(dir);
-    let mut args: Vec<String> = vec![
-        "-c".into(),
-        "core.quotepath=false".into(), // 非 ASCII 路径原样输出，由 decode_git_output 兜底
-        "log".into(),
-        // \t 分隔：hash、短 hash、作者、ISO 日期、装饰、父 hash、主题。
-        // %P 必须在 %s 之前——subject 常含制表符，靠末段 splitn 吞剩余保证不串列
-        "--pretty=format:%H%x09%h%x09%an%x09%aI%x09%d%x09%P%x09%s".into(),
-        format!("--skip={skip}"),
-        format!("--max-count={}", limit.clamp(1, MAX_LOG_PAGE)),
-    ];
-    if let Some(f) = file {
-        args.push("--follow".into());
-        args.push("--".into());
-        args.push(literal_pathspec(f));
-    }
-    let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (code, out, err) = run_git_bytes(&git, dir, &argrefs, TIMEOUT_LOG, false)?;
-    if code != 0 {
-        if err.contains("does not have any commits yet") {
-            return Ok(Vec::new());
+    let dir_path = Path::new(dir);
+    // 前端传绝对路径（entry.path）→ 换成相对 -C 目录的 pathspec
+    let rel_file = file.map(|f| relative_to_dir(dir, f));
+
+    let run_follow = |name: &str| -> Result<Vec<GitCommit>, String> {
+        let mut args: Vec<String> = vec![
+            "-c".into(),
+            "core.quotepath=false".into(), // 非 ASCII 路径原样输出，由 decode_git_output 兜底
+            "log".into(),
+            // \t 分隔：hash、短 hash、作者、ISO 日期、装饰、父 hash、主题。
+            // %P 必须在 %s 之前——subject 常含制表符，靠末段 splitn 吞剩余保证不串列
+            "--pretty=format:%H%x09%h%x09%an%x09%aI%x09%d%x09%P%x09%s".into(),
+            format!("--skip={skip}"),
+            format!("--max-count={}", limit.clamp(1, MAX_LOG_PAGE)),
+            "--follow".into(),
+            "--".into(),
+            literal_pathspec(name),
+        ];
+        let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (code, out, err) = run_git_bytes(&git, dir_path, &argrefs, TIMEOUT_LOG, false)?;
+        if code != 0 {
+            if err.contains("does not have any commits yet") {
+                return Ok(Vec::new());
+            }
+            return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
         }
-        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+        let text = decode_git_output(&out);
+        Ok(text.lines().filter_map(parse_log_line).collect())
+    };
+
+    let mut commits = run_follow(rel_file.as_deref().unwrap_or(""))?;
+
+    // 磁盘名与追踪名大小写分歧（readme.md vs README.md）时首次 log 落空：
+    // --follow 不支持 icase 魔法 → ls-files icase 解析追踪拼写后重试一次
+    if let Some(rel) = rel_file.as_deref() {
+        if commits.is_empty() {
+            if let Some(tracked) = tracked_name_icase(&git, dir_path, rel) {
+                if tracked != rel {
+                    commits = run_follow(&tracked)?;
+                }
+            }
+        }
     }
-    let text = decode_git_output(&out);
-    Ok(text.lines().filter_map(parse_log_line).collect())
+    Ok(commits)
 }
 
 /// 变更列表。`against_worktree = true`：该提交 ⇄ 当前工作区（含已暂存+未暂存改动，
@@ -658,6 +724,8 @@ pub fn file_diff_core(
         validate_path_arg(f)?;
     }
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
+    // 前端传绝对路径 → 相对 -C 目录；icase 兜磁盘名与追踪名大小写分歧
+    let rel_file = file.map(|f| relative_to_dir(dir, f));
     let dir = Path::new(dir);
     let mut args: Vec<String> = vec![
         "-c".into(),
@@ -671,9 +739,9 @@ pub fn file_diff_core(
     if let Some(t) = to {
         args.push(t.to_string());
     }
-    if let Some(f) = file {
+    if let Some(rel) = rel_file.as_deref() {
         args.push("--".into());
-        args.push(literal_pathspec(f));
+        args.push(file_pathspec(rel));
     }
     let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
     let (code, out, err) = run_git_bytes(&git, dir, &argrefs, TIMEOUT_LOG, false)?;
