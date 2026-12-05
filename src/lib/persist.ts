@@ -842,16 +842,21 @@ export function saveDiffMtimeTolerance(seconds: number): void {
   }
 }
 
-// ---- v0.28 预览栏（右侧拉门）：开关 / 展开 / 宽度 ----
+// ---- v0.28 预览栏（右侧拉门）：开关 / 展开 / 宽度；v0.54 增展示模式（侧边拉门 / 居中大窗） ----
 const PREVIEW_KEY = "rfm.preview";
+
+/** 预览展示模式：side = 右侧拉门；center = 居中大窗（A4 比例，图片自适应） */
+export type PreviewDisplayMode = "side" | "center";
 
 export interface PreviewPrefs {
   /** 预览总开关（会话内经标题栏按钮/空格切换；**不随会话持久化**，每次启动一律关闭） */
   enabled: boolean;
-  /** 拉门当前是否展开（false = 收起为贴边把手） */
+  /** 拉门当前是否展开（false = 侧边收起为贴边把手 / 居中窗口隐藏） */
   expanded: boolean;
-  /** 拉门宽度（px，280–720） */
+  /** 拉门宽度（px，280–720；仅 side 模式使用） */
   width: number;
+  /** 展示模式（v0.54） */
+  displayMode: PreviewDisplayMode;
 }
 
 export const PREVIEW_WIDTH_MIN = 280;
@@ -860,16 +865,18 @@ export const PREVIEW_WIDTH_DEFAULT = 360;
 
 export function loadPreviewPrefs(): PreviewPrefs {
   // v0.41：启动一律不自动展开预览（忽略上次退出时的开关状态），开屏点文件就是普通选择；
-  // 要预览经标题栏按钮/空格一键开启。只有宽度跟随上次偏好。
+  // 要预览经标题栏按钮/空格一键开启。只有宽度与展示模式跟随上次偏好。
   let width = PREVIEW_WIDTH_DEFAULT;
+  let displayMode: PreviewDisplayMode = "side";
   try {
     const o = JSON.parse(localStorage.getItem(PREVIEW_KEY) ?? "null") as Partial<PreviewPrefs> | null;
     const w = Number(o?.width);
     if (Number.isFinite(w)) width = Math.min(PREVIEW_WIDTH_MAX, Math.max(PREVIEW_WIDTH_MIN, w));
+    if (o?.displayMode === "center") displayMode = "center";
   } catch {
     /* 损坏数据回落默认宽度 */
   }
-  return { enabled: false, expanded: true, width };
+  return { enabled: false, expanded: true, width, displayMode };
 }
 
 export function savePreviewPrefs(p: PreviewPrefs): void {

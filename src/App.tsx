@@ -279,6 +279,7 @@ import { AppMenu } from "@/components/AppMenu";
 import { CommandPalette, type CommandItem } from "@/components/CommandPalette";
 import { FavoritesPalette } from "@/components/FavoritesPalette";
 import { PreviewDrawer } from "@/components/PreviewDrawer";
+import { PreviewCenter } from "@/components/PreviewCenter";
 import { NavDebugOverlay } from "@/components/NavDebugOverlay";
 import { navDebugPush, navDebugEnabled } from "@/lib/nav-debug";
 import { ThemeStudioDrawer, type ThemeStudioSession } from "@/components/ThemeStudioDrawer";
@@ -6663,18 +6664,32 @@ useEffect(() => {
             selection={activePane?.selection ?? []}
           />
         )}
-        <PreviewDrawer
-          entry={selInEntries ? previewEntry : treePreviewEntry}
-          enabled={previewPrefs.enabled}
-          expanded={previewPrefs.expanded}
-          width={previewPrefs.width}
-          canBrowse={browseList.length > 0}
-          onExpand={() => updatePreviewPrefs({ expanded: true })}
-          onCollapse={() => updatePreviewPrefs({ expanded: false })}
-          onWidthChange={(w) => updatePreviewPrefs({ width: w })}
-          onBrowse={() => actionsRef.current.toggleBrowse?.()}
-          onOpenExternal={openFileExternal}
-        />
+        {/* v0.54 展示模式二选一：side = 右侧拉门；center = 居中大窗（A4 比例，图片自适应） */}
+        {previewPrefs.displayMode === "center" ? (
+          <PreviewCenter
+            entry={selInEntries ? previewEntry : treePreviewEntry}
+            enabled={previewPrefs.enabled}
+            expanded={previewPrefs.expanded}
+            canBrowse={browseList.length > 0}
+            onCollapse={() => updatePreviewPrefs({ expanded: false })}
+            onBrowse={() => actionsRef.current.toggleBrowse?.()}
+            onOpenExternal={openFileExternal}
+            onSwitchSide={() => updatePreviewPrefs({ displayMode: "side", expanded: true })}
+          />
+        ) : (
+          <PreviewDrawer
+            entry={selInEntries ? previewEntry : treePreviewEntry}
+            enabled={previewPrefs.enabled}
+            expanded={previewPrefs.expanded}
+            width={previewPrefs.width}
+            canBrowse={browseList.length > 0}
+            onExpand={() => updatePreviewPrefs({ expanded: true })}
+            onCollapse={() => updatePreviewPrefs({ expanded: false })}
+            onWidthChange={(w) => updatePreviewPrefs({ width: w })}
+            onBrowse={() => actionsRef.current.toggleBrowse?.()}
+            onOpenExternal={openFileExternal}
+          />
+        )}
 
         {/* v0.39 主题调色盘：同款右侧滑门，z-50 压过预览栏；背后真实界面即实时预览 */}
         <ThemeStudioDrawer
@@ -6844,6 +6859,8 @@ useEffect(() => {
         onPreviewEnabledChange={(v) => updatePreviewPrefs({ enabled: v })}
         previewWidth={previewPrefs.width}
         onPreviewWidthChange={(n) => updatePreviewPrefs({ width: n })}
+        previewDisplayMode={previewPrefs.displayMode}
+        onPreviewDisplayModeChange={(m) => updatePreviewPrefs({ displayMode: m })}
         plugins={plugins}
         onTogglePlugin={handleTogglePlugin}
         uiFontSize={uiFontSize}

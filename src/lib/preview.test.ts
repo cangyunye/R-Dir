@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { isPreviewable, isRemotePath, isTextLike, previewKindOf } from "./preview";
+import {
+  PREVIEW_CENTER_A4_ASPECT,
+  PREVIEW_CENTER_HEIGHT_RATIO,
+  PREVIEW_CENTER_MIN_WIDTH,
+  computeCenterWindowSize,
+  isPreviewable,
+  isRemotePath,
+  isTextLike,
+  previewKindOf,
+} from "./preview";
 import type { FileEntry } from "./types";
 
 function entry(over: Partial<FileEntry> = {}): FileEntry {
@@ -103,5 +112,62 @@ describe("isPreviewable / isRemotePath", () => {
     expect(isRemotePath("https://x/a")).toBe(true);
     expect(isRemotePath("tags://red")).toBe(true);
     expect(isRemotePath("/local/a.png")).toBe(false);
+  });
+});
+
+describe("computeCenterWindowSize（v0.54 居中大窗）", () => {
+  // 1080p 全屏近似：内容行 ~1920×950，头尾 chrome ~84
+  const CW = 1920;
+  const CH = 950;
+  const CHROME = 84;
+
+  it("默认 A4 比例：高顶到 88% 容器高（−chrome），宽 = 高 × 210/297，总高不超容器", () => {
+    const { w, h } = computeCenterWindowSize(CW, CH, PREVIEW_CENTER_A4_ASPECT, CHROME);
+    // 内容高 = 950×0.88 − 84 = 752；宽 = 752 × 0.7071 ≈ 532
+    expect(h).toBe(Math.round(752 + CHROME));
+    expect(w).toBe(Math.round(752 * PREVIEW_CENTER_A4_ASPECT));
+    expect(h).toBeLessThanOrEqual(CH);
+    expect(w / (h - CHROME)).toBeCloseTo(PREVIEW_CENTER_A4_ASPECT, 2);
+  });
+
+  it("横版图片（21:9 带鱼屏全景）：宽被容器宽 90% 收窄，高按比例回落，仍不超容器", () => {
+    const { w, h } = computeCenterWindowSize(CW, CH, 21 / 9, CHROME);
+    // 宽受限：availW/aspect = 1728 ÷ 2.333 = 740.6 < 可用高 752 → 内容高顶到 740.6
+    expect(h).toBe(Math.round(740.571 + CHROME));
+    expect(w).toBe(Math.round(740.571 * (21 / 9)));
+    expect(h).toBeLessThanOrEqual(CH);
+    expect(w / (h - CHROME)).toBeCloseTo(21 / 9, 2);
+  });
+
+  it("横版图片（16:9）：容器够宽时高仍是约束，图片完整呈现", () => {
+    const { w, h } = computeCenterWindowSize(CW, CH, 16 / 9, CHROME);
+    expect(h).toBe(Math.round(752 + CHROME));
+    expect(w / (h - CHROME)).toBeCloseTo(16 / 9, 2);
+  });
+
+  it("竖版图片（9:16）：高顶到上限，宽收窄", () => {
+    const { w, h } = computeCenterWindowSize(CW, CH, 9 / 16, CHROME);
+    expect(h).toBe(Math.round(752 + CHROME));
+    expect(w / (h - CHROME)).toBeCloseTo(9 / 16, 2);
+  });
+
+  it("极窄图片（1:4）：最小宽 320 兜底，总高仍守 88% 承诺（宁可 letterbox）", () => {
+    const { w, h } = computeCenterWindowSize(CW, CH, 0.25, CHROME);
+    expect(w).toBe(PREVIEW_CENTER_MIN_WIDTH);
+    expect(h).toBeLessThanOrEqual(CH * PREVIEW_CENTER_HEIGHT_RATIO);
+  });
+
+  it("窄容器：宽 clamp 到容器宽（不溢出），高 clamp 到容器高", () => {
+    const { w, h } = computeCenterWindowSize(400, 300, PREVIEW_CENTER_A4_ASPECT, CHROME);
+    expect(w).toBeLessThanOrEqual(400);
+    expect(h).toBeLessThanOrEqual(300);
+  });
+
+  it("非法入参兜底：aspect 非正数回落 A4，零容器不出 NaN", () => {
+    const bad = computeCenterWindowSize(1000, 800, -1, CHROME);
+    expect(bad.w / (bad.h - CHROME)).toBeCloseTo(PREVIEW_CENTER_A4_ASPECT, 2);
+    const zero = computeCenterWindowSize(0, 0, PREVIEW_CENTER_A4_ASPECT, CHROME);
+    expect(Number.isFinite(zero.w)).toBe(true);
+    expect(Number.isFinite(zero.h)).toBe(true);
   });
 });

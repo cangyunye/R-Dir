@@ -69,6 +69,7 @@ import { isTopModalLayer } from "@/lib/modal-stack";
 import {
   PREVIEW_WIDTH_MAX,
   PREVIEW_WIDTH_MIN,
+  type PreviewDisplayMode,
   loadShareAllowParent,
   saveShareAllowParent,
   loadShareDefaultExpires,
@@ -547,6 +548,8 @@ export function SettingsDialog({
   onPreviewEnabledChange,
   previewWidth,
   onPreviewWidthChange,
+  previewDisplayMode,
+  onPreviewDisplayModeChange,
   plugins,
   onTogglePlugin,
   onImportNfsPlugin,
@@ -612,6 +615,9 @@ export function SettingsDialog({
   onPreviewEnabledChange: (v: boolean) => void;
   previewWidth: number;
   onPreviewWidthChange: (n: number) => void;
+  /** v0.54 展示模式：side = 右侧拉门；center = 居中大窗（A4 比例，图片自适应） */
+  previewDisplayMode: PreviewDisplayMode;
+  onPreviewDisplayModeChange: (m: PreviewDisplayMode) => void;
   /** v0.5 插件清单（设置 → 插件分区） */
   plugins: PluginInfo[] | null;
   onTogglePlugin: (id: string, enabled: boolean) => void;
@@ -1264,6 +1270,36 @@ export function SettingsDialog({
                       <SwitchVisual checked={previewEnabled} />
                     </label>
                     <div className="flex items-center justify-between gap-3 border-t px-3 py-2.5 text-xs">
+                      <span>{t("展示位置")}</span>
+                      <div className="flex gap-1">
+                        {([
+                          { v: "side" as PreviewDisplayMode, label: "侧边栏" },
+                          { v: "center" as PreviewDisplayMode, label: "居中大窗" },
+                        ]).map(({ v, label }) => (
+                          <button
+                            key={v}
+                            data-testid={`preview-mode-${v}`}
+                            aria-pressed={previewDisplayMode === v}
+                            onClick={() => onPreviewDisplayModeChange(v)}
+                            className={cn(
+                              "flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors",
+                              previewDisplayMode === v
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-muted-foreground hover:bg-accent",
+                            )}
+                          >
+                            {t(label)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className={cn(
+                        "flex items-center justify-between gap-3 border-t px-3 py-2.5 text-xs",
+                        previewDisplayMode === "center" && "pointer-events-none opacity-50",
+                      )}
+                      title={previewDisplayMode === "center" ? t("仅侧边栏模式使用宽度设置") : undefined}
+                    >
                       <span>{t("预览栏默认宽度")}</span>
                       <div className="flex items-center gap-2">
                         <input
@@ -1283,7 +1319,7 @@ export function SettingsDialog({
                     </div>
                   </div>
                   <p className="mt-1.5 text-[11px] text-muted-foreground">
-                    {t("开启后右侧滑出预览栏（悬浮拉门，不挤压布局；全应用共用，跟随焦点窗格的选中项），点文件不会直接预览；图片/文本/PDF/Office 可预览，其余类型显示信息卡。")}
+                    {t("开启后按「展示位置」呈现：侧边栏 = 右侧滑出悬浮拉门（不挤压布局）；居中大窗 = 内容区中央大窗（A4 竖版比例、不超出上下屏幕，图片按比例自适应宽高）。均全应用共用、跟随焦点窗格的选中项，点文件不会直接预览；图片/文本/PDF/Office 可预览，其余类型显示信息卡。")}
                   </p>
                 </div>
 

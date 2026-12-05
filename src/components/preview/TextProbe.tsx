@@ -18,9 +18,12 @@ import type { FileEntry, ProbeResult } from "@/lib/types";
 export function TextProbe({
   entry,
   onOpenExternal,
+  onImageNaturalSize,
 }: {
   entry: FileEntry;
   onOpenExternal?: (path: string) => void;
+  /** v0.54 居中大窗图片自适应：探测路由到原图时透传自然尺寸上报（未传 = 不上报） */
+  onImageNaturalSize?: (size: { w: number; h: number } | null) => void;
 }) {
   const [result, setResult] = useState<ProbeResult | null>(null);
   const [failed, setFailed] = useState(false);
@@ -70,6 +73,7 @@ export function TextProbe({
           mtime={entry.modified}
           className="h-full w-full"
           fallback={<InfoCard entry={entry} onOpenExternal={onOpenExternal} binary />}
+          onNaturalSize={onImageNaturalSize}
         />
       );
     case "binary":

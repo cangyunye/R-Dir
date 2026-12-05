@@ -113,3 +113,46 @@ export function isPreviewable(entry: FileEntry): boolean {
   const kind = previewKindOf(entry);
   return kind !== "info" && kind !== "text-probe";
 }
+
+// ---- v0.54 居中大窗尺寸 ----
+
+/** A4 纸宽高比（宽/高 = 210/297）：居中大窗文本/文档态的目标形状，像一页 Word 文档 */
+export const PREVIEW_CENTER_A4_ASPECT = 210 / 297;
+/** 内容区占容器高的上限比例（保证不超出上下屏幕） */
+export const PREVIEW_CENTER_HEIGHT_RATIO = 0.88;
+/** 内容区占容器宽的上限比例 */
+export const PREVIEW_CENTER_WIDTH_RATIO = 0.9;
+/** 最小窗宽下限：极小图（图标等）不给缩成指甲盖 */
+export const PREVIEW_CENTER_MIN_WIDTH = 320;
+
+/**
+ * 居中大窗面板尺寸：内容区按给定宽高比（默认 A4，图片 = 自然宽高比）适配进
+ * 「容器高 88% − 头尾操作条 / 容器宽 90%」的盒子里，取小者；返回面板总尺寸
+ * （内容 + chrome）。全部取整且 clamp 不超容器，窗口再小也保住最小宽。
+ */
+export function computeCenterWindowSize(
+  containerW: number,
+  containerH: number,
+  aspect: number,
+  chromeH: number,
+): { w: number; h: number } {
+  const cw = Math.max(0, containerW);
+  const ch = Math.max(0, containerH);
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : PREVIEW_CENTER_A4_ASPECT;
+  // 内容区可用高度 = 容器高上限 − 头尾 chrome；宽度上限换算成同比例的高度再取小
+  const availH = PREVIEW_CENTER_HEIGHT_RATIO * ch - chromeH;
+  const availW = PREVIEW_CENTER_WIDTH_RATIO * cw;
+  let h = Math.min(availH, availW / a);
+  let w = h * a;
+  if (w < PREVIEW_CENTER_MIN_WIDTH) {
+    w = PREVIEW_CENTER_MIN_WIDTH;
+    h = w / a;
+  }
+  // clamp（比例是 zoom 不变式，本地 px 核算即可）：
+  // - 宽不超容器（窄容器 + 最小宽冲突时保最小宽）
+  // - 总高硬上限 = 容器高 88%（「不超出上下屏幕」的承诺；最小宽兜底把高顶过
+  //   availH 时宁可让图片 object-contain 轻微 letterbox，也不破高度承诺）
+  w = Math.min(w, Math.max(cw, PREVIEW_CENTER_MIN_WIDTH));
+  h = Math.min(h + chromeH, PREVIEW_CENTER_HEIGHT_RATIO * ch);
+  return { w: Math.round(w), h: Math.round(h) };
+}
