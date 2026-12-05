@@ -130,6 +130,7 @@ export function FileTreeList({
   menuCfg,
   onProperties,
   onCheckLock,
+  onBrowseArchive,
   onPropertiesDir,
   onDiff,
   onSyncDiff,
@@ -230,6 +231,8 @@ export function FileTreeList({
   onProperties: (entries: FileEntry[]) => void;
   /** feat/file-lock 右键「查看占用」（App 弹 LockInfoDialog；不传则菜单不显示该项） */
   onCheckLock?: (paths: string[]) => void;
+  /** v0.54 压缩包查看：右键「查看内容」（插件停用时缺省不显示） */
+  onBrowseArchive?: (entry: FileEntry) => void;
   onPropertiesDir: (dir: string) => void;
   onDiff: () => void;
   onSyncDiff: () => void;
@@ -1039,6 +1042,7 @@ export function FileTreeList({
                           onRefresh={onRefresh}
                           onProperties={onProperties}
                         onCheckLock={onCheckLock}
+                        onBrowseArchive={onBrowseArchive}
                           onNewFolder={onNewFolder}
                           onNewFile={onNewFile}
                         />

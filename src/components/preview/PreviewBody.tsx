@@ -8,7 +8,9 @@ import { Image as ImageIcon } from "lucide-react";
 import { DocCard } from "./DocCard";
 import { InfoCard, OversizedImage } from "./InfoCard";
 import { TextProbe } from "./TextProbe";
+import { ArchiveInline, type ArchiveUiProps } from "./ArchiveInline";
 import {
+  ARCHIVE_INLINE_MAX_BYTES,
   PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_TEXT_MAX_BYTES,
   previewKindOf,
@@ -35,10 +37,13 @@ function Placeholder() {
 export function PreviewBody({
   entry,
   onOpenExternal,
+  archiveUi,
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
   onOpenExternal?: (path: string) => void;
+  /** v0.54 压缩包查看插件（App 侧按 zip + 插件开关 + 体积装配；缺省 = 信息卡） */
+  archiveUi?: ArchiveUiProps;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -66,6 +71,13 @@ export function PreviewBody({
     case "doc":
       return <DocCard entry={entry} />;
     default:
+      // v0.54 压缩包查看：zip 且插件开启 → 小体积内嵌只读浏览 / 大体积信息卡带「打开浏览窗口」；
+      // 其余格式（tar 系 / rar / 7z）维持信息卡
+      if (archiveUi && !entry.is_dir && entry.extension?.toLowerCase() === "zip") {
+        return (
+          <ArchiveInline entry={entry} ui={archiveUi} big={entry.size > ARCHIVE_INLINE_MAX_BYTES} />
+        );
+      }
       return <InfoCard entry={entry} onOpenExternal={onOpenExternal} />;
   }
 }

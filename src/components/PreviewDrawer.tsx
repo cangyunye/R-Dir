@@ -9,6 +9,7 @@ import { useRef } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, GalleryVertical } from "lucide-react";
 import { FileIcon } from "@/components/FileIcon";
 import { PreviewBody } from "@/components/preview/PreviewBody";
+import type { ArchiveUiProps } from "@/components/preview/ArchiveInline";
 import { PREVIEW_WIDTH_MAX, PREVIEW_WIDTH_MIN } from "@/lib/persist";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -25,6 +26,7 @@ export function PreviewDrawer({
   onWidthChange,
   onBrowse,
   onOpenExternal,
+  archiveUi,
 }: {
   /** 焦点窗格主选中（null = 占位提示） */
   entry: FileEntry | null;
@@ -38,6 +40,8 @@ export function PreviewDrawer({
   onWidthChange: (width: number) => void;
   onBrowse: () => void;
   onOpenExternal: (path: string) => void;
+  /** v0.54 压缩包查看插件（zip + 插件开启时由 App 装配；缺省 = 信息卡） */
+  archiveUi?: ArchiveUiProps;
 }) {
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const t = useT();
@@ -116,7 +120,7 @@ export function PreviewDrawer({
 
         {/* 内容 */}
         <div className="min-h-0 flex-1 overflow-hidden">
-          <PreviewBody entry={entry} onOpenExternal={onOpenExternal} />
+          <PreviewBody entry={entry} onOpenExternal={onOpenExternal} archiveUi={archiveUi} />
         </div>
 
         {/* 底部操作条 */}

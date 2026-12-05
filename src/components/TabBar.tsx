@@ -412,6 +412,18 @@ export function TabBar({
             </div>
           );
         })}
+        {/* v0.54 新建标签页按钮贴在最后一个标签右侧（浏览器式），比原先右上角常驻区更近；
+            shrink-0 保证标签收缩挤压时不被 overflow-hidden 裁掉 */}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="mb-0.5 h-7 w-7 shrink-0 px-0 text-muted-foreground"
+          onClick={handleNew}
+          onPointerUp={handleNew}
+          title={t("新建标签页")}
+        >
+          <Plus className="h-4 w-4" />
+        </Button>
       </div>
       <button
         type="button"
@@ -429,16 +441,6 @@ export function TabBar({
       >
         <List className="h-3.5 w-3.5" />
       </button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="mb-0.5 h-7 w-7 shrink-0 px-0 text-muted-foreground"
-        onClick={handleNew}
-        onPointerUp={handleNew}
-        title={t("新建标签页")}
-      >
-        <Plus className="h-4 w-4" />
-      </Button>
 
       {/* 右上角常驻区（设置 / 主题 / 应用菜单），多标签挤压时不收缩 */}
       {trailing && (

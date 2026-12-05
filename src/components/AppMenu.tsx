@@ -16,6 +16,7 @@ import {
   GitCompare,
   Globe,
   Info,
+  Keyboard,
   KeyRound,
   LayoutPanelLeft,
   LayoutPanelTop,
@@ -126,6 +127,8 @@ export interface AppMenuActions {
   onOpenFavorites?: () => void;
   // 帮助 / 右上角常驻
   onOpenSettings: () => void;
+  /** v0.54 快捷键一览弹层（F1 同款；只读键位表） */
+  onOpenHelp?: () => void;
   onCheckUpdate: () => void;
   onOpenRepo: () => void;
   /** 打开使用指南站点 */
@@ -425,6 +428,9 @@ export function AppMenu(actions: AppMenuActions) {
           <DropdownMenuLabel className="px-2 font-normal text-muted-foreground">
             {actions.appName}
           </DropdownMenuLabel>
+          {actions.onOpenHelp && (
+            <Item icon={<Keyboard />} label={t("快捷键一览")} shortcutId="openHelp" onClick={actions.onOpenHelp} />
+          )}
           <Item icon={<Settings />} label={t("设置")} shortcutId="openSettings" onClick={actions.onOpenSettings} />
           <Item icon={<Download />} label={t("检查更新…")} onClick={actions.onCheckUpdate} />
           <Item icon={<BookOpen />} label={t("使用指南")} onClick={actions.onOpenDocs} />

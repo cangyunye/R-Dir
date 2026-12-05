@@ -196,6 +196,7 @@ export function IconGrid({
   menuCfg,
   onProperties,
   onCheckLock,
+  onBrowseArchive,
   onPropertiesDir,
   onDiff,
   compareBase,
@@ -309,6 +310,8 @@ export function IconGrid({
   onProperties: (entries: FileEntry[]) => void;
   /** feat/file-lock 右键「查看占用」（App 弹 LockInfoDialog；不传则菜单不显示该项） */
   onCheckLock?: (paths: string[]) => void;
+  /** v0.54 压缩包查看：右键「查看内容」（插件停用时缺省不显示） */
+  onBrowseArchive?: (entry: FileEntry) => void;
   onPropertiesDir: (dir: string) => void;
   onDiff: () => void;
   compareBase?: { path: string; name: string } | null;
@@ -1137,6 +1140,7 @@ export function IconGrid({
                         onRefresh={onRefresh}
                         onProperties={onProperties}
                         onCheckLock={onCheckLock}
+                        onBrowseArchive={onBrowseArchive}
                         onNewFolder={onNewFolder}
                         onNewFile={onNewFile}
                       />

@@ -75,23 +75,28 @@ test.describe("操作气泡卡片", () => {
     await expect(card(page)).toContainText(longName);
   });
 
-  test("调色盘同步：图标槽与边框取主题 token，改 token 即跟随", async ({ page }) => {
+  test("调色盘同步：图标槽取主题 token（v0.54 起卡片无边框），改 token 即跟随", async ({ page }) => {
     const setVar = (name: string, value: string) =>
       page.evaluate(([n, v]) => document.documentElement.style.setProperty(n, v), [name, value]);
     const readSlot = () =>
       page.evaluate(() => {
         const slot = document.querySelector("[data-toast-card] > span") as HTMLElement;
-        const c = document.querySelector("[data-toast-card]") as HTMLElement;
-        return { color: getComputedStyle(slot).color, border: getComputedStyle(c).borderTopColor };
+        return getComputedStyle(slot).color;
       });
 
-    // copy → 主色：把主色改成红色，图标槽文字色与卡片边框都跟着变
+    // copy → 主色：把主色改成红色，图标槽文字色跟着变
     await copyToast(page);
-    const before = await readSlot();
     await setVar("--primary", "oklch(0.7 0.19 25)");
-    const after = await readSlot();
-    expect(after.color).toBe("oklch(0.7 0.19 25)");
-    expect(after.border).not.toBe(before.border);
+    expect(await readSlot()).toBe("oklch(0.7 0.19 25)");
+    // v0.54 去边框回归：卡片不得再出现边缘线（此前 info 蓝边 border-primary/25）
+    expect(
+      await page.evaluate(
+        () =>
+          getComputedStyle(
+            document.querySelector("[data-toast-card]") as HTMLElement,
+          ).borderTopWidth,
+      ),
+    ).toBe("0px");
 
     // cut → 文件夹色 --folder：只认自己的 token（主色恢复默认蓝，文件夹色改成绿色）
     await setVar("--primary", "oklch(0.55 0.14 235)");

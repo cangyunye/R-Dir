@@ -147,12 +147,14 @@ test.describe("预览栏（右侧拉门）", () => {
     expect(all.length).toBeGreaterThan(selected.length);
   });
 
-  test("P4 不支持的类型显示信息卡（zip）；远程路径不预览内容", async ({ page }) => {
+  test("P4 zip 预览 → 压缩包查看内嵌浏览器（v0.54 插件，小体积不再走信息卡）", async ({ page }) => {
     await openPreview(page);
     await page.locator(`[data-path="${HOME}/Pictures"]`).dblclick();
     await expect(page.locator(`[data-path="${PICTURES}/skip.zip"]`)).toBeVisible();
     await page.locator(`[data-path="${PICTURES}/skip.zip"]`).click();
-    await expect(page.getByTestId("preview-info")).toContainText("此类型暂不支持预览");
+    // v0.54 压缩包查看插件：zip → 内嵌只读浏览器（mock 虚拟清单）
+    await expect(page.locator('[data-archive-inline=""]')).toBeVisible();
+    await expect(page.getByTestId("preview-info")).toHaveCount(0);
   });
 
   test("P4b 未知类型试探（v0.42）：无扩展名文本按纯文本预览带试探横幅，无扩展名二进制回退疑似二进制信息卡", async ({
@@ -173,13 +175,14 @@ test.describe("预览栏（右侧拉门）", () => {
     await page.locator('[data-path="/mock/probe/blob"]').click();
     await expect(page.getByTestId("preview-info")).toContainText("疑似二进制文件");
     await expect(page.getByTestId("preview-text")).toHaveCount(0);
-    // 已知二进制类型不试探：zip 仍是原信息卡文案
+    // 已知二进制类型不试探：zip 走压缩包查看内嵌浏览器（v0.54），无文本视图
     await page.locator("[data-pathbar-edit]").first().click();
     await addr.fill("/mock/archives");
     await addr.press("Enter");
     await expect(page.locator('[data-path="/mock/archives/sample.zip"]')).toBeVisible();
     await page.locator('[data-path="/mock/archives/sample.zip"]').click();
-    await expect(page.getByTestId("preview-info")).toContainText("此类型暂不支持预览");
+    await expect(page.locator('[data-archive-inline=""]')).toBeVisible();
+    await expect(page.getByTestId("preview-text")).toHaveCount(0);
   });
 
   test("P4c v0.42 嗅探路由：无扩展名图片出原图；浏览模式懒收录嗅探命中的图片", async ({

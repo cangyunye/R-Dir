@@ -780,6 +780,7 @@ async fn c_extract_archive(ctx: &WebCtx, args: &Value) -> Result<Value, String> 
     let mode: Option<String> = opt_arg(args, "mode")?;
     let password: Option<String> = opt_arg(args, "password")?;
     let overwrite: Option<bool> = opt_arg(args, "overwrite")?;
+    let only: Option<Vec<String>> = opt_arg(args, "only")?;
     let (id, flag) = register_transfer_cancel(ctx, "");
     let id_task = id.clone();
     let sink = ctx.sink.clone();
@@ -793,6 +794,89 @@ async fn c_extract_archive(ctx: &WebCtx, args: &Value) -> Result<Value, String> 
             mode.as_deref().unwrap_or("smart"),
             password.as_deref(),
             overwrite.unwrap_or(false),
+            only.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    ctx.state.transfer_cancels.lock().unwrap().remove(&id);
+    result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+// ==================== 压缩包查看插件（v0.54；门禁同 gitinfo 范式） ====================
+
+async fn c_zip_list(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "archive");
+    let path: String = arg(args, "path")?;
+    let dir: Option<String> = opt_arg(args, "dir")?;
+    let password: Option<String> = opt_arg(args, "password")?;
+    tokio::task::spawn_blocking(move || {
+        crate::archive::zip_list_core(enabled, &path, dir.as_deref().unwrap_or(""), password.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+async fn c_zip_read_file(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "archive");
+    let path: String = arg(args, "path")?;
+    let index: usize = arg(args, "index")?;
+    let password: Option<String> = opt_arg(args, "password")?;
+    tokio::task::spawn_blocking(move || {
+        crate::archive::zip_read_file_core(enabled, &path, index, password.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+async fn c_zip_delete_entries(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "archive");
+    let path: String = arg(args, "path")?;
+    let names: Vec<String> = arg(args, "names")?;
+    let password: Option<String> = opt_arg(args, "password")?;
+    let (id, flag) = register_transfer_cancel(ctx, "");
+    let id_task = id.clone();
+    let sink = ctx.sink.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::archive::zip_delete_core(
+            enabled,
+            Some(&sink),
+            &id_task,
+            &flag,
+            &path,
+            &names,
+            password.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    ctx.state.transfer_cancels.lock().unwrap().remove(&id);
+    result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+async fn c_zip_add_files(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "archive");
+    let path: String = arg(args, "path")?;
+    let dest_dir: Option<String> = opt_arg(args, "destDir")?;
+    let paths: Vec<String> = arg(args, "paths")?;
+    let overwrite: Option<bool> = opt_arg(args, "overwrite")?;
+    let password: Option<String> = opt_arg(args, "password")?;
+    let (id, flag) = register_transfer_cancel(ctx, "");
+    let id_task = id.clone();
+    let sink = ctx.sink.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::archive::zip_add_core(
+            enabled,
+            Some(&sink),
+            &id_task,
+            &flag,
+            &path,
+            dest_dir.as_deref().unwrap_or(""),
+            &paths,
+            overwrite.unwrap_or(false),
+            password.as_deref(),
         )
     })
     .await
@@ -1426,6 +1510,11 @@ web_commands! {
     "cancel_transfer" => c_cancel_transfer @ read,
     "compress_items" => c_compress_items @ write,
     "extract_archive" => c_extract_archive @ write,
+    // v0.54 压缩包查看插件：list/read @ read，编辑（删/加，全量重写落盘）@ write
+    "zip_list" => c_zip_list @ read,
+    "zip_read_file" => c_zip_read_file @ read,
+    "zip_delete_entries" => c_zip_delete_entries @ write,
+    "zip_add_files" => c_zip_add_files @ write,
     // ---- 第三批：SFTP（NFS 插件链路不桥接） ----
     "sftp_list_servers" => c_sftp_list_servers @ read,
     // 服务器凭据库改动（v0.50 评审纳入只读门禁）

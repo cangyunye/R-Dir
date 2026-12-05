@@ -227,6 +227,19 @@ pub fn builtin_plugins(enabled_map: &HashMap<String, bool>, nfs_installed: bool)
         configurable: false,
         installed: true,
     });
+    // 压缩包查看插件（v0.54）：zip 不落地浏览；tar 等其余格式本期不接入
+    v.push(PluginInfo {
+        id: "archive".into(),
+        name: "压缩包查看".into(),
+        description: "zip 压缩包应用内浏览：双击窗口化查看内部文件（zip:// 目录导航）、单文件解压、条目删除与添加；其余格式维持系统关联打开".into(),
+        version: "0.1".into(),
+        source: "builtin".into(),
+        protocols: vec![],
+        operations: vec!["list".into(), "read".into(), "extract".into(), "edit".into()],
+        enabled: enabled("archive"),
+        configurable: false,
+        installed: true,
+    });
     // 全盘索引插件（feature = "index" 门控）：未编译该 feature 的构建不出现在
     // 插件清单（前端面板无从启用，index_* 命令桩返回 INDEX_DISABLED）
     #[cfg(feature = "index")]
