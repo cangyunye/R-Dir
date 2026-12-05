@@ -13,7 +13,11 @@ jobs:
   # 前置校验：v0.8.1 两次发布失败是因为 SplitView activeStyle 的 TS 类型错误
   # 只在 CI 才被 pnpm build(tsc) 抓到。这里提前、低成本地拦住。
   test:
-    runs-on: macos-latest
+    # v0.53.0 起 e2e 跑 ubuntu：套件是浏览器+tauri-mock（无真实平台依赖），windows
+    # 本机与 CI 双端已验证；macos-latest arm64 hosted runner 2026-12-04 全天容量
+    # 饱和（17 次零获取）卡死发版，ubuntu runner 充裕。mac dmg 的构建仍在 build
+    # 矩阵的 macos-latest 上出。
+    runs-on: ubuntu-latest
     # v0.49.0 曾超 30min 被砍（e2e 241 例在 mac runner 上 ~29min+，v0.48.0 全程
     # 已贴线 29m44s）——提至 60min 留余量
     timeout-minutes: 60
@@ -45,7 +49,8 @@ jobs:
         run: pnpm test
 
       - name: Install Playwright browser
-        run: pnpm exec playwright install chromium
+        # ubuntu 需带系统依赖（libnss3 等）；mac/windows 上 --with-deps 等价
+        run: pnpm exec playwright install --with-deps chromium
 
       - name: E2E tests
         run: pnpm test:e2e
