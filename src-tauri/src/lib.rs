@@ -1,3 +1,4 @@
+mod archive;
 mod clipboard;
 mod cmdrun;
 mod compress;
@@ -3680,6 +3681,11 @@ pub fn run() {
         compress::compress_items,
         // 解压（v0.32：zip / tar 系 / gz / bz2 内置解码；rar / 7z / tar.xz 走系统 tar）
         extract::extract_archive,
+        // 压缩包查看插件（v0.54：zip 不落地浏览 + 单文件解压 + 压缩包内删/加）
+        archive::zip_list,
+        archive::zip_read_file,
+        archive::zip_delete_entries,
+        archive::zip_add_files,
         // 窗口分享插件（v0.7）
         #[cfg(feature = "share")]
         share::share_create,

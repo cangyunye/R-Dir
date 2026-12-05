@@ -145,6 +145,8 @@ export interface PaneHandlers {
   onProperties: (entries: FileEntry[]) => void;
   /** feat/file-lock 右键「查看占用」（App 弹 LockInfoDialog） */
   onCheckLock?: (paths: string[]) => void;
+  /** v0.54 压缩包查看：右键/双击 zip → 浏览窗口或预览栏内嵌（插件停用时缺省） */
+  onBrowseArchive?: (paneId: number, entry: FileEntry) => void;
   /** v0.17 空白处右键「属性（当前目录）」 */
   onPropertiesDir: (dir: string) => void;
   /** v0.18 空白处右键「与另一窗格差异比对…」 */
@@ -666,6 +668,7 @@ const PaneView = memo(function PaneView({
         menuCfg={h.menuCfg}
         onProperties={h.onProperties}
         onCheckLock={h.onCheckLock}
+        onBrowseArchive={h.onBrowseArchive ? (entry) => h.onBrowseArchive?.(pane.id, entry) : undefined}
         onPropertiesDir={h.onPropertiesDir}
         onDiff={h.onDiff}
         onSyncDiff={h.onSyncDiff}
@@ -755,6 +758,7 @@ const PaneView = memo(function PaneView({
         menuCfg={h.menuCfg}
         onProperties={h.onProperties}
         onCheckLock={h.onCheckLock}
+        onBrowseArchive={h.onBrowseArchive ? (entry) => h.onBrowseArchive?.(pane.id, entry) : undefined}
         onPropertiesDir={h.onPropertiesDir}
         onDiff={h.onDiff}
         onSyncDiff={h.onSyncDiff}
@@ -848,6 +852,7 @@ const PaneView = memo(function PaneView({
             menuCfg={h.menuCfg}
             onProperties={h.onProperties}
         onCheckLock={h.onCheckLock}
+        onBrowseArchive={h.onBrowseArchive ? (entry) => h.onBrowseArchive?.(pane.id, entry) : undefined}
             onPropertiesDir={h.onPropertiesDir}
             onDiff={h.onDiff}
             compareBase={compareBase}

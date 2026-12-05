@@ -165,6 +165,7 @@ import { AppConfirmDialog, type AppConfirmRequest } from "@/components/AppConfir
 import { LockInfoDialog, type LockInfoRequest } from "@/components/LockInfoDialog";
 import { MasterKeyDialog } from "@/components/MasterKeyDialog";
 import { basename, formatSize, isAbsolutePath } from "@/lib/format";
+import { ARCHIVE_INLINE_MAX_BYTES } from "@/lib/preview";
 import { hasScheme } from "@/lib/cmdline";
 import { normalizeExts } from "@/lib/openers";
 import {
@@ -368,6 +369,10 @@ import {
 } from "@/components/SplitView";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StatusBar } from "@/components/StatusBar";
+import { TaskPanel, type TaskPanelTask } from "@/components/TaskPanel";
+import { ShortcutsHelp } from "@/components/ShortcutsHelp";
+import { ZipBrowseDialog, type ZipBrowseRequest } from "@/components/ZipBrowseDialog";
+import type { ArchiveUiProps } from "@/components/preview/ArchiveInline";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ShareDialog } from "@/components/ShareDialog";
 import { SharePanel } from "@/components/SharePanel";
@@ -756,6 +761,8 @@ export default function App() {
   }, []);
   /** 设置 / 快捷键一览对话框 */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** v0.54 快捷键一览弹层（F1 / ⋮ 菜单；只读键位表，改键仍在设置） */
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   // v0.29.0 设置分区跳转：非 null 时打开设置并滚动到该分区（常用条「＋」入口）
   const [settingsJump, setSettingsJump] = useState<SettingsSectionId | null>(null);
   const openQuickToolsSettings = useCallback(() => {
@@ -861,13 +868,27 @@ export default function App() {
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
 
-  // ==================== 传输/复制进度（本地 + SFTP） ====================
-  const [transfer, setTransfer] = useState<TransferProgress | null>(null);
+  // ==================== 任务面板（v0.54：多任务进度卡片，取代状态栏单槽传输指示） ====================
+  const [tasks, setTasks] = useState<TaskPanelTask[]>([]);
   /** 传输进行中标记（ref 供同步比对管线同步读取）：传输期间挂起实时比对，
    *  结束后由 syncKick 统一补一轮，避免上传/下载过程中面板反复闪「比对中…」 */
-  const transferRef = useRef<TransferProgress | null>(null);
-  transferRef.current = transfer;
+  const tasksRef = useRef<TaskPanelTask[]>([]);
+  tasksRef.current = tasks;
+  const transferActiveRef = useRef(false);
+  transferActiveRef.current = tasks.some((x) => !x.done);
   const [syncKick, setSyncKick] = useState(0);
+  /** 发起传输时登记的源/目标展示名队列：任务 id 只随事件帧下发（copy_entries 等
+   *  命令返回的是结果清单，不含 id），故按「phase 相同的最早一条」FIFO 配对 */
+  const pendingTaskMetaRef = useRef<
+    { phase: TransferProgress["phase"]; src: string; dest: string }[]
+  >([]);
+  /** 各传输发起点在 invoke 前调用：登记面板行的「复制 X 到 Y」展示名 */
+  const registerTaskMeta = useCallback(
+    (phase: TransferProgress["phase"], src: string, dest: string) => {
+      pendingTaskMetaRef.current.push({ phase, src, dest });
+    },
+    [],
+  );
 
   
   // v0.7 分享事件：创建/到期/停止 → 刷新管理面板
@@ -978,22 +999,104 @@ export default function App() {
 
 useEffect(() => {
     let disposed = false;
-    let doneTimer: ReturnType<typeof setTimeout> | null = null;
+    /** 每任务字节累积器：fileDone 回绕 → 补记上一文件满额，再累计新文件进度 */
+    const acc = new Map<
+      string,
+      { base: number; lastFileDone: number; lastFileTotal: number; lastTs: number; speed: number }
+    >();
+    /** id → 已配对的展示元数据（首个帧到达时从登记队列取用） */
+    const metaByKey = new Map<string, TaskPanelTask["meta"]>();
+    const doneTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const un = listen<TransferProgress>("transfer-progress", (e) => {
       if (disposed) return;
-      setTransfer(e.payload);
-      if (e.payload.done && !doneTimer) {
-        doneTimer = setTimeout(() => {
-          setTransfer(null);
-          doneTimer = null;
-          // 传输期间被挂起的同步比对在此统一补一轮（比对管线见 syncKick 依赖）
-          setSyncKick((k) => k + 1);
-        }, 1500);
+      const p = e.payload;
+      const key = p.id ?? `anon:${p.phase}`;
+      let a = acc.get(key);
+      if (!a) {
+        a = { base: 0, lastFileDone: 0, lastFileTotal: 0, lastTs: 0, speed: 0 };
+        acc.set(key, a);
+      }
+      if (p.fileDone < a.lastFileDone) {
+        a.base += a.lastFileTotal;
+        a.lastFileDone = 0;
+      }
+      const delta = Math.max(0, p.fileDone - a.lastFileDone);
+      a.lastFileDone = p.fileDone;
+      a.lastFileTotal = p.fileTotal;
+      const now = Date.now();
+      if (a.lastTs > 0 && now > a.lastTs) {
+        // 速度 EMA：后端帧 100ms 节流，平滑抖动即可，不追求精确
+        const inst = delta / ((now - a.lastTs) / 1000);
+        a.speed = a.speed > 0 ? a.speed * 0.7 + inst * 0.3 : inst;
+      }
+      a.lastTs = now;
+      // 元数据配对：新任务首帧到达时取同 phase 的最早一条登记（FIFO）
+      if (!metaByKey.has(key)) {
+        const q = pendingTaskMetaRef.current;
+        const idx = q.findIndex((m) => m.phase === p.phase);
+        const taken = idx >= 0 ? q.splice(idx, 1)[0] : q.shift();
+        metaByKey.set(key, taken ? { src: taken.src, dest: taken.dest } : null);
+      }
+      const fileFrac = p.fileTotal > 0 ? Math.min(1, p.fileDone / p.fileTotal) : 0;
+      const pct = p.done
+        ? 100
+        : p.totalFiles > 0
+          ? Math.min(100, Math.round(((p.doneFiles + fileFrac) / p.totalFiles) * 100))
+          : fileFrac > 0
+            ? Math.round(fileFrac * 100)
+            : null;
+      const doneKind: TaskPanelTask["doneKind"] = !p.done
+        ? null
+        : p.label === "已取消"
+          ? "cancelled"
+          : p.label === "传输失败"
+            ? "failed"
+            : "done";
+      setTasks((ts) => {
+        const entry: TaskPanelTask = {
+          id: key,
+          phase: p.phase,
+          label: p.label,
+          doneFiles: p.doneFiles,
+          totalFiles: p.totalFiles,
+          bytes: a.base + Math.max(0, p.fileDone),
+          totalBytes: a.base + (p.fileTotal > 0 ? p.fileTotal : 0),
+          speed: a.speed,
+          pct,
+          done: p.done,
+          doneKind,
+          meta: metaByKey.get(key) ?? null,
+        };
+        const i = ts.findIndex((x) => x.id === key);
+        if (i >= 0) {
+          const next = ts.slice();
+          next[i] = entry;
+          return next;
+        }
+        return [...ts, entry];
+      });
+      // 结束态行延时自动清除：完成 1.5s（同旧行为），失败/已取消停留 4s；
+      // 匿名槽位（无 id）一并复位，让下一个同类任务重新配对元数据
+      if (p.done && !doneTimers.has(key)) {
+        const ms = doneKind === "done" ? 1500 : 4000;
+        doneTimers.set(
+          key,
+          setTimeout(() => {
+            doneTimers.delete(key);
+            acc.delete(key);
+            metaByKey.delete(key);
+            setTasks((ts) => ts.filter((x) => x.id !== key));
+            // 传输期间被挂起的同步比对在最后一行清除时统一补一轮（比对管线见 syncKick 依赖）
+            if (!tasksRef.current.some((x) => x.id !== key && !x.done)) {
+              setSyncKick((k) => k + 1);
+            }
+          }, ms),
+        );
       }
     });
     return () => {
       disposed = true;
-      if (doneTimer) clearTimeout(doneTimer);
+      doneTimers.forEach((timer) => clearTimeout(timer));
       un.then((f) => f());
     };
   }, []);
@@ -1245,6 +1348,9 @@ useEffect(() => {
     | { mode: "file"; dir: string; file: string }
     | null
   >(null);
+  // 压缩包查看插件（内置 "archive"）：zip 双击/右键 → 浏览窗口（大）/ 预览栏内嵌（小）
+  const pluginArchive = plugins?.find((p) => p.id === "archive")?.enabled ?? true;
+  const [zipBrowseReq, setZipBrowseReq] = useState<ZipBrowseRequest | null>(null);
 
   /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
    *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
@@ -1651,9 +1757,13 @@ useEffect(() => {
     async (path: string): Promise<string> => {
       if (!isRemoteSchemePath(path)) return path;
       showError(t("正在下载远程文件…"));
-      if (path.startsWith("sftp://")) return sftpDownload(path);
+      if (path.startsWith("sftp://")) {
+        registerTaskMeta("download", basename(path), t("临时目录"));
+        return sftpDownload(path);
+      }
       // http(s)：经设置页配置的临时目录中转（sftp 的目录由 api 层内部传入）
       const { path: dir } = await remoteTempInfo();
+      registerTaskMeta("download", basename(path), t("临时目录"));
       return httpDownloadTo(dir, path);
     },
     [showError],
@@ -1939,7 +2049,10 @@ useEffect(() => {
           const landed = body.data ?? [];
           try {
             // 远端重名覆盖（FXF_TRUNC），与桌面拖拽/粘贴同一命令同语义
-            for (const p of landed) await sftpUpload(p, dir, basename(p));
+            for (const p of landed) {
+              registerTaskMeta("upload", basename(p), basename(dir));
+              await sftpUpload(p, dir, basename(p));
+            }
             refreshPane(pane.id);
           } finally {
             if (landed.length > 0) {
@@ -3115,9 +3228,29 @@ useEffect(() => {
           .catch(() => openFileExternal(entry.path));
         return;
       }
+      // v0.54 压缩包查看插件：zip 双击应用内浏览——小（≤16MB）内嵌预览栏（只读）、
+      // 大开浏览窗口；其余压缩格式（tar 系 / rar / 7z）与插件停用时维持系统关联打开
+      if (pluginArchive && entry.extension?.toLowerCase() === "zip") {
+        if (entry.size <= ARCHIVE_INLINE_MAX_BYTES) {
+          // 预览栏内容跟随焦点窗格主选中：把该 zip 设为选中并拉出预览栏
+          setTabs((ts) =>
+            ts.map((t) => {
+              const pane = t.panes[paneId];
+              if (!pane) return t;
+              return { ...t, panes: { ...t.panes, [paneId]: { ...pane, selection: [entry.path] } } };
+            }),
+          );
+          if (!previewPrefs.enabled || !previewPrefs.expanded) {
+            updatePreviewPrefs({ enabled: true, expanded: true });
+          }
+          return;
+        }
+        setZipBrowseReq({ path: entry.path });
+        return;
+      }
       openFileExternal(entry.path);
     },
-    [openFileExternal],
+    [openFileExternal, pluginArchive, previewPrefs.enabled, previewPrefs.expanded, updatePreviewPrefs],
   );
 
   const copyPath = useCallback((path: string) => {
@@ -3262,13 +3395,20 @@ useEffect(() => {
         if (!decision) return null;
         plan = decision;
       }
+      // 任务面板行标题：登记「复制/移动 {src} 到 {dest}」展示名（任务 id 只随事件帧
+      // 下发，面板侧按 phase+首帧 FIFO 配对，见 pendingTaskMetaRef）
+      const srcName =
+        execPaths.length === 1
+          ? basename(execPaths[0])
+          : t("{name} 等 {n} 项", { name: basename(execPaths[0]), n: execPaths.length });
+      registerTaskMeta(op, srcName, basename(dest));
       if (op === "move") {
         return { moved: await moveEntriesPlan(execPaths, dest, plan) };
       }
       if (execPaths.length === 0) return { created: [] };
       return { created: await copyEntriesPlan(execPaths, dest, plan) };
     },
-    [promptConflicts, appConfirmChoice],
+    [promptConflicts, appConfirmChoice, registerTaskMeta],
   );
 
   /** 删除文件夹确认弹窗 */
@@ -3566,7 +3706,7 @@ useEffect(() => {
     if (!syncPanes) return;
     // 传输（上传/下载/复制/移动/压缩）进行中挂起比对：拖拽上传后的窗格刷新
     // 不再让面板反复闪「比对中…」，传输结束（syncKick）后统一比对一轮
-    if (transferRef.current) return;
+    if (transferActiveRef.current) return;
     const { leftDir, rightDir } = syncPanes.alignment;
     const level = maxDiffLevelFor(leftDir, rightDir);
     const caseSensitive = loadDiffCaseSensitive();
@@ -4241,6 +4381,8 @@ useEffect(() => {
           }
           const finalName = (src: string) => renameBySrc[src] ?? basename(src);
           for (const src of localSrcs) {
+            // 任务面板行标题（逐文件一个任务 id；NFS 后端不发传输帧，登记不消费也无副作用）
+            if (destIsSftp) registerTaskMeta("upload", finalName(src), basename(dest));
             await (destIsSftp
               ? sftpUpload(src, dest, finalName(src))
               : nfsUpload(src, dest, basename(src)));
@@ -4278,6 +4420,7 @@ useEffect(() => {
         }
         // 目标本地
         for (const src of sftpSrcs) {
+          registerTaskMeta("download", basename(src), basename(dest));
           const local = await sftpDownloadTo(dest, src);
           if (local) pasted.push(local);
         }
@@ -4406,6 +4549,7 @@ useEffect(() => {
         // HTTP → 本地：下载
         if (srcIsHttp) {
           for (const p of paths) {
+            registerTaskMeta("download", basename(p), basename(dest));
             await httpDownloadTo(dest, p);
           }
           refreshPanes(refreshIds);
@@ -4475,6 +4619,7 @@ useEffect(() => {
             overwrite = true;
           }
           for (const p of paths) {
+            if (isSftpPath(p)) registerTaskMeta("download", basename(p), basename(dest));
             await (isSftpPath(p)
               ? sftpDownloadTo(dest, p, overwrite)
               : nfsDownloadTo(dest, p, overwrite));
@@ -4500,6 +4645,7 @@ useEffect(() => {
             if (!ok) return;
           }
           for (const p of paths) {
+            if (destIsSftp) registerTaskMeta("upload", basename(p), basename(dest));
             await (destIsSftp
               ? sftpUpload(p, dest, basename(p))
               : nfsUpload(p, dest, basename(p)));
@@ -5760,6 +5906,13 @@ useEffect(() => {
       const pane = tabs.find((t) => t.panes[paneId])?.panes[paneId];
       if (!pane || paths.length === 0) return;
       try {
+        registerTaskMeta(
+          "compress",
+          paths.length === 1
+            ? basename(paths[0])
+            : t("{name} 等 {n} 项", { name: basename(paths[0]), n: paths.length }),
+          "",
+        );
         const out = await compressItems(paths, pane.path, format);
         refreshPane(paneId);
         showError(t("已生成 {name}", { name: basename(out) }));
@@ -5798,6 +5951,7 @@ useEffect(() => {
       }
       for (const a of archives) {
         // v0.52 覆盖确认重试环：撞名（EXTRACT_CONFLICT）→ 确认后带 overwrite 重解
+        registerTaskMeta("extract", basename(a.name), basename(targetDir));
         let overwrite = false;
         for (;;) {
           try {
@@ -5945,7 +6099,8 @@ useEffect(() => {
     },
     toggleTheme: () => toggleTheme(),
     openSettings: () => setSettingsOpen(true),
-    openHelp: () => setSettingsOpen(true),
+    // v0.54 F1 打开独立快捷键一览（再按 F1/Esc 关闭）；改键仍在设置 → 快捷键
+    openHelp: () => setShortcutsHelpOpen((v) => !v),
     toggleSyncResults: () => {
       if (!syncLinkRef.current) {
         showError(t("未开启同步比对（命令面板或右上 ⋮ 菜单 → 工具 可开启）"));
@@ -6033,6 +6188,7 @@ useEffect(() => {
   const modalActive =
     searchOpen ||
     settingsOpen ||
+    shortcutsHelpOpen ||
     paletteOpen ||
     favoritesOpen ||
     shareDialogOpen ||
@@ -6123,6 +6279,34 @@ useEffect(() => {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  /** v0.54 压缩包查看：预览栏 archive 卡 / 浏览窗口共用的应用侧能力装配。
+   *  非 zip / 插件停用 → undefined（PreviewBody 回退信息卡） */
+  const makeArchiveUi = useCallback(
+    (entry: FileEntry | null): ArchiveUiProps | undefined => {
+      if (!pluginArchive || !entry || entry.extension?.toLowerCase() !== "zip") return undefined;
+      // zip_list 走本地文件系统打开压缩包：远程 zip（sftp/http/nfs）不接入，回退信息卡
+      if (isSftpPath(entry.path) || isNfsPath(entry.path) || isHttpPath(entry.path)) return undefined;
+      return {
+        big: entry.size > ARCHIVE_INLINE_MAX_BYTES,
+        onOpenBrowse: () => setZipBrowseReq({ path: entry.path }),
+        onConfirm: (r) => appConfirm(r),
+        onError: showError,
+        onNotify: (msg) => flashClipboardTip(msg, 1400),
+        onPickFiles: async () => {
+          const picked = await webDialogOpen({ title: t("选择要添加的文件"), multiple: true });
+          if (!picked) return null;
+          return Array.isArray(picked) ? picked : [picked];
+        },
+        onRefreshTarget: () => {
+          const p = activePane;
+          if (p) refreshPane(p.id);
+        },
+        targetDir: activePane?.path ?? "",
+      };
+    },
+    [pluginArchive, appConfirm, showError, flashClipboardTip, refreshPane, activePane, t],
+  );
 
   // SplitView handlers — useMemo 稳定引用：依赖全部是 useCallback 函数与低频状态，
   // 传输进度等高频状态更新不重建本对象，配合 PaneView 的 React.memo 阻断全树重渲染。
@@ -6228,6 +6412,27 @@ useEffect(() => {
     menuCfg,
     onProperties: (list) => setPropertiesEntries(list),
     onCheckLock: (paths) => setLockInfo({ paths }),
+    // v0.54 压缩包查看：右键「查看内容」→ 小 zip 内嵌预览栏 / 大 zip 浏览窗口
+    // （双击已走 openEntry 同语义分支；插件停用时 onBrowseArchive 缺省，菜单项不显示）
+    onBrowseArchive: pluginArchive
+      ? (paneId, entry) => {
+          if (entry.size <= ARCHIVE_INLINE_MAX_BYTES) {
+            // 预览栏内容跟随焦点窗格主选中：右键目标未必在选中态，先聚焦
+            setTabs((ts) =>
+              ts.map((tab) => {
+                const pane = tab.panes[paneId];
+                if (!pane) return tab;
+                return { ...tab, panes: { ...tab.panes, [paneId]: { ...pane, selection: [entry.path] } } };
+              }),
+            );
+            if (!previewPrefs.enabled || !previewPrefs.expanded) {
+              updatePreviewPrefs({ enabled: true, expanded: true });
+            }
+          } else {
+            setZipBrowseReq({ path: entry.path });
+          }
+        }
+      : undefined,
     onPropertiesDir: (dir) => {
       // 空白处右键：统计当前目录本身（不受地址栏选中路径影响）
       void statEntry(dir)
@@ -6250,6 +6455,8 @@ useEffect(() => {
     vscodeOk,
     gitTools,
     plugins,
+    previewPrefs,
+    updatePreviewPrefs,
     undoStack.length,
     redoStack.length,
     // 函数依赖（均为 useCallback 稳定引用）
@@ -6499,6 +6706,7 @@ useEffect(() => {
             onExportServers={() => void sftp.exportServers()}
             onImportServers={() => void sftp.importServers()}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenHelp={() => setShortcutsHelpOpen(true)}
             onCheckUpdate={() => void checkUpdate(false)}
             onOpenRepo={openRepo}
             onOpenDocs={openDocs}
@@ -6674,6 +6882,7 @@ useEffect(() => {
           onWidthChange={(w) => updatePreviewPrefs({ width: w })}
           onBrowse={() => actionsRef.current.toggleBrowse?.()}
           onOpenExternal={openFileExternal}
+          archiveUi={makeArchiveUi(selInEntries ? previewEntry : treePreviewEntry)}
         />
 
         {/* v0.39 主题调色盘：同款右侧滑门，z-50 压过预览栏；背后真实界面即实时预览 */}
@@ -6726,6 +6935,29 @@ useEffect(() => {
         />
       )}
 
+      {/* v0.54 任务面板：左下角浮动卡片，取代状态栏单槽传输指示 */}
+      {tasks.length > 0 && (
+        <TaskPanel
+          tasks={tasks}
+          onCancel={(task) => {
+            // v0.23 SFTP 递归传输的 id 带 sftp: 前缀走通用取消；
+            // 无前缀的 download 是 HTTP 下载（id = url，走专用断点续传取消）
+            if (task.id.startsWith("sftp:") || task.phase !== "download") {
+              void cancelTransfer(task.id).catch(() => {});
+            } else {
+              void cancelHttpDownload(task.id);
+            }
+          }}
+          onClose={(task) => {
+            setTasks((ts) => ts.filter((x) => x.id !== task.id));
+            // 手动关掉最后一行时同步补比对（与自动清除路径一致）
+            if (!tasksRef.current.some((x) => x.id !== task.id && !x.done)) {
+              setSyncKick((k) => k + 1);
+            }
+          }}
+        />
+      )}
+
       <StatusBar
         path={activePane?.path ?? ""}
         total={activePane?.entries.length ?? 0}
@@ -6734,16 +6966,6 @@ useEffect(() => {
         showHidden={showHidden}
         error={activePane?.error ?? null}
         notice={notice}
-        transfer={transfer}
-        onCancelTransfer={(id, phase) => {
-          // v0.23 SFTP 递归传输的 id 带 sftp: 前缀走通用取消；
-          // 无前缀的 download 是 HTTP 下载（id = url，走专用断点续传取消）
-          if (id.startsWith("sftp:") || phase !== "download") {
-            void cancelTransfer(id).catch(() => {});
-          } else {
-            void cancelHttpDownload(id);
-          }
-        }}
         onSharePanel={() => setSharePanelOpen(true)}
         syncDiff={
           syncLink && syncPanes
@@ -6893,6 +7115,13 @@ useEffect(() => {
         onRun={(id) => actionsRef.current[id]?.()}
       />
 
+      {/* v0.54 快捷键一览：F1 / ⋮ 菜单打开，与命令面板、设置键位区同源（ACTIONS） */}
+      <ShortcutsHelp
+        open={shortcutsHelpOpen}
+        onOpenChange={setShortcutsHelpOpen}
+        keymapVersion={keymapVer}
+      />
+
       {/* 标签收藏夹面板：数据与增删改查逻辑在本组件，面板只受控展示 */}
       <FavoritesPalette
         open={favoritesOpen}
@@ -6979,6 +7208,7 @@ useEffect(() => {
         onSubmit={async (password) => {
           if (!extractPw) return;
           try {
+            registerTaskMeta("extract", basename(extractPw.archivePath), basename(extractPw.targetDir));
             const out = await extractArchive(extractPw.archivePath, extractPw.targetDir, "smart", password);
             refreshPane(extractPw.paneId);
             showError(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }));
@@ -7120,6 +7350,32 @@ useEffect(() => {
       )}
 
       {/* v0.54 Git 集成：日志面板 / 提交面板 / 提交选择器（读操作入面板，diff 复用 TextDiffDialog） */}
+      {/* v0.54 压缩包查看窗口（大 zip / 预览栏「窗口」入口共用） */}
+      {zipBrowseReq && (
+        <ZipBrowseDialog
+          req={zipBrowseReq}
+          onClose={() => setZipBrowseReq(null)}
+          ui={{
+            targetDir: activePane?.path ?? "",
+            onConfirm: (r) => appConfirm(r),
+            onError: showError,
+            onNotify: (msg) => flashClipboardTip(msg, 1400),
+            onPickFiles: async () => {
+              const picked = await webDialogOpen({
+                title: t("选择要添加的文件"),
+                multiple: true,
+              });
+              if (!picked) return null;
+              return Array.isArray(picked) ? picked : [picked];
+            },
+            onRefreshTarget: () => {
+              const p = activePane;
+              if (p) refreshPane(p.id);
+            },
+          }}
+        />
+      )}
+
       {gitLogReq && (
         <GitLogDialog
           key={`${gitLogReq.dir}:${gitLogReq.file ?? ""}`}
@@ -7176,7 +7432,8 @@ useEffect(() => {
           error 变体 = 传输/覆盖失败（红系同造型、停留更久）。
           宽度贴合内容：短文案不撑开（v0.53 卡片化一度写死 min-w-56，「已复制」右侧大片留白），
           长文案在本浮层共用的入口里确实存在（收藏 / 版本 / 传输失败提示），到 max-w 折行。
-          配色取主题 token、边缘阴影见 index.css [data-toast-card]。
+          v0.54 去边框（此前 info 蓝边 border-primary/25 / error 红边）：柔和的
+          贴边阴影见 index.css [data-toast-card]，配色取主题 token。
           data-toast/data-variant/文本内容为 e2e 断言依赖，保持不变 */}
       {clipboardTip && (
         <div
@@ -7188,10 +7445,10 @@ useEffect(() => {
           <div
             data-toast-card=""
             className={cn(
-              "flex max-w-[min(70vw,36rem)] gap-3 rounded-xl border px-5 py-3.5 text-sm font-medium backdrop-blur-md",
+              "flex max-w-[min(70vw,36rem)] gap-3 rounded-xl px-5 py-3.5 text-sm font-medium backdrop-blur-md",
               clipboardTip.variant === "error"
-                ? "items-start border-destructive/30 bg-destructive/10 text-destructive"
-                : "items-center border-primary/25 bg-background/95 text-foreground",
+                ? "items-start bg-destructive/10 text-destructive"
+                : "items-center bg-background/95 text-foreground",
             )}
           >
             {clipboardTip.variant === "error" ? (

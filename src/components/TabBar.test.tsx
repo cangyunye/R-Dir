@@ -227,3 +227,26 @@ describe("TabBar", () => {
     expect(container.querySelector("[data-tabs-list-panel]")).toBeTruthy();
   });
 });
+
+describe("TabBar 新建标签页按钮（v0.54 贴标签尾部）", () => {
+  it("点击 + 按钮触发 onNew", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByTitle("新建标签页"));
+    expect(props.onNew).toHaveBeenCalled();
+  });
+
+  it("按钮位于最后一个标签之后（浏览器式位置，DOM 顺序断言）", () => {
+    const { container } = setup();
+    const wrapper = container.querySelector('[data-tauri-drag-region].flex-1')!;
+    const children = Array.from(wrapper.children);
+    let lastTab = -1;
+    children.forEach((el, i) => {
+      if (el.hasAttribute("data-tab-idx")) lastTab = i;
+    });
+    expect(lastTab).toBeGreaterThanOrEqual(0);
+    // 最后一个标签之后紧跟 + 按钮，且 + 是容器里最后一个元素
+    expect(children[children.length - 1].hasAttribute("title")).toBe(true);
+    expect((children[children.length - 1] as HTMLElement).title).toBe("新建标签页");
+    expect(children[lastTab + 1]).toBe(children[children.length - 1]);
+  });
+});

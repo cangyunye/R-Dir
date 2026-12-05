@@ -29,6 +29,8 @@ export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe";
 export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
 /** 文本预览字符上限：超过后提示过大，不渲染 */
 export const PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+/** 压缩包查看（v0.54）：小 zip 内嵌预览栏，超过开浏览窗口的体积分界 */
+export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
 
 /** filekind 未归入 text/code、但按文本读才有意义的扩展名（小写、不带点）。
  *  csv/tsv 在 filekind 里是 sheet（图标用），预览按原文比 QuickLook 缩略图更有用。 */

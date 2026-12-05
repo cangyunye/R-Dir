@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PreviewBody } from "./PreviewBody";
 import { probeLocalFile } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
@@ -8,6 +8,13 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   probeLocalFile: vi.fn(),
   previewData: vi.fn().mockResolvedValue(null),
+  // v0.54 压缩包查看：ArchiveInline 列目录桩
+  zipList: vi.fn().mockResolvedValue({
+    entries: [],
+    totalFiles: 0,
+    totalBytes: 0,
+    encrypted: false,
+  }),
   // 探测判文本后 TextView 还会走 readTextFile 读内容（jsdom 下原实现必然 reject）
   readTextFile: vi.fn().mockResolvedValue({
     path: "",
@@ -115,5 +122,53 @@ describe("PreviewBody 未知类型试探（v0.42 text-probe → TextProbe 探测
     render(<PreviewBody entry={entry("/mock/home/p-huge", { size: 9 * 1024 * 1024 })} />);
     const card = await screen.findByTestId("preview-info");
     expect(card.textContent).toContain("此类型暂不支持预览");
+  });
+});
+
+describe("PreviewBody 压缩包查看（v0.54 archive 分支）", () => {
+  const archiveUi = {
+    big: false,
+    onOpenBrowse: vi.fn(),
+    onConfirm: vi.fn().mockResolvedValue(true),
+    onError: vi.fn(),
+    onNotify: vi.fn(),
+    onPickFiles: vi.fn().mockResolvedValue(null),
+    onRefreshTarget: vi.fn(),
+    targetDir: "/mock/home",
+  };
+
+  it("zip + 插件开启 → 小体积内嵌只读浏览器（不渲染信息卡）", async () => {
+    render(<PreviewBody entry={entry("/mock/home/small.zip")} archiveUi={archiveUi} />);
+    await waitFor(() => expect(document.querySelector('[data-archive-inline=""]')).toBeTruthy());
+    expect(screen.queryByTestId("preview-info")).toBeNull();
+    expect(screen.getByText("全部解压")).toBeTruthy();
+  });
+
+  it("zip 超 16MB → 紧凑信息 + 「打开浏览窗口」按钮回调", async () => {
+    render(
+      <PreviewBody
+        entry={entry("/mock/home/big.zip", { size: 20 * 1024 * 1024 })}
+        archiveUi={archiveUi}
+      />,
+    );
+    const btn = (await waitFor(() => {
+      const el = document.querySelector('[data-archive-open-browse=""]');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    })) as unknown as HTMLElement;
+    fireEvent.click(btn);
+    expect(archiveUi.onOpenBrowse).toHaveBeenCalled();
+    expect(screen.queryByTestId("preview-info")).toBeNull();
+  });
+
+  it("tar.gz（未接入）+ 插件开启 → 仍走信息卡", () => {
+    render(
+      <PreviewBody
+        entry={entry("/mock/home/a.tar.gz", { extension: "gz" })}
+        archiveUi={archiveUi}
+      />,
+    );
+    expect(screen.getByTestId("preview-info")).toBeTruthy();
+    expect(document.querySelector('[data-archive-inline=""]')).toBeNull();
   });
 });

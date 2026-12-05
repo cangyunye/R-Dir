@@ -358,6 +358,8 @@ export interface EntryMenuProps {
   onCompress: (paths: string[], format: "zip" | "tar" | "tgz") => void;
   /** v0.32 解压压缩包：here=智能落点 / folder=归档名文件夹 / choose=自选目录 */
   onExtract: (paths: string[], mode: "here" | "folder" | "choose") => void;
+  /** v0.54 压缩包查看：zip「查看内容」（应用内窗口化浏览；插件停用时缺省不显示） */
+  onBrowseArchive?: (entry: FileEntry) => void;
   /** v0.46 快捷链接组：创建快捷方式（toDesktop=false 同级） / 发送到桌面 */
   onCreateShortcuts: (paths: string[], toDesktop: boolean) => void;
   onCopy: (paths: string[]) => void;
@@ -423,6 +425,7 @@ export function EntryContextMenuContent({
   onShareDir,
   onCompress,
   onExtract,
+  onBrowseArchive,
   onCreateShortcuts,
   onCopy,
   onCut,
@@ -621,6 +624,12 @@ export function EntryContextMenuContent({
             <FileArchive className="mr-2 h-4 w-4" /> {t("tgz（tar + gzip）")}
           </ContextMenuItem>
         </MenuGroup>
+      )}
+      {onBrowseArchive && !entry.is_dir && entry.extension?.toLowerCase() === "zip" && show("extract") && (
+        // v0.54 压缩包查看：zip 应用内窗口化浏览（双击同语义；tar 系 / rar / 7z 不显示）
+        <ContextMenuItem onClick={() => onBrowseArchive(entry)}>
+          <FileArchive className="mr-2 h-4 w-4" /> {t("查看内容")}
+        </ContextMenuItem>
       )}
       {!entry.is_dir && isArchiveExt(entry.extension) && show("extract") && (
         // v0.32 解压折叠组（仅压缩包文件）：智能落点 / 归档名文件夹 / 自选目录

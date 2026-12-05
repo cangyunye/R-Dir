@@ -158,6 +158,7 @@ export function FileList({
   menuCfg,
   onProperties,
   onCheckLock,
+  onBrowseArchive,
   onPropertiesDir,
   onDiff,
   onSyncDiff,
@@ -276,6 +277,8 @@ export function FileList({
   onProperties: (entries: FileEntry[]) => void;
   /** feat/file-lock 右键「查看占用」（App 弹 LockInfoDialog；不传则菜单不显示该项） */
   onCheckLock?: (paths: string[]) => void;
+  /** v0.54 压缩包查看：右键「查看内容」（插件停用时缺省不显示） */
+  onBrowseArchive?: (entry: FileEntry) => void;
   /** v0.17 空白处右键「属性（当前目录）」：统计 currentDir，与选中项无关 */
   onPropertiesDir: (dir: string) => void;
   /** v0.18 空白处右键「与另一窗格差异比对…」 */
@@ -1257,6 +1260,7 @@ export function FileList({
                 onShareDir={onShareDir}
                 onCompress={onCompress}
                 onExtract={onExtract}
+                onBrowseArchive={onBrowseArchive}
                 onCreateShortcuts={onCreateShortcuts}
                 menuCfg={menuCfg}
                 onCopy={onCopy}

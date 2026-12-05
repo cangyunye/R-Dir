@@ -54,6 +54,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       // 独立顶层目录，不动家目录（smoke 用例固定断言家目录 6 项）
       "/mock/archives": [
         { name: "sample.zip", size: 8192 },
+        { name: "big.zip", size: 20 * 1024 * 1024 },
         { name: "backup.tar.gz", size: 4096 },
         { name: "legacy.7z", size: 2048 },
         { name: "bare.xz", size: 1024 },
@@ -405,6 +406,7 @@ export async function installTauriMock(page: Page): Promise<void> {
           targetDir: String(a.targetDir ?? ""),
           mode: a.mode == null ? undefined : String(a.mode),
           password: (a.password as string | null) ?? null,
+          only: (a.only as string[] | null) ?? null,
         };
         extractCalls.push(call);
         const w = (
@@ -417,6 +419,48 @@ export async function installTauriMock(page: Page): Promise<void> {
         if (typeof scripted === "string") throw scripted;
         const stem = call.path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "out";
         return { dest: `${call.targetDir}/${stem}`, files: 3, skipped: 1, bytes: 12345 };
+      },
+      // v0.54 压缩包查看插件：zip 不落地浏览（JS 虚拟清单，真实解码由 Rust 单测覆盖）
+      zip_list: (a) => {
+        const dir = String(a.dir ?? "");
+        if (dir === "docs") {
+          return {
+            entries: [{ name: "readme.txt", isDir: false, size: 7, files: 0, modified: null, index: 2, encrypted: false }],
+            totalFiles: 3,
+            totalBytes: 100,
+            encrypted: false,
+          };
+        }
+        return {
+          entries: [
+            { name: "docs", isDir: true, size: 100, files: 2, modified: null, index: 0, encrypted: false },
+            { name: "a.txt", isDir: false, size: 9, files: 0, modified: null, index: 1, encrypted: false },
+          ],
+          totalFiles: 3,
+          totalBytes: 100,
+          encrypted: false,
+        };
+      },
+      zip_read_file: () => ({
+        base64: "aGVsbG8gemlw", // "hello zip"
+        size: 9,
+        truncated: false,
+      }),
+      zip_delete_entries: (a) => {
+        const names = (a.names as string[]) ?? [];
+        zipEdits.push({ op: "delete", path: String(a.path ?? ""), names });
+        return { removed: names.length };
+      },
+      zip_add_files: (a) => {
+        const paths = (a.paths as string[]) ?? [];
+        zipEdits.push({
+          op: "add",
+          path: String(a.path ?? ""),
+          destDir: String(a.destDir ?? ""),
+          names: paths,
+          overwrite: (a.overwrite as boolean) ?? false,
+        });
+        return { added: paths.length, conflicts: [] };
       },
       // 回收站删除：直接从虚拟 FS 移除（删除确认弹窗回归用）
       delete_entries: (a) => {
@@ -769,6 +813,7 @@ export async function installTauriMock(page: Page): Promise<void> {
           { id: "terminal", name: "终端", description: "", protocols: [], operations: ["open_terminal"] },
           { id: "cmdrun", name: "地址栏命令", description: "", protocols: [], operations: ["run"] },
           { id: "git", name: "Git 集成", description: "", protocols: [], operations: ["status", "branch"] },
+          { id: "archive", name: "压缩包查看", description: "", protocols: [], operations: ["list", "read", "extract", "edit"] },
           { id: "index-search", name: "全盘索引搜索", description: "", protocols: [], operations: ["search"] },
         ].map((p) => ({
           ...p,
@@ -1317,9 +1362,12 @@ export async function installTauriMock(page: Page): Promise<void> {
     /** v0.34.1 move_entries_plan / compress_items 调用记录（Alt=移动、压缩回归用） */
     const movePlans: { paths: string[]; dest: string }[] = [];
     const compressCalls: { paths: string[]; targetDir: string; format: string }[] = [];
+    /** v0.54 zip 编辑命令调用记录（压缩包查看回归用） */
+    const zipEdits: { op: string; path: string; names: string[]; destDir?: string; overwrite?: boolean }[] = [];
     /** extract_archive 调用记录（v0.32 解压回归用） */
     const extractCalls: {
       path: string;
+      only?: string[] | null;
       targetDir: string;
       mode?: string;
       password: string | null;
@@ -1327,14 +1375,26 @@ export async function installTauriMock(page: Page): Promise<void> {
     /** v0.46 create_shortcuts 调用记录（快捷链接组回归用） */
     const shortcutCalls: { paths: string[]; toDesktop: boolean }[] = [];
 
+    /** v0.54 事件注册表：事件名 → handler id 集（真实 Tauri 按名过滤，桥按名投递） */
+    const eventHandlers = new Map<string, Set<number>>();
     const internals = {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         if (cmd === "plugin:event|listen") {
+          // v0.54：不再把 transformCallback 已存好的真 handler 覆盖成 noop——
+          // 保留原回调，测试可经 __RDIR_E2E_EMIT__ 按事件名向前端投递后端事件
           const id = Number(args.handler);
-          callbacks.set(id, () => undefined);
+          const name = String(args.event);
+          const set = eventHandlers.get(name) ?? new Set<number>();
+          set.add(id);
+          eventHandlers.set(name, set);
           return id;
         }
-        if (cmd === "plugin:event|unlisten" || cmd === "plugin:event|emit") return null;
+        if (cmd === "plugin:event|unlisten") {
+          const ids = eventHandlers.get(String(args.event));
+          if (ids) ids.delete(Number(args.eventId));
+          return null;
+        }
+        if (cmd === "plugin:event|emit") return null;
         const h = handlers[cmd];
         if (!h) throw new Error(`[e2e mock] 未桩化的命令：${cmd}`);
         // 可注入 IPC 延迟（模拟真实 Tauri 往返耗时）：数字 = 全部命令统一延迟，
@@ -1374,6 +1434,16 @@ export async function installTauriMock(page: Page): Promise<void> {
     (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
       unregisterListener: () => undefined,
     };
+    // v0.54 事件投递桥：用例可直接模拟后端事件（transfer-progress 等）。
+    // 只投递该事件名下注册的 handler，形参即 @tauri-apps/api 的 EventObject 信封
+    (window as unknown as Record<string, unknown>).__RDIR_E2E_EMIT__ = (
+      event: string,
+      payload: unknown,
+    ) => {
+      for (const id of eventHandlers.get(event) ?? []) {
+        callbacks.get(id)?.({ event, id: 0, payload });
+      }
+    };
     // 更新检测（启动静默检查）不走真实网络：GitHub API 一律返回 404，测试保持离线确定
     const origFetch = window.fetch?.bind(window);
     window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -1390,7 +1460,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       }
       return origFetch ? origFetch(input, init) : Promise.reject(new Error("fetch unavailable"));
     }) as typeof window.fetch;
-    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, gitCheckouts, gitOps, servers: SFTP_SERVERS };
+    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, gitCheckouts, gitOps, zipEdits, servers: SFTP_SERVERS };
   });
 }
 

@@ -411,6 +411,8 @@ export const extractArchive = async (
   mode: "smart" | "folder",
   password?: string,
   overwrite?: boolean,
+  /** v0.54 单文件/多选解压：规范化条目名列表（仅 zip；缺省全部） */
+  only?: string[],
 ) => {
   const outcome = await invoke<ExtractOutcome>("extract_archive", {
     path,
@@ -418,10 +420,71 @@ export const extractArchive = async (
     mode,
     password: password ?? null,
     overwrite: overwrite ?? false,
+    only: only ?? null,
   });
   noteSelfMutatedDirs([targetDir]);
   return outcome;
 };
+
+// ==================== 压缩包查看插件（v0.54；zip 不落地浏览） ====================
+
+/** zip 条目行（目录行由后端聚合子树字节/文件数；index 供读单条目/解压选中定位） */
+export interface ZipEntry {
+  name: string;
+  isDir: boolean;
+  /** 文件 = 自身解压后大小；目录 = 子树合计 */
+  size: number;
+  /** 目录 = 子树文件数（文件恒 0） */
+  files: number;
+  modified: number | null;
+  index: number;
+  encrypted: boolean;
+}
+
+export interface ZipListing {
+  entries: ZipEntry[];
+  totalFiles: number;
+  totalBytes: number;
+  encrypted: boolean;
+}
+
+export interface ZipFileContent {
+  base64: string;
+  size: number;
+  truncated: boolean;
+}
+
+/** 列压缩包内目录（dir="" = 根；dir="a/b"；AES 加密包需密码 → NEED_PASSWORD 契约） */
+export const zipList = (path: string, dir: string, password?: string) =>
+  invoke<ZipListing>("zip_list", { path, dir, password: password ?? null });
+
+/** 读单条目 ≤10MB（base64；超限 ARCHIVE_FILE_TOO_BIG） */
+export const zipReadFile = (path: string, index: number, password?: string) =>
+  invoke<ZipFileContent>("zip_read_file", { path, index, password: password ?? null });
+
+/** 删除压缩包内条目（目录含后代；非 UTF-8 名包 → ARCHIVE_EDIT_UNSUPPORTED） */
+export const zipDeleteEntries = (path: string, names: string[], password?: string) =>
+  invoke<{ removed: number }>("zip_delete_entries", {
+    path,
+    names,
+    password: password ?? null,
+  });
+
+/** 添加本地文件到压缩包内目录：撞名返回 conflicts 交前端确认后带 overwrite 重发 */
+export const zipAddFiles = (
+  path: string,
+  destDir: string,
+  paths: string[],
+  overwrite?: boolean,
+  password?: string,
+) =>
+  invoke<{ added: number; conflicts: string[] }>("zip_add_files", {
+    path,
+    destDir,
+    paths,
+    overwrite: overwrite ?? false,
+    password: password ?? null,
+  });
 
 /**
  * 内容搜索（默认字面量关键词；includeHidden 含 `.` 开头项，useRegex 按正则解析；

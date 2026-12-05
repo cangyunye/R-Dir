@@ -90,7 +90,7 @@ fn archive_kind(file_name: &str) -> Option<ArchiveKind> {
 /// 归档内文件名解码：合法 UTF-8 直接用；否则按 GBK → Big5 → Shift_JIS 探测
 /// （无 UTF-8 标志位的 zip / 老 tar 常见 Windows 本地编码；简中用户 GBK 最常见故最前）；
 /// 全部失败按 Latin-1 兜底（cp437 近似，保证文件名非空可展示）。
-fn decode_archive_name(raw: &[u8]) -> String {
+pub(crate) fn decode_archive_name(raw: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(raw) {
         return s.to_string();
     }
@@ -105,7 +105,7 @@ fn decode_archive_name(raw: &[u8]) -> String {
 }
 
 /// AppleDouble / Finder 元数据：解压时跳过（`__MACOSX/` 整段、任意层级的 `._*` 文件）
-fn is_apple_double(name: &str) -> bool {
+pub(crate) fn is_apple_double(name: &str) -> bool {
     let name = name.trim_start_matches("./");
     if name == "__MACOSX"
         || name.starts_with("__MACOSX/")
@@ -215,7 +215,7 @@ fn cancelled() -> String {
 // ==================== zip（crate） ====================
 
 /// 构造 zip 9 读取选项（密码可空；ZipReadOptions 借用密码切片，显式生命周期）
-fn zip_read_opts<'a>(pw: &'a Option<Vec<u8>>) -> zip::read::ZipReadOptions<'a> {
+pub(crate) fn zip_read_opts<'a>(pw: &'a Option<Vec<u8>>) -> zip::read::ZipReadOptions<'a> {
     let mut o = zip::read::ZipReadOptions::new();
     if let Some(p) = pw {
         o = o.password(Some(p.as_slice()));
@@ -223,7 +223,7 @@ fn zip_read_opts<'a>(pw: &'a Option<Vec<u8>>) -> zip::read::ZipReadOptions<'a> {
     o
 }
 
-fn map_zip_err(e: &zip::result::ZipError, has_pw: bool) -> String {
+pub(crate) fn map_zip_err(e: &zip::result::ZipError, has_pw: bool) -> String {
     let msg = e.to_string();
     if matches!(e, zip::result::ZipError::InvalidPassword)
         || msg.to_lowercase().contains("password")
@@ -237,40 +237,69 @@ fn map_zip_err(e: &zip::result::ZipError, has_pw: bool) -> String {
     format!("无法读取 zip：{msg}")
 }
 
+/// 打开 zip（中央目录解析；加密包无密码能开——按条目读数据时才报密码错）。
+/// v0.54 archive.rs（压缩包查看）复用。
+pub(crate) fn open_zip_archive(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<zip::ZipArchive<std::fs::File>, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("无法打开 zip：{e}"))?;
+    zip::ZipArchive::new(f).map_err(|e| match &e {
+        zip::result::ZipError::InvalidPassword => {
+            if password.is_some() {
+                ERR_WRONG_PASSWORD.into()
+            } else {
+                ERR_NEED_PASSWORD.into()
+            }
+        }
+        _ => format!("无法读取 zip：{e}"),
+    })
+}
+
+/// 归档条目名规范化：去 "./" 前缀与末尾 "/"（archive.rs 列目录/解压过滤共用）
+pub(crate) fn normalize_entry_name(name: &str) -> String {
+    let n = name.trim_start_matches("./");
+    let n = n.strip_suffix('/').unwrap_or(n);
+    n.to_string()
+}
+
 fn extract_zip(
     path: &Path,
     target_dir: &Path,
     mode: &str,
     password: Option<&str>,
+    only: Option<&[String]>,
     overwrite: bool,
     cb: Cb,
     check_cancel: &dyn Fn() -> bool,
 ) -> Result<ExtractOutcome, String> {
-    use zip::result::ZipError;
     let has_pw = password.is_some();
     // zip 9 读取选项：加密条目必须带 password 打开（by_index 不解密）
     let pw_buf: Option<Vec<u8>> = password.map(|p| p.as_bytes().to_vec());
-    let open = || -> Result<zip::ZipArchive<std::fs::File>, String> {
-        let f = std::fs::File::open(path)
-            .map_err(|e| format!("无法打开 zip：{}", e))?;
-        zip::ZipArchive::new(f).map_err(|e| match &e {
-            ZipError::InvalidPassword => {
-                if has_pw { ERR_WRONG_PASSWORD.into() } else { ERR_NEED_PASSWORD.into() }
-            }
-            _ => format!("无法读取 zip：{e}"),
-        })
-    };
+    let only_set: Option<std::collections::BTreeSet<String>> = only
+        .map(|names| names.iter().map(|n| normalize_entry_name(n)).collect());
 
     // 第一遍：只读条目名（中央目录，开销极小），规划落点与总数
-    let mut z = open()?;
+    let mut z = open_zip_archive(path, password)?;
     let mut names = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         let e = z
             .by_index_with_options(i, zip_read_opts(&pw_buf))
             .map_err(|e| map_zip_err(&e, has_pw))?;
-        let name = decode_archive_name(e.name_raw());
+        let name = normalize_entry_name(&decode_archive_name(e.name_raw()));
         if !is_apple_double(&name) {
+            if let Some(set) = &only_set {
+                // 单文件/多选解压：按规范化条目名精确匹配（目录条目也保留，落盘建目录）
+                if !set.contains(name.as_str()) {
+                    continue;
+                }
+            }
             names.push(name);
+        }
+    }
+    if let Some(set) = &only_set {
+        if names.is_empty() {
+            return Err("所选条目不在压缩包内".into());
         }
     }
     let dest = plan_dest(&names, path, target_dir, mode, overwrite)?;
@@ -282,7 +311,7 @@ fn extract_zip(
     cb(CbEv::Plan(total));
 
     // 第二遍：逐条目落盘（解码名 → 滤垃圾 → 防穿越 → 流式写 + 进度）
-    let mut z = open()?;
+    let mut z = open_zip_archive(path, password)?;
     let mut files = 0usize;
     let mut skipped = 0usize;
     let mut bytes_total = 0u64;
@@ -293,10 +322,15 @@ fn extract_zip(
         let mut e = z
             .by_index_with_options(i, zip_read_opts(&pw_buf))
             .map_err(|e| map_zip_err(&e, has_pw))?;
-        let name = decode_archive_name(e.name_raw());
+        let name = normalize_entry_name(&decode_archive_name(e.name_raw()));
         if is_apple_double(&name) {
             skipped += 1;
             continue;
+        }
+        if let Some(set) = &only_set {
+            if !set.contains(name.as_str()) {
+                continue;
+            }
         }
         if e.is_dir() {
             if let Some(rel) = safe_rel_path(&name) {
@@ -663,6 +697,8 @@ pub async fn extract_archive(
     mode: Option<String>,
     password: Option<String>,
     overwrite: Option<bool>,
+    /// v0.54 单文件/多选解压：按规范化条目名过滤（仅 zip；None = 全部）
+    only: Option<Vec<String>>,
 ) -> Result<ExtractOutcome, String> {
     // 注册取消旗标（id 随进度事件下发；phase = extract 无前缀 → 前端 cancel_transfer）
     let id = crate::next_transfer_id();
@@ -675,7 +711,7 @@ pub async fn extract_archive(
     let id_task = id.clone();
     let sink = crate::events::EventSink::from(app);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_extract(&sink, &id_task, &flag, &path, &target_dir, mode.as_deref().unwrap_or("smart"), password.as_deref(), overwrite.unwrap_or(false))
+        run_extract(&sink, &id_task, &flag, &path, &target_dir, mode.as_deref().unwrap_or("smart"), password.as_deref(), overwrite.unwrap_or(false), only.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -692,6 +728,7 @@ pub(crate) fn run_extract(
     mode: &str,
     password: Option<&str>,
     overwrite: bool,
+    only: Option<&[String]>,
 ) -> Result<ExtractOutcome, String> {
     let src = Path::new(path);
     let src_name = src
@@ -757,10 +794,27 @@ pub(crate) fn run_extract(
     let guard = |r: Result<ExtractOutcome, String>| -> Result<ExtractOutcome, String> { r };
 
     let r = match kind {
-        ArchiveKind::Zip => guard(extract_zip(src, target, mode, password, overwrite, cb, &check)),
-        ArchiveKind::Tar(comp) => guard(extract_tar(src, target, mode, comp, overwrite, cb, &check)),
-        ArchiveKind::Single(comp) => guard(extract_single(src, target, comp, cb, &check)),
-        ArchiveKind::SysTar => guard(extract_sys_tar(src, target, mode, overwrite, cb, &check)),
+        ArchiveKind::Zip => {
+            guard(extract_zip(src, target, mode, password, only, overwrite, cb, &check))
+        }
+        ArchiveKind::Tar(comp) => {
+            if only.is_some() {
+                return Err("该格式暂不支持按条目解压（仅 zip 支持）".into());
+            }
+            guard(extract_tar(src, target, mode, comp, overwrite, cb, &check))
+        }
+        ArchiveKind::Single(comp) => {
+            if only.is_some() {
+                return Err("该格式暂不支持按条目解压（仅 zip 支持）".into());
+            }
+            guard(extract_single(src, target, comp, cb, &check))
+        }
+        ArchiveKind::SysTar => {
+            if only.is_some() {
+                return Err("该格式暂不支持按条目解压（仅 zip 支持）".into());
+            }
+            guard(extract_sys_tar(src, target, mode, overwrite, cb, &check))
+        }
     };
     if !r.is_ok() && flag.load(Ordering::Relaxed) {
         return Err(cancelled());
@@ -1033,7 +1087,7 @@ mod tests {
         );
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_zip(&archive, &target, "smart", None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
         assert_eq!(out.files, 2, "{out:?}");
         assert_eq!(out.skipped, 2, "{out:?}");
         // 多顶层 → 文件夹模式，落点为 归档名/
@@ -1064,7 +1118,7 @@ mod tests {
         );
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_zip(&archive, &target, "smart", None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
         // 单顶层目录 proj 且不撞 → 就地解到 target/proj
         assert_eq!(Path::new(&out.dest), &target);
         assert!(target.join("proj/src/main.rs").exists());
@@ -1168,7 +1222,7 @@ mod tests {
         std::fs::write(&archive, b"not a zip").unwrap();
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let err = extract_zip(&archive, &target, "smart", None, false, nocb(), &not_cancelled).unwrap_err();
+        let err = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap_err();
         assert!(err.contains("无法读取 zip"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
