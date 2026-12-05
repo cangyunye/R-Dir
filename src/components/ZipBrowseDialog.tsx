@@ -270,7 +270,7 @@ export function ZipBrowseDialog({
       if (r.conflicts.length > 0) {
         const ok = await ui.onConfirm({
           title: t("压缩包内已有同名条目"),
-          message: t("{names}\n覆盖将替换这些条目；取消则放弃添加。", {
+          message: t("压缩包内已有同名条目：{names}。覆盖将替换这些条目；取消则放弃添加。", {
             names: r.conflicts.join("、"),
           }),
           confirmLabel: t("覆盖添加"),

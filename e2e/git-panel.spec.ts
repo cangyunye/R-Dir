@@ -259,4 +259,34 @@ test.describe("Git 集成面板（v0.54）", () => {
     await expect(diff).toBeVisible();
     await expect(diff).toContainText("Notes.txt");
   });
+
+  test("空白右键 → 拉取仓库：完整输出进 Git 输出窗口（不再塞气泡），可 Esc 关闭", async ({
+    page,
+  }) => {
+    await installTauriMock(page);
+    await withGitRepo(page);
+    await page.goto("/");
+    await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+    // 空白右键 → 展开 Git 组 → 拉取仓库（与既有用例同选择器）
+    const body = page.locator("[data-filelist-body]");
+    const box = (await body.boundingBox())!;
+    await body.click({ button: "right", position: { x: 120, y: box.height - 14 } });
+    const menu = page.locator('[data-slot="context-menu-content"]');
+    await expect(menu).toBeVisible();
+    await menu.getByText("Git", { exact: true }).click();
+    await menu.getByText("拉取仓库").click();
+    // 确认框 → 拉取
+    await page.getByRole("button", { name: "拉取" }).click();
+    // 完整输出进窗口（mock 返回 "Already up to date."）
+    const win = page.locator("[data-git-output]");
+    await expect(win).toBeVisible();
+    await expect(win.locator('[data-testid="git-output-text"]')).toContainText(
+      "Already up to date.",
+    );
+    // 不再发首行气泡
+    await expect(page.locator("[data-toast]")).toHaveCount(0);
+    // Esc 关闭
+    await page.keyboard.press("Escape");
+    await expect(win).toHaveCount(0);
+  });
 });

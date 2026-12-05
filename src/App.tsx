@@ -372,6 +372,7 @@ import { StatusBar } from "@/components/StatusBar";
 import { TaskPanel, type TaskPanelTask } from "@/components/TaskPanel";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
 import { ZipBrowseDialog, type ZipBrowseRequest } from "@/components/ZipBrowseDialog";
+import { GitOutputDialog, type GitOutputRequest } from "@/components/GitOutputDialog";
 import type { ArchiveUiProps } from "@/components/preview/ArchiveInline";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ShareDialog } from "@/components/ShareDialog";
@@ -1360,6 +1361,8 @@ useEffect(() => {
   const [zipBrowseReq, setZipBrowseReq] = useState<ZipBrowseRequest | null>(null);
   /** v0.54.1 任务面板高度：左下角气泡在其上方自适应堆叠（面板行数/折叠变化实时跟随） */
   const [taskPanelH, setTaskPanelH] = useState(0);
+  /** Git 命令输出窗口（pull/push 长输出不再塞气泡，气泡只留短结果） */
+  const [gitOutputReq, setGitOutputReq] = useState<GitOutputRequest | null>(null);
 
   /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
    *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
@@ -1455,10 +1458,8 @@ useEffect(() => {
             });
             if (!ok) return;
             const summary = await gitPull(a.dir);
-            flashClipboardTip(
-              summary.split("\n")[0].slice(0, 120) || t("拉取完成"),
-              2600,
-            );
+            // v0.54 完整输出进 Git 输出窗口（气泡只显示首行 120 字符，长输出憋在一起）
+            setGitOutputReq({ title: t("拉取仓库"), dir: a.dir, summary });
             refreshGitRelatedPanes(a.dir);
           } else if (a.kind === "pushRepo") {
             const ok = await appConfirm({
@@ -1468,10 +1469,7 @@ useEffect(() => {
             });
             if (!ok) return;
             const summary = await gitPush(a.dir);
-            flashClipboardTip(
-              summary.split("\n")[0].slice(0, 120) || t("推送完成"),
-              2600,
-            );
+            setGitOutputReq({ title: t("推送到远端"), dir: a.dir, summary });
             refreshGitRelatedPanes(a.dir);
           } else if (a.kind === "pullFile") {
             const name = nameOf(a.file);
@@ -6212,6 +6210,7 @@ useEffect(() => {
     !!confirmDelete ||
     !!propertiesEntries ||
     !!batchRenameReq ||
+    !!gitOutputReq ||
     sftp.connectOpen ||
     sftp.masterKeyOpen ||
     sftp.importPwOpen ||
@@ -7385,6 +7384,11 @@ useEffect(() => {
             },
           }}
         />
+      )}
+
+      {/* v0.54 Git 命令输出窗口（pull/push 长输出） */}
+      {gitOutputReq && (
+        <GitOutputDialog req={gitOutputReq} onClose={() => setGitOutputReq(null)} />
       )}
 
       {gitLogReq && (
