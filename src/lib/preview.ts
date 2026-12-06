@@ -23,7 +23,7 @@
 import type { FileEntry } from "@/lib/types";
 import { fileKindOf } from "@/lib/filekind";
 
-export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe";
+export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet";
 
 /** 原图字节上限：超过后回退缩略图放大（后端 preview_data 同步把关） */
 export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -31,6 +31,12 @@ export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
 export const PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 /** 压缩包查看（v0.54）：小 zip 内嵌预览栏，超过开浏览窗口的体积分界 */
 export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
+/** 表格预览字节上限：calamine 把工作簿整体读入内存，前端预守卫（后端 100MB 硬上限） */
+export const PREVIEW_SHEET_MAX_BYTES = 50 * 1024 * 1024;
+
+/** v0.55 表格预览扩展名（calamine 支持面；numbers 是 Apple 格式不支持，仍走 doc 卡，
+ *  csv/tsv 在下方 TEXT_PREVIEW_EXTS 按原文预览优先级更高） */
+const SHEET_PREVIEW_EXTS = new Set(["xlsx", "xlsm", "xlsb", "xls", "ods"]);
 
 /** filekind 未归入 text/code、但按文本读才有意义的扩展名（小写、不带点）。
  *  csv/tsv 在 filekind 里是 sheet（图标用），预览按原文比 QuickLook 缩略图更有用。 */
@@ -94,6 +100,8 @@ export function isTextLike(entry: FileEntry): boolean {
 export function previewKindOf(entry: FileEntry): PreviewKind {
   if (entry.is_dir || isRemotePath(entry.path)) return "info";
   if (isTextLike(entry)) return "text";
+  // v0.55 表格预览（calamine 支持的电子表格；csv/tsv 已在上面按原文文本先行命中）
+  if (SHEET_PREVIEW_EXTS.has(entry.extension)) return "sheet";
   switch (fileKindOf(entry)) {
     case "image":
       return "image";

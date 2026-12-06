@@ -21,7 +21,7 @@ import {
   type TagNames,
   type TagScheme,
 } from "@/lib/persist";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { statPaths } from "@/lib/api";
 import { MenuGroup } from "@/components/MenuGroup";
 import { RenameInput } from "@/components/RenameInput";
@@ -251,7 +251,7 @@ export function TagView({
           aria-hidden
           className="absolute left-1 top-1/2 h-0 w-[3px] -translate-y-1/2 rounded-full bg-[var(--tag)] opacity-90 transition-[height] duration-150 group-hover:h-[60%]"
         />
-        <FileIcon entry={entry} size={16} className="shrink-0 text-muted-foreground" />
+        <NativeFileIcon entry={entry} size={16} className="shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-medium text-foreground">
           {isRenaming ? renameInput : displayNameOf(p, isDir)}
         </span>
@@ -284,7 +284,7 @@ export function TagView({
           <TagDots path={p} fileTags={fileTags} tags={tagsProp} tagNames={tagNames} />
         </span>
         <div className="grid h-9 w-9 place-items-center rounded-[11px] bg-[color-mix(in_srgb,var(--tag)_11%,transparent)] transition-colors group-hover:bg-[color-mix(in_srgb,var(--tag)_20%,transparent)]">
-          <FileIcon entry={entry} size={18} className="text-muted-foreground" />
+          <NativeFileIcon entry={entry} size={18} className="text-muted-foreground" />
         </div>
         <div className="mt-2 truncate text-[13px] font-semibold text-foreground">
           {isRenaming ? renameInput : displayNameOf(p, isDir)}

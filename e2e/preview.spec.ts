@@ -346,6 +346,93 @@ test.describe("预览栏（右侧拉门）", () => {
   });
 });
 
+test.describe("表格预览与原生图标（v0.55）", () => {
+  const SHEETS = "/mock/sheets";
+
+  /** 地址栏导航到夹具目录（独立顶层目录，不动家目录 smoke 断言） */
+  async function gotoSheets(page: import("@playwright/test").Page) {
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill(SHEETS);
+    await addr.press("Enter");
+    await expect(page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`)).toBeVisible();
+  }
+
+  test("S1 xlsx 出表格预览：页签/表头/类型渲染/行列徽章；隐藏表半透明", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const sheet = page.getByTestId("preview-sheet");
+    await expect(sheet).toBeVisible();
+    // 页签三个（隐藏表带半透明标记）；首行作表头默认开
+    await expect(page.getByTestId("sheet-tabs")).toContainText("Sheet1");
+    await expect(page.getByTestId("sheet-tabs")).toContainText("废稿");
+    const hiddenTab = page.getByRole("button", { name: /废稿/ });
+    await expect(hiddenTab).toHaveClass(/opacity-50/);
+    // 行列徽章：3 行 × 4 列
+    await expect(page.getByTestId("sheet-dims")).toContainText("3/3 行");
+    await expect(page.getByTestId("sheet-dims")).toContainText("4 列");
+    // 数据行渲染（表头行只出现在 sticky 头）
+    await expect(sheet).toContainText("SO-001");
+    await expect(sheet).toContainText("1234.5");
+    await expect(sheet).toContainText("2026-12-01");
+    await expect(sheet).toContainText("SO-002");
+  });
+
+  test("S2 右键「复制为」折叠组五种格式；CSV 落剪贴板含类型区分（字符串引号/数字裸值/日期 ISO）", async ({
+    page,
+  }) => {
+    await openPreview(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 折叠组展开前子项不在 DOM
+    await page.getByTestId("sheet-grid").click({ button: "right" });
+    await expect(page.getByTestId("sheet-context-menu")).toBeVisible();
+    await page.getByRole("menuitem", { name: "复制为" }).click();
+    for (const fmt of ["CSV", "TSV", "JSON", "YAML"]) {
+      await expect(page.getByRole("menuitem", { name: fmt, exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole("menuitem", { name: "Markdown 表格" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "CSV", exact: true }).click();
+    // 类型区分：字符串双引号、数字/错误裸值、日期 ISO、日期时间空格分隔、布尔 TRUE/FALSE
+    // （Windows 剪贴板会把 \n 规范化为 \r\n，比较前归一回 \n）
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n"),
+      )
+      .toBe(
+        '"订单号","金额","下单日期","已付"\n"SO-001",1234.5,2026-12-01,TRUE\n"SO-002",980,2026-12-03 09:30:00,#REF!',
+      );
+  });
+
+  test("S3 切页签重新取数；关「首行作表头」后首行回到数据流", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 切到汇总表：sheet_read 以另一表名重取
+    await page.getByRole("button", { name: "汇总", exact: true }).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("华东");
+    await expect(page.getByTestId("sheet-dims")).toContainText("2/2 行");
+    // 关表头开关：首行「区域」成为普通数据行（sticky 表头消失）
+    await page.getByRole("checkbox").click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("区域");
+  });
+
+  test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {
+    await gotoSheets(page);
+    // mock 桩只对 docx 给 data URL（真实后端对无关联扩展名同样回 null）
+    await expect(
+      page.locator(`[data-path="${SHEETS}/文档.docx"] img[src^="data:image/png;base64"]`),
+    ).toBeVisible();
+    await expect(
+      page.locator(`[data-path="${SHEETS}/销售数据.xlsx"] img[src^="data:"]`),
+    ).toHaveCount(0);
+  });
+});
+
 test.describe("图文浏览模式", () => {
   test("P6 进入 → 沉浸覆盖 + 缩略图条只含可预览项；←→ 导航选中同步；Esc 退出", async ({
     page,

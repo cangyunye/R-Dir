@@ -41,7 +41,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { RenameInput } from "@/components/RenameInput";
 import { DragGhostCards } from "@/components/DragGhost";
 import { useModalLayer } from "@/hooks/useModalLayer";
@@ -1374,7 +1374,7 @@ export function SearchPanel({
                       >
                         <span className="block w-full px-2.5 py-1">
                           <span className="flex items-center gap-1.5 text-xs">
-                            <FileIcon entry={fe} size={13} className="shrink-0" />
+                            <NativeFileIcon entry={fe} size={13} className="shrink-0" />
                             <span className="truncate font-medium">
                               <Highlight text={h.name} query={query.trim()} />
                             </span>
@@ -1450,7 +1450,7 @@ export function SearchPanel({
                       >
                         <span className="block w-full px-2.5 py-1">
                           <span className="flex items-center gap-1.5 text-xs">
-                            <FileIcon entry={fe} size={13} className="shrink-0" />
+                            <NativeFileIcon entry={fe} size={13} className="shrink-0" />
                             <span className="truncate font-medium">
                               <Highlight text={fe.name} query={query.trim()} />
                             </span>
@@ -1498,7 +1498,7 @@ export function SearchPanel({
                     renaming={renamingForRow(e.path)}
                   >
                     <span className="flex w-full items-center gap-2 px-2.5 py-1.5 text-xs">
-                      <FileIcon entry={e} size={14} className="shrink-0" />
+                      <NativeFileIcon entry={e} size={14} className="shrink-0" />
                       <span className="truncate">{e.name}</span>
                     </span>
                   </ResultRow>
@@ -1572,7 +1572,7 @@ export function SearchPanel({
                     >
                       <span className="block w-full px-2.5 py-1.5">
                         <span className="flex items-center gap-1.5 text-xs">
-                          <FileIcon entry={fe} size={13} className="shrink-0" />
+                          <NativeFileIcon entry={fe} size={13} className="shrink-0" />
                           <span className="truncate font-medium">{m.rel_path}</span>
                           <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">
                             L{m.line_number}

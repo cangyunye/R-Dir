@@ -474,6 +474,28 @@ export function saveMenuConfig(cfg: MenuConfig): void {
   }
 }
 
+// ---- v0.55 文件图标方案：系统原生（按扩展名/exe 按文件取关联应用图标）或内置自绘 ----
+const NATIVE_ICONS_KEY = "rfm.native-icons";
+
+/** 是否使用系统原生文件图标（默认 true；仅未配置时回默认，非法值同样回默认） */
+export function loadNativeIcons(): boolean {
+  try {
+    const raw = localStorage.getItem(NATIVE_ICONS_KEY);
+    if (raw === null) return true;
+    return raw === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function saveNativeIcons(v: boolean): void {
+  try {
+    localStorage.setItem(NATIVE_ICONS_KEY, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
 // ---- v0.47 搜索面板全屏化（仅面板内生效的布局偏好） ----
 const SEARCH_FULLSCREEN_KEY = "rfm.search-fullscreen";
 

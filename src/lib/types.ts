@@ -411,6 +411,34 @@ export type ProbeResult =
   | { kind: "binary" }
   | { kind: "oversized" };
 
+// ---- v0.55 表格预览（sheet_preview；单元格标签对与 sheet-serialize.ts 的 SheetCell 一致） ----
+
+export type { SheetCell } from "./sheet-serialize";
+import type { SheetCell } from "./sheet-serialize";
+
+/** 工作表摘要（sheet_info 阶段零解析,只含表名与隐藏标记） */
+export interface SheetMeta {
+  name: string;
+  hidden: boolean;
+}
+
+export interface SheetInfo {
+  /** xlsx | xls | xlsb | ods */
+  format: string;
+  sheets: SheetMeta[];
+}
+
+/** 行窗读取结果；startRow/startCol 为用区首行/首列（绝对坐标,行号/列字母由此起算） */
+export interface SheetData {
+  startRow: number;
+  startCol: number;
+  totalRows: number;
+  totalCols: number;
+  cells: SheetCell[][];
+  /** 列被 maxCols 截断 */
+  truncated: boolean;
+}
+
 // ---- v0.7 窗口分享 ----
 export interface ShareConnLog {
   ip: string;

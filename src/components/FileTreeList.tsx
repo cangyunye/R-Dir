@@ -16,7 +16,7 @@ import { sortEntries } from "@/lib/entry-sort";
 import { listDir } from "@/lib/api";
 import type { LinkSide } from "@/lib/sync-link";
 import { markColor, markTooltip } from "@/components/SyncDiffPanel";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -945,7 +945,7 @@ export function FileTreeList({
                             ) : (
                               <span className="mr-1 h-4 w-4 shrink-0" />
                             )}
-                            <FileIcon entry={entry} size={16} className="shrink-0" />
+                            <NativeFileIcon entry={entry} size={16} className="shrink-0" />
                             {/* v0.52 标签方案（与详情列表同款）：圆点/竖条在图标后，药丸在文件名后 */}
                             {tagScheme !== "pills" && (
                               <TagMarker path={entry.path} fileTags={fileTags} tags={tagsProp ?? TAG_DEFS} tagNames={tagNames} scheme={tagScheme} />

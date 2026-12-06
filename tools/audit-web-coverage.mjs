@@ -27,6 +27,7 @@ const UNBRIDGED = {
     "allow_exit", "drag_out_files", "query_modifiers",
     "clipboard_read_files", "clipboard_write_files", "clipboard_clear_files",
     "share_create", "share_list", "share_stop", "share_stop_by_dir",
+    "window_toggle_maximize", "kill_process", "probe_file_lock",
   ],
 };
 const EXEMPT = new Set(Object.values(UNBRIDGED).flat());

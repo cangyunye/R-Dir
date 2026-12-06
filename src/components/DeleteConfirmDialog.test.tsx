@@ -6,6 +6,8 @@ import type { FileEntry } from "@/lib/types";
 vi.mock("@/lib/api", () => ({
   computeSize: vi.fn(async () => ({ bytes: 4096, files: 3, dirs: 2 })),
   cancelSize: vi.fn(async () => undefined),
+  // v0.55 NativeFileIcon 经 api 取原生图标(不命中 → 内置兜底)
+  nativeIconGet: vi.fn(async () => null),
 }));
 // 组件经 src/lib/ipc.ts 适配层订阅事件；jsdom 无 Tauri 运行时（isTauri()=false），
 // 直接 mock 适配层的 listen 中和订阅副作用

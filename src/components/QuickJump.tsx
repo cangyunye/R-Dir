@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import { formatSize, formatTime, extLabel } from "@/lib/format";
-import { FileIcon } from "./FileIcon";
+import { NativeFileIcon } from "./NativeFileIcon";
 import type { FileEntry } from "@/lib/types";
 
 export interface QuickJumpRow {
@@ -165,7 +165,7 @@ export function QuickJump({
                     active ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                   )}
                 >
-                  <FileIcon entry={row.entry} size={16} className="shrink-0" />
+                  <NativeFileIcon entry={row.entry} size={16} className="shrink-0" />
                   <span
                     className={cn(
                       "min-w-0 flex-1 truncate",

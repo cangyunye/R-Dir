@@ -72,13 +72,21 @@ describe("previewKindOf", () => {
     expect(isTextLike(entry({ name: "a.svg", extension: "svg" }))).toBe(false);
     expect(isTextLike(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe(false);
     expect(previewKindOf(entry({ name: "a.svg", extension: "svg" }))).toBe("image");
-    expect(previewKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("doc");
+  });
+
+  it("v0.55 表格预览：calamine 支持面 → sheet；csv/tsv 仍按原文文本；numbers 不支持走 doc", () => {
+    for (const ext of ["xlsx", "xlsm", "xlsb", "xls", "ods"]) {
+      expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("sheet");
+    }
+    expect(previewKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("text");
+    expect(previewKindOf(entry({ name: "a.numbers", extension: "numbers" }))).toBe("doc");
+    // 表格参与图文浏览模式收录（info/text-probe 之外的都收录）
+    expect(isPreviewable(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe(true);
   });
 
   it("PDF/Office → doc", () => {
     expect(previewKindOf(entry({ name: "a.pdf", extension: "pdf" }))).toBe("doc");
     expect(previewKindOf(entry({ name: "a.docx", extension: "docx" }))).toBe("doc");
-    expect(previewKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("doc");
     expect(previewKindOf(entry({ name: "a.pptx", extension: "pptx" }))).toBe("doc");
   });
 

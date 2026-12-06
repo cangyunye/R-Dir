@@ -24,7 +24,7 @@ import {
   Scan,
   X,
 } from "lucide-react";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
 import { previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
@@ -244,7 +244,7 @@ export function BrowseMode({
           v0.54.1 工具条不再随文件名长短漂移 */}
       <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {current && <FileIcon entry={current} size={16} />}
+          {current && <NativeFileIcon entry={current} size={16} />}
           <span
             className="min-w-0 flex-1 truncate text-sm font-medium"
             title={current?.path}
@@ -364,11 +364,11 @@ export function BrowseMode({
                       mtime={e.modified}
                       size={144}
                       className="h-full w-full"
-                      fallback={<FileIcon entry={e} size={22} />}
+                      fallback={<NativeFileIcon entry={e} size={22} />}
                     />
                   ) : (
                     <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-background/95 text-foreground">
-                      <FileIcon entry={e} size={20} />
+                      <NativeFileIcon entry={e} size={20} />
                       <span className="line-clamp-2 w-full break-all text-center text-[9px] leading-tight">
                         {e.name}
                       </span>

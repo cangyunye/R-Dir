@@ -2,7 +2,7 @@
  * 文档预览卡（v0.28.0）：PDF/Office 首页缩略图（thumb_get，macOS QuickLook 管线）
  * + 元信息。不做正文渲染（pdf.js 留后续版本）；缩略图失败回退大类型图标。
  */
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { formatSize, formatTime } from "@/lib/format";
 import type { FileEntry } from "@/lib/types";
@@ -16,7 +16,7 @@ export function DocCard({ entry, className }: { entry: FileEntry; className?: st
           mtime={entry.modified}
           size={512}
           className="h-full w-full"
-          fallback={<FileIcon entry={entry} size={72} />}
+          fallback={<NativeFileIcon entry={entry} size={72} />}
         />
       </div>
       <div className="shrink-0 text-center text-[10px] leading-relaxed text-muted-foreground">

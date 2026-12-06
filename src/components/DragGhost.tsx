@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { CornerDownRight } from "lucide-react";
-import { FileIcon } from "./FileIcon";
+import { NativeFileIcon } from "./NativeFileIcon";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry } from "@/lib/types";
 
@@ -48,11 +48,11 @@ export function DragGhostCards({
             className="absolute left-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-md border bg-popover/90 shadow-elevate"
             style={{ transform: `translate(${6 * (i + 1)}px, ${6 * (i + 1)}px)` }}
           >
-            <FileIcon entry={e} size={16} />
+            <NativeFileIcon entry={e} size={16} />
           </div>
         ))}
         <div className="relative flex max-w-56 items-center gap-1.5 rounded-md border bg-popover px-2 py-1.5 shadow-elevate">
-          {primary && <FileIcon entry={primary} size={18} className="shrink-0" />}
+          {primary && <NativeFileIcon entry={primary} size={18} className="shrink-0" />}
           <span className="min-w-0 truncate text-xs">{primary ? primary.name : "…"}</span>
           {paths.length > 1 && (
             <span className="ml-0.5 flex shrink-0 items-center gap-1">

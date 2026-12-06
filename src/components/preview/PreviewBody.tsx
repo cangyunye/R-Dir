@@ -12,6 +12,7 @@ import { ArchiveInline, type ArchiveUiProps } from "./ArchiveInline";
 import {
   ARCHIVE_INLINE_MAX_BYTES,
   PREVIEW_IMAGE_MAX_BYTES,
+  PREVIEW_SHEET_MAX_BYTES,
   PREVIEW_TEXT_MAX_BYTES,
   previewKindOf,
   IDENTITY_TRANSFORM,
@@ -22,6 +23,7 @@ import { browsableArchiveOf } from "@/lib/filekind";
 import type { FileEntry } from "@/lib/types";
 import { useT } from "@/lib/LanguageProvider";
 import { ImageView } from "./ImageView";
+import { SheetView } from "./SheetView";
 import { TextView } from "./TextView";
 
 function Placeholder() {
@@ -91,6 +93,13 @@ export function PreviewBody({
     case "text-probe":
       // v0.42 未知类型：内容探测路由（图片/文本/二进制/超大），门槛判定在 TextProbe 内
       return <TextProbe entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={onImageNaturalSize} />;
+    case "sheet":
+      // v0.55 表格预览：calamine 只读解析，仅表格内容；50MB 前守卫回信息卡
+      return entry.size > PREVIEW_SHEET_MAX_BYTES ? (
+        <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
+      ) : (
+        <SheetView path={entry.path} className="h-full w-full" />
+      );
     case "doc":
       return <DocCard entry={entry} />;
     default:

@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLink, GalleryVertical, PanelRight, X } from "lucide-react";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { PreviewBody } from "@/components/preview/PreviewBody";
 import {
   PREVIEW_CENTER_A4_ASPECT,
@@ -118,7 +118,7 @@ export function PreviewCenter({
           <header ref={headerRef} className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
             {entry ? (
               <>
-                <FileIcon entry={entry} size={16} />
+                <NativeFileIcon entry={entry} size={16} />
                 <span className="min-w-0 flex-1 truncate text-xs font-medium" title={entry.path}>
                   {entry.name}
                 </span>
