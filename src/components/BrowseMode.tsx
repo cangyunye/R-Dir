@@ -24,10 +24,10 @@ import {
   Scan,
   X,
 } from "lucide-react";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
-import { previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
+import { browseKindOf, previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type BrowseKind, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
 import { isSniffedImage } from "@/lib/probe";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -48,6 +48,7 @@ export function BrowseMode({
   onNavigate,
   onClose,
   onOpenExternal,
+  onToast,
 }: {
   /** 收录清单（App 经 useSniffPreviewList：可预览类型 + 未知类型嗅探命中的图片，v0.42） */
   list: FileEntry[];
@@ -57,12 +58,22 @@ export function BrowseMode({
   onNavigate: (path: string) => void;
   onClose: () => void;
   onOpenExternal: (path: string) => void;
+  /** v0.55 操作反馈（表格复制成功等） */
+  onToast?: (text: string) => void;
 }) {
   const index = Math.max(
     0,
     list.findIndex((e) => e.path === primaryPath),
   );
   const current: FileEntry | null = list[index] ?? null;
+  /** v0.55 顶栏工具条按类型渲染：图片(含嗅探命中)出全套图像工具，
+   *  视频/音频预留空槽（未来播放控制），文本/文档/表格/其他不出图像按钮 */
+  const browseKind: BrowseKind = current
+    ? previewKindOf(current) === "image" || isSniffedImage(current)
+      ? "image"
+      : browseKindOf(current)
+    : "other";
+  const isImage = browseKind === "image";
   const stripRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const t = useT();
@@ -112,7 +123,7 @@ export function BrowseMode({
           if (e.ctrlKey) {
             e.preventDefault();
             e.stopPropagation();
-            rotate(1);
+            if (isImage) rotate(1);
             break;
           }
           e.preventDefault();
@@ -128,7 +139,7 @@ export function BrowseMode({
           if (e.ctrlKey) {
             e.preventDefault();
             e.stopPropagation();
-            rotate(-1);
+            if (isImage) rotate(-1);
             break;
           }
           e.preventDefault();
@@ -157,49 +168,58 @@ export function BrowseMode({
           break;
         // v0.54.1 专属键位：适配/缩放/翻转/相册面板（仅浏览模式，全局无冲突）
         case "1":
+          if (!isImage) break; // 非图片类型不适用适配模式（不吞键）
           e.preventDefault();
           e.stopPropagation();
           setFitMode("actual");
           break;
         case "2":
+          if (!isImage) break; // 非图片类型不适用适配模式（不吞键）
           e.preventDefault();
           e.stopPropagation();
           setFitMode("fitW");
           break;
         case "3":
+          if (!isImage) break; // 非图片类型不适用适配模式（不吞键）
           e.preventDefault();
           e.stopPropagation();
           setFitMode("fitH");
           break;
         case "5":
+          if (!isImage) break; // 非图片类型不适用适配模式（不吞键）
           e.preventDefault();
           e.stopPropagation();
           setFitMode("contain");
           break;
         case "6":
+          if (!isImage) break; // 非图片类型不适用适配模式（不吞键）
           e.preventDefault();
           e.stopPropagation();
           setFitMode("cover");
           break;
         case "h":
         case "H":
+          if (!isImage) break;
           e.preventDefault();
           e.stopPropagation();
           flip("H");
           break;
         case "v":
         case "V":
+          if (!isImage) break;
           e.preventDefault();
           e.stopPropagation();
           flip("V");
           break;
         case "-":
+          if (!isImage) break;
           e.preventDefault();
           e.stopPropagation();
           nudgeZoom(1 / ZOOM_STEP);
           break;
         case "+":
         case "=":
+          if (!isImage) break;
           e.preventDefault();
           e.stopPropagation();
           nudgeZoom(ZOOM_STEP);
@@ -219,7 +239,7 @@ export function BrowseMode({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [list, index, current, onNavigate, onOpenExternal, onClose]);
+  }, [list, index, current, isImage, onNavigate, onOpenExternal, onClose]);
 
   // 缩略图条纵向滚轮 → 横向滚动（React 合成 wheel 是 passive，需原生监听）
   useEffect(() => {
@@ -244,7 +264,7 @@ export function BrowseMode({
           v0.54.1 工具条不再随文件名长短漂移 */}
       <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {current && <FileIcon entry={current} size={16} />}
+          {current && <NativeFileIcon entry={current} size={16} />}
           <span
             className="min-w-0 flex-1 truncate text-sm font-medium"
             title={current?.path}
@@ -253,40 +273,45 @@ export function BrowseMode({
           </span>
         </div>
 
-        {/* 工具条：旋转/翻转 | 适配四模式 | 相册面板（全屏钮移除：Tauri capability
-            放行后仍无效的机型差异未定，待后续再议；键位见底部提示） */}
-        <div className="flex items-center gap-1" data-testid="browse-toolbar">
-          <button className={toolBtn} title={t("左转90°")} onClick={() => rotate(-1)}>
-            <RotateCcw className="h-4 w-4" />
-          </button>
-          <button className={toolBtn} title={t("右转90°")} onClick={() => rotate(1)}>
-            <RotateCw className="h-4 w-4" />
-          </button>
-          <button className={toolBtn} title={t("水平翻转")} onClick={() => flip("H")}>
-            <FlipHorizontal className="h-4 w-4" />
-          </button>
-          <button className={toolBtn} title={t("垂直翻转")} onClick={() => flip("V")}>
-            <FlipVertical className="h-4 w-4" />
-          </button>
-          <span className="mx-0.5 h-4 w-px bg-white/15" />
-          {FIT_MODES.map(({ mode, title, icon: Icon }) => (
-            <button
-              key={mode}
-              className={cn(toolBtn, fitMode === mode && toolBtnActive)}
-              title={t(title)}
-              onClick={() => setFitMode(mode)}
-            >
-              <Icon className="h-4 w-4" />
-            </button>
-          ))}
-          <span className="mx-0.5 h-4 w-px bg-white/15" />
-          <button
-            className={cn(toolBtn, stripVisible && toolBtnActive)}
-            title={t("相册面板")}
-            onClick={() => setStripVisible((v) => !v)}
-          >
-            <GalleryHorizontal className="h-4 w-4" />
-          </button>
+        {/* 工具条（v0.55 按类型）：图片 = 旋转/翻转 | 适配四模式 | 相册面板；
+            视频/音频 = 预留空槽（未来播放控制）；文本/文档/表格/其他 = 无按钮。
+            全屏钮移除：Tauri capability 放行后仍无效的机型差异未定，待后续再议 */}
+        <div className="flex items-center gap-1" data-testid="browse-toolbar" data-kind={browseKind}>
+          {isImage && (
+            <>
+              <button className={toolBtn} title={t("左转90°")} onClick={() => rotate(-1)}>
+                <RotateCcw className="h-4 w-4" />
+              </button>
+              <button className={toolBtn} title={t("右转90°")} onClick={() => rotate(1)}>
+                <RotateCw className="h-4 w-4" />
+              </button>
+              <button className={toolBtn} title={t("水平翻转")} onClick={() => flip("H")}>
+                <FlipHorizontal className="h-4 w-4" />
+              </button>
+              <button className={toolBtn} title={t("垂直翻转")} onClick={() => flip("V")}>
+                <FlipVertical className="h-4 w-4" />
+              </button>
+              <span className="mx-0.5 h-4 w-px bg-white/15" />
+              {FIT_MODES.map(({ mode, title, icon: Icon }) => (
+                <button
+                  key={mode}
+                  className={cn(toolBtn, fitMode === mode && toolBtnActive)}
+                  title={t(title)}
+                  onClick={() => setFitMode(mode)}
+                >
+                  <Icon className="h-4 w-4" />
+                </button>
+              ))}
+              <span className="mx-0.5 h-4 w-px bg-white/15" />
+              <button
+                className={cn(toolBtn, stripVisible && toolBtnActive)}
+                title={t("相册面板")}
+                onClick={() => setStripVisible((v) => !v)}
+              >
+                <GalleryHorizontal className="h-4 w-4" />
+              </button>
+            </>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2">
@@ -315,13 +340,15 @@ export function BrowseMode({
         {current && previewKindOf(current) === "text" ? (
           <div className="mx-auto h-full w-full max-w-4xl p-4">
             <div className="h-full overflow-hidden rounded-lg bg-background shadow-xl">
-              <PreviewBody entry={current} onOpenExternal={onOpenExternal} />
+              <PreviewBody entry={current} onOpenExternal={onOpenExternal} onToast={onToast} sheetDark />
             </div>
           </div>
         ) : (
           <PreviewBody
             entry={current}
             onOpenExternal={onOpenExternal}
+            onToast={onToast}
+            sheetDark
             imageTransform={transform}
             imageFitMode={fitMode}
             imageZoomScale={zoomScale}
@@ -364,11 +391,11 @@ export function BrowseMode({
                       mtime={e.modified}
                       size={144}
                       className="h-full w-full"
-                      fallback={<FileIcon entry={e} size={22} />}
+                      fallback={<NativeFileIcon entry={e} size={22} />}
                     />
                   ) : (
                     <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-background/95 text-foreground">
-                      <FileIcon entry={e} size={20} />
+                      <NativeFileIcon entry={e} size={20} />
                       <span className="line-clamp-2 w-full break-all text-center text-[9px] leading-tight">
                         {e.name}
                       </span>

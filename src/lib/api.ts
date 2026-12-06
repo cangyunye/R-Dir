@@ -888,3 +888,28 @@ export const previewData = (path: string) =>
 
 export const probeLocalFile = (path: string) =>
   invoke<import("./types").ProbeResult>("probe_local_file", { path });
+
+// ---- v0.55 表格预览（xlsx/xlsm/xlsb/xls/ods 只读解析；不支持/非本地返回 null） ----
+
+export const sheetInfo = (path: string) =>
+  invoke<import("./types").SheetInfo | null>("sheet_info", { path });
+
+export const sheetRead = (
+  path: string,
+  sheet: string,
+  rowStart: number,
+  rowEnd: number,
+  maxCols: number,
+) =>
+  invoke<import("./types").SheetData | null>("sheet_read", {
+    path,
+    sheet,
+    rowStart,
+    rowEnd,
+    maxCols,
+  });
+
+// ---- v0.55 系统原生文件图标（按扩展名/exe 按文件；不支持平台/无关联返回 null） ----
+
+export const nativeIconGet = (ext: string, path: string | null, size: number) =>
+  invoke<string | null>("native_icon_get", { ext, path, size });

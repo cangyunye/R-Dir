@@ -125,6 +125,12 @@ export async function installTauriMock(page: Page): Promise<void> {
         { name: "notes.txt", size: 100 },
         { name: "photo.png", size: 204800 },
       ],
+      // v0.55 表格预览 + 原生图标夹具（独立顶层目录，家目录保持 6 项）
+      "/mock/sheets": [
+        { name: "销售数据.xlsx", size: 20480 },
+        { name: "汇总.xlsx", size: 10240 },
+        { name: "文档.docx", size: 30720 },
+      ],
       "sftp://u@127.0.0.1:22/remote": [
         { name: "deploy.sh", size: 512 },
         { name: "logs", dir: true },
@@ -284,6 +290,53 @@ export async function installTauriMock(page: Page): Promise<void> {
         const text = TEXTS[p] ?? "";
         return { kind: "text", path: p, localPath: p, isTemp: false, lossy: false, text, encoding: "UTF-8" };
       },
+      // v0.55 表格预览桩：sheet_info 摘要（表名/隐藏）+ sheet_read 行窗（类型化单元格）。
+      // 销售数据.xlsx：Sheet1(表头+2 行,含浮点/日期/日期时间/布尔/错误) + 汇总 + 隐藏废稿
+      sheet_info: (a) => {
+        const p = String(a.path ?? "");
+        if (!p.endsWith(".xlsx")) return null;
+        if (p === "/mock/sheets/汇总.xlsx") {
+          return { format: "xlsx", sheets: [{ name: "合计", hidden: false }] };
+        }
+        return {
+          format: "xlsx",
+          sheets: [
+            { name: "Sheet1", hidden: false },
+            { name: "汇总", hidden: false },
+            { name: "废稿", hidden: true },
+          ],
+        };
+      },
+      sheet_read: (a) => {
+        const p = String(a.path ?? "");
+        const sheet = String(a.sheet ?? "");
+        const rowStart = Number(a.rowStart ?? 0);
+        const rowEnd = Number(a.rowEnd ?? 499);
+        if (!p.endsWith(".xlsx")) return null;
+        const S = (v) => ({ t: "s", v });
+        const F = (v) => ({ t: "f", v });
+        const all =
+          p === "/mock/sheets/汇总.xlsx"
+            ? [[S("区域"), S("合计金额")], [S("华东"), F(9876.5)]]
+            : sheet === "汇总"
+              ? [[S("区域"), S("合计金额")], [S("华东"), F(9876.5)]]
+              : [
+                  [S("订单号"), S("金额"), S("下单日期"), S("已付")],
+                  [S("SO-001"), F(1234.5), { t: "d", v: "2026-12-01" }, { t: "b", v: true }],
+                  [S("SO-002"), F(980), { t: "dt", v: "2026-12-03T09:30:00" }, { t: "err", v: "#REF!" }],
+                ];
+        return {
+          startRow: 0,
+          startCol: 0,
+          totalRows: all.length,
+          totalCols: all[0].length,
+          cells: all.slice(rowStart, rowEnd + 1),
+          truncated: false,
+        };
+      },
+      // v0.55 原生图标桩：仅 docx 回 1x1 PNG data URL（前端展示系统原生图标形态），
+      // 其余扩展名 null → 前端回退内置图标（与真实后端「无关联」行为一致）
+      native_icon_get: (a) => (String(a.ext ?? "") === "docx" ? PREVIEW_PNG : null),
       // v0.28 文本预览：虚拟 FS 内置内容（只覆盖夹具文件，其余回空串）
       read_text_file: (a) => {
         const p = String(a.path ?? "");

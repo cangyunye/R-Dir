@@ -531,6 +531,42 @@ async fn c_probe_local_file(_ctx: &WebCtx, args: &Value) -> Result<Value, String
         .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
+async fn c_sheet_info(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let path: String = arg(args, "path")?;
+    crate::sheet_preview::sheet_info(path)
+        .await
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+async fn c_sheet_read(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let path: String = arg(args, "path")?;
+    let sheet: String = arg(args, "sheet")?;
+    let rowStart: u32 = arg(args, "rowStart")?;
+    let rowEnd: u32 = arg(args, "rowEnd")?;
+    let maxCols: u32 = arg(args, "maxCols")?;
+    crate::sheet_preview::sheet_read(path, sheet, rowStart, rowEnd, maxCols)
+        .await
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+async fn c_native_icon_get(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let ext: String = arg(args, "ext")?;
+    let path: Option<String> = arg(args, "path")?;
+    let size: u32 = arg(args, "size")?;
+    let dir = ctx.data_dir.join("icons");
+    tauri::async_runtime::spawn_blocking(move || {
+        serde_json::to_value(crate::native_icon::native_icon_get_in(
+            dir,
+            &ext,
+            path.as_deref(),
+            size,
+        ))
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 镜像 lib.rs compute_size（取消旗标 + sink 进度事件与 GUI 同构）
 async fn c_compute_size(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let id: String = arg(args, "id")?;
@@ -1490,6 +1526,9 @@ web_commands! {
     "thumb_get" => c_thumb_get @ read,
     "preview_data" => c_preview_data @ read,
     "probe_local_file" => c_probe_local_file @ read,
+    "sheet_info" => c_sheet_info @ read,
+    "sheet_read" => c_sheet_read @ read,
+    "native_icon_get" => c_native_icon_get @ read,
     "compute_size" => c_compute_size @ read,
     "cancel_size" => c_cancel_size @ read,
     // ---- 写类：修改被浏览的文件系统（--read-only 时服务端拒绝） ----
@@ -1666,6 +1705,9 @@ mod tests {
             "list_plugins",
             "thumb_get",
             "preview_data",
+            "sheet_info",
+            "sheet_read",
+            "native_icon_get",
             "fs_watch_set",
             // 第二批写类锚点
             "copy_entries",

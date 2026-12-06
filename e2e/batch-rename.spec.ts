@@ -33,13 +33,13 @@ test("多选→规则替换→执行→撤销", async ({ page }) => {
   const dlg = await openBatchRename(page, `${HOME}/Notes.txt`);
   await expect(dlg.locator('[data-testid="br-row"]')).toHaveCount(2);
 
-  // 窗口最大化切换（同比对工具：F11 / mod+shift+F）
+  // 窗口最大化切换（v0.55 与搜索面板统一：mod+Enter）
   const card = dlg.locator("> div").first();
   const wBefore = await card.evaluate((el) => el.getBoundingClientRect().width);
-  await page.keyboard.press("F11");
+  await page.keyboard.press(`${MOD}+Enter`);
   const wAfter = await card.evaluate((el) => el.getBoundingClientRect().width);
   expect(wAfter).toBeGreaterThan(wBefore + 100);
-  await page.keyboard.press("Shift+F11");
+  await page.keyboard.press(`${MOD}+Enter`);
   const wRestored = await card.evaluate((el) => el.getBoundingClientRect().width);
   expect(Math.abs(wRestored - wBefore)).toBeLessThan(2);
 

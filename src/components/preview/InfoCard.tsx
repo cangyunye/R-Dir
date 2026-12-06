@@ -3,7 +3,7 @@
  * 信息卡：不预览内容（目录 / 远程 / 不支持的类型 / 试探判二进制）时的兜底呈现。
  */
 import { Download, ExternalLink } from "lucide-react";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { extLabel, formatSize, formatTime } from "@/lib/format";
 import { isRemotePath } from "@/lib/preview";
@@ -40,7 +40,7 @@ export function InfoCard({
   const action = !entry.is_dir && onOpenExternal && (sftp || http);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center" data-testid="preview-info">
-      <FileIcon entry={entry} size={56} />
+      <NativeFileIcon entry={entry} size={56} />
       <div className="max-w-full truncate px-2 text-xs font-medium text-foreground" title={entry.name}>
         {entry.name}
       </div>
@@ -80,7 +80,7 @@ export function OversizedImage({ entry }: { entry: FileEntry }) {
           mtime={entry.modified}
           size={512}
           className="h-full w-full"
-          fallback={<FileIcon entry={entry} size={72} />}
+          fallback={<NativeFileIcon entry={entry} size={72} />}
         />
       </div>
       <div className="shrink-0 text-center text-[10px] text-muted-foreground">

@@ -548,3 +548,99 @@ html:not([data-anim="elegant"]) [data-slot="dialog-content"] {
 body.rdir-server-dnd-active {
   cursor: grabbing;
 }
+
+/* ===== 表格预览双配色（v0.55，对齐 table_view_demo）：与调色盘主题解耦 =====
+   浅色默认；html.dark 自动切深色；[data-mode="dark"] 强制深色（BrowseMode 黑壳内），
+   [data-mode="light"] 在深色模式下保持浅色。 */
+.sheet-view {
+  --sv-bg: #eef1ef;
+  --sv-surface: #ffffff;
+  --sv-surface-2: #f7f9f8;
+  --sv-hover: #eef5f1;
+  --sv-text: #1a2420;
+  --sv-muted: #67726c;
+  --sv-faint: #93a09a;
+  --sv-line: #e4e9e6;
+  --sv-line-strong: #d3dad6;
+  --sv-accent: #0f7a5c;
+  --sv-accent-strong: #0b6349;
+  --sv-accent-ink: #ffffff;
+  --sv-sel-bg: #d7efe6;
+  --sv-sel-ring: #0f7a5c;
+  color: var(--sv-text);
+  background: var(--sv-surface);
+}
+html.dark .sheet-view:not([data-mode="light"]),
+.sheet-view[data-mode="dark"] {
+  --sv-bg: #0b100e;
+  --sv-surface: #111816;
+  --sv-surface-2: #151d1a;
+  --sv-hover: #182420;
+  --sv-text: #e8efeb;
+  --sv-muted: #93a29a;
+  --sv-faint: #6e7c75;
+  --sv-line: #232d29;
+  --sv-line-strong: #2f3b36;
+  --sv-accent: #34d399;
+  --sv-accent-strong: #6ee7b7;
+  --sv-accent-ink: #062018;
+  --sv-sel-bg: #14402f;
+  --sv-sel-ring: #34d399;
+}
+
+/* 表格菜单(portal 到 body)内的项悬停/高亮:跟随 demo 调色板,不落主题蓝 */
+.sheet-view [role="menuitem"][data-highlighted],
+.sheet-view [role="menuitem"]:focus {
+  background: var(--sv-hover) !important;
+  color: var(--sv-text) !important;
+}
+
+/* ===== 表格预览滚动条（v0.55）：透明轨道 + 悬浮胶囊滑块 =====
+   13px 占位、4px 透明边框 → 视觉 ~5px 圆角胶囊；默认中性灰，
+   hover/拖动渐变主题强调色；scrollbar-color 兜底 Firefox（继承到子滚动容器）。 */
+.sheet-view {
+  --scroll-thumb: rgba(26, 36, 32, 0.2);
+  --scroll-thumb-hover: rgba(15, 122, 92, 0.55);
+  --scroll-track: transparent;
+}
+/* Firefox 兜底:仅在不支持 ::-webkit-scrollbar 的环境启用 scrollbar-width/color
+   ——Chromium 121+ 也支持这两个属性,若无条件设置会作废下面的精细胶囊样式 */
+@supports not selector(::-webkit-scrollbar) {
+  .sheet-view {
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    scrollbar-width: thin;
+  }
+}
+html.dark .sheet-view:not([data-mode="light"]),
+.sheet-view[data-mode="dark"] {
+  --scroll-thumb: rgba(232, 239, 235, 0.16);
+  --scroll-thumb-hover: rgba(52, 211, 153, 0.55);
+}
+/* WebKit/Chromium 精细控制（作用于 .sheet-view 内所有滚动容器：网格/页签栏） */
+.sheet-view ::-webkit-scrollbar {
+  width: 13px;
+  height: 13px;
+}
+.sheet-view ::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+.sheet-view ::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+}
+.sheet-view ::-webkit-scrollbar-thumb:hover,
+.sheet-view ::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-hover);
+  background-clip: padding-box;
+}
+.sheet-view ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* 箭头按钮隐藏:避免 ::-webkit-scrollbar 定制后仍带原生上下箭头 */
+.sheet-view ::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}

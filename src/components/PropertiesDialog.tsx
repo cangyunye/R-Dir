@@ -7,7 +7,7 @@ import { needsRemoteStat, statEntriesWalk } from "@/lib/remote-size";
 import { formatSize, formatTime } from "@/lib/format";
 import { parentOf } from "@/lib/persist";
 import { Button } from "@/components/ui/button";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { useT } from "@/lib/LanguageProvider";
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -171,9 +171,9 @@ export function PropertiesDialog({
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <div className="mb-3 flex items-center gap-3">
             {single ? (
-              <FileIcon entry={single} size={32} className="shrink-0" />
+              <NativeFileIcon entry={single} size={32} className="shrink-0" />
             ) : (
-              <FileIcon
+              <NativeFileIcon
                 entry={{ ...entries[0], name: "", path: "", is_dir: true }}
                 size={32}
                 className="shrink-0"

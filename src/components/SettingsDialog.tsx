@@ -50,6 +50,7 @@ import type { OpenerItem, PluginInfo, PluginUpdateStatus } from "@/lib/openerApi
 import { normalizeExts } from "@/lib/openers";
 import { formatSize } from "@/lib/format";
 import { remoteTempInfo, type RemoteTempInfo } from "@/lib/api";
+import { nativeIconsEnabled, setNativeIconsEnabled } from "./NativeFileIcon";
 import {
   shellIntegrationRegister,
   shellIntegrationStatus,
@@ -1005,6 +1006,11 @@ export function SettingsDialog({
                     </div>
                   </div>
                 </div>
+
+                {/* v0.55 文件图标方案：系统原生（docx/xlsx 等显示 Word/Excel 等关联应用图标，
+                    exe/msi 显示每文件真实图标；无关联类型回退内置）或内置自绘 */}
+                <NativeIconsRow />
+
 
                 {/* v0.52 标签方案：详情列表的标签标记样式（圆点=现状/竖条/药丸，
                     样式对标 tag-stripe-preview.html）；仅作用于详情列表，
@@ -2231,6 +2237,50 @@ function SwitchVisual({ checked }: { checked: boolean }) {
         )}
       />
     </span>
+  );
+}
+
+/** v0.55 文件图标方案行:系统原生 / 内置自绘(分段按钮,样式对齐「动画效果」行) */
+function NativeIconsRow() {
+  const t = useT();
+  const [native, setNative] = useState(nativeIconsEnabled());
+  return (
+    <div className="mb-5">
+      <div className="overflow-hidden rounded-md border bg-card">
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+          <span className="text-foreground">{t("文件图标")}</span>
+          <div className="flex gap-1">
+            {(
+              [
+                { v: true, label: "系统原生" },
+                { v: false, label: "内置" },
+              ] as const
+            ).map(({ v, label }) => (
+              <button
+                key={String(v)}
+                data-testid={`native-icons-${v ? "native" : "builtin"}`}
+                aria-pressed={native === v}
+                onClick={() => {
+                  setNativeIconsEnabled(v);
+                  setNative(v);
+                }}
+                className={cn(
+                  "flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors",
+                  native === v
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:bg-accent",
+                )}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="border-t px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          {t("系统原生:docx/xlsx 等显示关联应用图标(Word/Excel 等),exe 显示每文件真实图标;无关联的类型回退内置图标")}
+        </div>
+      </div>
+    </div>
   );
 }
 

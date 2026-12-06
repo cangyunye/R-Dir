@@ -7,7 +7,7 @@ import { formatSize, formatTime, hideExtension, extLabel } from "@/lib/format";
 import { sortEntries } from "@/lib/entry-sort";
 import type { LinkSide } from "@/lib/sync-link";
 import { markColor, markTooltip } from "@/components/SyncDiffPanel";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -1178,7 +1178,7 @@ export function FileList({
                         title={markTooltip(mark)}
                       />
                     )}
-                    <FileIcon entry={entry} size={16} className="shrink-0" />
+                    <NativeFileIcon entry={entry} size={16} className="shrink-0" />
                     {/* v0.52 标签方案：圆点/竖条置于图标与文件名之间（现状位置），
                         药丸自带语义文字，移到文件名之后（对标 tag-stripe-preview.html） */}
                     {tagScheme !== "pills" && (

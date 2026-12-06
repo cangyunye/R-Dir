@@ -6,7 +6,7 @@ import { computeSize, cancelSize } from "@/lib/api";
 import { needsRemoteStat, statEntriesWalk } from "@/lib/remote-size";
 import { formatSize } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { RollingNumber } from "@/components/PropertiesDialog";
 import { useModalLayer } from "@/hooks/useModalLayer";
 import { useT } from "@/lib/LanguageProvider";
@@ -126,9 +126,9 @@ export function DeleteConfirmDialog({
 
         <div className="mt-2.5 flex items-center gap-2.5">
           {single ? (
-            <FileIcon entry={single} size={20} className="shrink-0" />
+            <NativeFileIcon entry={single} size={20} className="shrink-0" />
           ) : (
-            <FileIcon
+            <NativeFileIcon
               entry={{ ...entries[0], name: "", path: "", is_dir: true }}
               size={20}
               className="shrink-0"

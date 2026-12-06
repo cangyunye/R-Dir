@@ -64,7 +64,7 @@ const CODE_EXTS = new Set([
   "yml", "xml", "html", "css", "scss", "sql", "lua", "dart", "zig", "vue",
 ]);
 const DOC_EXTS = new Set(["doc", "docx", "odt", "rtf", "pages"]);
-const SHEET_EXTS = new Set(["xls", "xlsx", "csv", "ods", "numbers"]);
+const SHEET_EXTS = new Set(["xls", "xlsx", "xlsm", "xlsb", "csv", "ods", "numbers"]);
 const SLIDE_EXTS = new Set(["ppt", "pptx", "odp", "key"]);
 const TEXT_EXTS = new Set(["txt", "md", "log", "ini", "conf", "env", "gitignore"]);
 const PDF_EXTS = new Set(["pdf"]);

@@ -23,7 +23,7 @@
 import type { FileEntry } from "@/lib/types";
 import { fileKindOf } from "@/lib/filekind";
 
-export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe";
+export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet";
 
 /** 原图字节上限：超过后回退缩略图放大（后端 preview_data 同步把关） */
 export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -31,6 +31,12 @@ export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
 export const PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 /** 压缩包查看（v0.54）：小 zip 内嵌预览栏，超过开浏览窗口的体积分界 */
 export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
+/** 表格预览字节上限：calamine 把工作簿整体读入内存，前端预守卫（后端 100MB 硬上限） */
+export const PREVIEW_SHEET_MAX_BYTES = 50 * 1024 * 1024;
+
+/** v0.55 表格预览扩展名（calamine 支持面；numbers 是 Apple 格式不支持，仍走 doc 卡，
+ *  csv/tsv 在下方 TEXT_PREVIEW_EXTS 按原文预览优先级更高） */
+const SHEET_PREVIEW_EXTS = new Set(["xlsx", "xlsm", "xlsb", "xls", "ods"]);
 
 /** filekind 未归入 text/code、但按文本读才有意义的扩展名（小写、不带点）。
  *  csv/tsv 在 filekind 里是 sheet（图标用），预览按原文比 QuickLook 缩略图更有用。 */
@@ -94,6 +100,8 @@ export function isTextLike(entry: FileEntry): boolean {
 export function previewKindOf(entry: FileEntry): PreviewKind {
   if (entry.is_dir || isRemotePath(entry.path)) return "info";
   if (isTextLike(entry)) return "text";
+  // v0.55 表格预览（calamine 支持的电子表格；csv/tsv 已在上面按原文文本先行命中）
+  if (SHEET_PREVIEW_EXTS.has(entry.extension)) return "sheet";
   switch (fileKindOf(entry)) {
     case "image":
       return "image";
@@ -108,6 +116,24 @@ export function previewKindOf(entry: FileEntry): PreviewKind {
     default:
       return "info";
   }
+}
+
+/** v0.55 浏览模式分型（顶栏工具条按类型渲染）：image 图片 / video 视频 /
+ *  audio 音乐 / text 文本 / doc 文档(Word/PDF/PPT) / sheet 表格(Excel) / other 其他。
+ *  无扩展名嗅探命中的图片由调用方（BrowseMode）先判 image 再落本函数。 */
+export type BrowseKind = "image" | "video" | "audio" | "text" | "doc" | "sheet" | "other";
+
+export function browseKindOf(entry: FileEntry): BrowseKind {
+  const pk = previewKindOf(entry);
+  if (pk === "image") return "image";
+  if (pk === "text" || pk === "text-probe") return "text";
+  if (pk === "sheet") return "sheet";
+  if (pk === "doc") return "doc";
+  // info 桶按 filekind 细分：视频/音频独立成类（未来播放器接入），其余归 other
+  const fk = fileKindOf(entry);
+  if (fk === "video") return "video";
+  if (fk === "audio") return "audio";
+  return "other";
 }
 
 /** 是否可预览内容（图文浏览模式收录依据；info 与 text-probe 不参与——未知类型批量读内容是 IO 放大） */

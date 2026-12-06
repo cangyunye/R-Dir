@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  browseKindOf,
   PREVIEW_CENTER_A4_ASPECT,
   PREVIEW_CENTER_HEIGHT_RATIO,
   PREVIEW_CENTER_MIN_WIDTH,
@@ -28,6 +29,22 @@ function entry(over: Partial<FileEntry> = {}): FileEntry {
     ...over,
   };
 }
+
+describe("browseKindOf(v0.55 浏览模式分型)", () => {
+  it("七类分型：图片/视频/音乐/文本/文档/表格/其他", () => {
+    expect(browseKindOf(entry({ name: "a.png", extension: "png" }))).toBe("image");
+    expect(browseKindOf(entry({ name: "a.mp4", extension: "mp4" }))).toBe("video");
+    expect(browseKindOf(entry({ name: "a.mp3", extension: "mp3" }))).toBe("audio");
+    expect(browseKindOf(entry({ name: "a.txt", extension: "txt" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "a.docx", extension: "docx" }))).toBe("doc");
+    expect(browseKindOf(entry({ name: "a.pdf", extension: "pdf" }))).toBe("doc");
+    expect(browseKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("sheet");
+    expect(browseKindOf(entry({ name: "a.zip", extension: "zip" }))).toBe("other");
+    expect(browseKindOf(entry({ name: "a.exe", extension: "exe" }))).toBe("other");
+    expect(browseKindOf(entry({ name: "blob", extension: "" }))).toBe("text");
+  });
+});
 
 describe("previewKindOf", () => {
   it("图片 → image", () => {
@@ -72,13 +89,21 @@ describe("previewKindOf", () => {
     expect(isTextLike(entry({ name: "a.svg", extension: "svg" }))).toBe(false);
     expect(isTextLike(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe(false);
     expect(previewKindOf(entry({ name: "a.svg", extension: "svg" }))).toBe("image");
-    expect(previewKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("doc");
+  });
+
+  it("v0.55 表格预览：calamine 支持面 → sheet；csv/tsv 仍按原文文本；numbers 不支持走 doc", () => {
+    for (const ext of ["xlsx", "xlsm", "xlsb", "xls", "ods"]) {
+      expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("sheet");
+    }
+    expect(previewKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("text");
+    expect(previewKindOf(entry({ name: "a.numbers", extension: "numbers" }))).toBe("doc");
+    // 表格参与图文浏览模式收录（info/text-probe 之外的都收录）
+    expect(isPreviewable(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe(true);
   });
 
   it("PDF/Office → doc", () => {
     expect(previewKindOf(entry({ name: "a.pdf", extension: "pdf" }))).toBe("doc");
     expect(previewKindOf(entry({ name: "a.docx", extension: "docx" }))).toBe("doc");
-    expect(previewKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("doc");
     expect(previewKindOf(entry({ name: "a.pptx", extension: "pptx" }))).toBe("doc");
   });
 

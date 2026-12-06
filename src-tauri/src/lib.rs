@@ -15,11 +15,13 @@ mod iconpos;
 #[cfg(feature = "index")]
 mod indexer;
 mod json_store;
+mod native_icon;
 mod ops;
 mod preview;
 mod progress;
 mod remote_temp;
 mod search;
+mod sheet_preview;
 mod sizestat;
 mod text_diff;
 mod themes;
@@ -3500,6 +3502,9 @@ pub fn run() {
         thumbs::thumb_get,
         preview::preview_data,
         preview::probe_local_file,
+        sheet_preview::sheet_info,
+        sheet_preview::sheet_read,
+        native_icon::native_icon_get,
         scan_conflicts,
         scan_dir_duplicates,
         copy_entries_plan,

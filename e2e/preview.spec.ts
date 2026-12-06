@@ -346,6 +346,184 @@ test.describe("预览栏（右侧拉门）", () => {
   });
 });
 
+test.describe("表格预览与原生图标（v0.55）", () => {
+  const SHEETS = "/mock/sheets";
+
+  /** 地址栏导航到夹具目录（独立顶层目录，不动家目录 smoke 断言） */
+  async function gotoSheets(page: import("@playwright/test").Page) {
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill(SHEETS);
+    await addr.press("Enter");
+    await expect(page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`)).toBeVisible();
+  }
+
+  test("S1 xlsx 出表格预览：页签/表头/类型渲染/行列徽章；隐藏表半透明", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const sheet = page.getByTestId("preview-sheet");
+    await expect(sheet).toBeVisible();
+    // 页签三个（隐藏表带半透明标记）；首行作表头默认开
+    await expect(page.getByTestId("sheet-tabs")).toContainText("Sheet1");
+    await expect(page.getByTestId("sheet-tabs")).toContainText("废稿");
+    const hiddenTab = page.getByRole("button", { name: /废稿/ });
+    await expect(hiddenTab).toHaveClass(/opacity-50/);
+    // 行列徽章：3 行 × 4 列
+    await expect(page.getByTestId("sheet-dims")).toContainText("3/3 行");
+    await expect(page.getByTestId("sheet-dims")).toContainText("4 列");
+    // 数据行渲染（表头行只出现在 sticky 头）
+    await expect(sheet).toContainText("SO-001");
+    await expect(sheet).toContainText("1234.5");
+    await expect(sheet).toContainText("2026-12-01");
+    await expect(sheet).toContainText("SO-002");
+  });
+
+  test("S2 右键「复制为」折叠组六种格式；CSV 落剪贴板含类型区分（字符串引号/数字裸值/日期 ISO）", async ({
+    page,
+  }) => {
+    await openPreview(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 折叠组展开前子项不在 DOM
+    await page.getByTestId("sheet-grid").click({ button: "right" });
+    await expect(page.getByTestId("sheet-context-menu")).toBeVisible();
+    await page.getByRole("menuitem", { name: "复制为" }).click();
+    for (const fmt of ["CSV", "TSV", "JSON", "YAML"]) {
+      await expect(page.getByRole("menuitem", { name: fmt, exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole("menuitem", { name: "Markdown", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "HTML", exact: true })).toBeVisible();
+    await page.getByRole("menuitem", { name: "CSV", exact: true }).click();
+    // 复制反馈走 App toast（v0.55 接线）
+    await expect(page.locator("[data-toast]")).toContainText("已复制");
+    // 类型区分：字符串双引号、数字/错误裸值、日期 ISO、日期时间空格分隔、布尔 TRUE/FALSE
+    // （Windows 剪贴板会把 \n 规范化为 \r\n，比较前归一回 \n）
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n"),
+      )
+      .toBe(
+        '"订单号","金额","下单日期","已付"\n"SO-001",1234.5,2026-12-01,TRUE\n"SO-002",980,2026-12-03 09:30:00,#REF!',
+      );
+  });
+
+  test("S3 切页签重新取数；关「首行作表头」后首行回到数据流", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 切到汇总表：sheet_read 以另一表名重取
+    await page.getByRole("button", { name: "汇总", exact: true }).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("华东");
+    await expect(page.getByTestId("sheet-dims")).toContainText("2/2 行");
+    // 关表头开关：首行「区域」成为普通数据行（sticky 表头消失）
+    await page.getByRole("checkbox").click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("区域");
+  });
+
+  test("S6 浏览模式按类型出工具条：表格/文档无图像钮，图片才有", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    await page.getByTestId("preview-browse-btn").click();
+    await expect(page.getByTestId("browse-mode")).toBeVisible();
+    // 表格类型:data-kind=sheet,不渲染任何图像工具钮
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "sheet");
+    await expect(page.getByTitle("左转90°")).toHaveCount(0);
+    await expect(page.getByTitle("相册面板")).toHaveCount(0);
+    // 缩略图条保留(表格也能切换):直接点条目切换,免排序位置假设
+    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 3/);
+    await page.getByTestId("browse-mode").locator('button[title="文档.docx"]').click();
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "doc");
+    await expect(page.getByTitle("左转90°")).toHaveCount(0);
+    // 回到表格条目仍是 sheet
+    await page.getByTestId("browse-mode").locator('button[title="销售数据.xlsx"]').click();
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "sheet");
+    // 配色切换:浏览内默认深色(forceDark),点切换钮变浅色,再点回深色
+    const sheetRoot = page.getByTestId("browse-mode").getByTestId("preview-sheet");
+    const themeToggle = page.getByTestId("browse-mode").getByTestId("sheet-theme-toggle");
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    await themeToggle.click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "light");
+    await themeToggle.click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    await page.keyboard.press("Escape");
+  });
+
+  test("S7 表格配色随应用深浅主题同步；手动覆盖在主题切换时回归 auto", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const drawer = page.getByTestId("preview-drawer");
+    const sheetRoot = drawer.getByTestId("preview-sheet");
+    await expect(sheetRoot).toContainText("SO-001");
+    const bg = () => sheetRoot.evaluate((el) => getComputedStyle(el).backgroundColor);
+    // 浅色应用 → 浅色表格
+    expect(await bg()).toBe("rgb(255, 255, 255)");
+    // 应用切深色 → 表格跟随（修复不随主题同步的问题）
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(17, 24, 22)");
+    // 应用回浅色 → 跟随
+    await page.getByRole("button", { name: /切换到浅色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(255, 255, 255)");
+    // 手动覆盖深色（白底应用下）
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    expect(await bg()).toBe("rgb(17, 24, 22)");
+    // 应用再切深→浅：覆盖应已重置，表格继续自动跟随（回白）
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await page.getByRole("button", { name: /切换到浅色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(255, 255, 255)");
+  });
+
+  test("S5 demo 式交互：搜索过滤/列头选整列状态栏摘要/快速复制 toast", async ({ page }) => {
+    await openPreview(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 搜索过滤：仅命中行可见，无命中出空态
+    const search = page.getByTestId("sheet-search");
+    await search.fill("SO-002");
+    await expect(page.getByTestId("preview-sheet")).not.toContainText("SO-001");
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-002");
+    await search.fill("不存在的词");
+    await expect(page.getByTestId("preview-sheet")).toContainText("没有匹配的行");
+    await search.fill("");
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 列头点击 = 选整列（第 2 列 金额 → B2:B3,状态栏摘要）
+    await page.locator('[data-colhead="1"]').click();
+    await expect(page.getByTestId("sheet-sel-status")).toContainText("B2:B3");
+    await expect(page.getByTestId("sheet-sel-status")).toContainText("2 个单元格");
+    // 快速复制按钮 → 剪贴板 CSV + App toast
+    await page.getByTestId("sheet-quick-copy").click();
+    await expect(page.locator("[data-toast]")).toContainText("已复制");
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n"),
+      )
+      .toBe('"金额"\n1234.5\n980');
+    // 密度切换（紧凑/舒适）保持可用
+    await page.getByRole("button", { name: "紧凑" }).click();
+    await expect(page.getByRole("button", { name: "紧凑" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {
+    await gotoSheets(page);
+    // mock 桩只对 docx 给 data URL（真实后端对无关联扩展名同样回 null）
+    await expect(
+      page.locator(`[data-path="${SHEETS}/文档.docx"] img[src^="data:image/png;base64"]`),
+    ).toBeVisible();
+    await expect(
+      page.locator(`[data-path="${SHEETS}/销售数据.xlsx"] img[src^="data:"]`),
+    ).toHaveCount(0);
+  });
+});
+
 test.describe("图文浏览模式", () => {
   test("P6 进入 → 沉浸覆盖 + 缩略图条只含可预览项；←→ 导航选中同步；Esc 退出", async ({
     page,
@@ -359,6 +537,9 @@ test.describe("图文浏览模式", () => {
 
     const browse = page.getByTestId("browse-mode");
     await expect(browse).toBeVisible();
+    // v0.55 图片类型:工具条出全套图像钮
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "image");
+    await expect(page.getByTitle("左转90°")).toBeVisible();
     // 只收录可预览类型：a.png/b.png/c.jpg/doc.pdf 共 4 项（skip.zip 不参与）
     await expect(page.getByTestId("browse-counter")).toHaveText("1 / 4");
     await expect(browse.locator('button[title="skip.zip"]')).toHaveCount(0);

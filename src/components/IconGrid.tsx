@@ -46,7 +46,7 @@ import { DragGhost } from "@/components/DragGhost";
 import { computeSlotShift, shiftKey, type ShiftSlot } from "@/lib/slot-shift";
 import { isElegant } from "@/lib/anim";
 import { useT } from "@/lib/LanguageProvider";
-import { FileIcon } from "@/components/FileIcon";
+import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { TagDots } from "@/components/TagView";
 import { type RenameState } from "@/components/FileList";
@@ -1016,11 +1016,11 @@ export function IconGrid({
                               size={iconSize}
                               className="shrink-0"
                               fallback={
-                                <FileIcon entry={entry} size={iconSize} className="drop-shadow-md" />
+                                <NativeFileIcon entry={entry} size={iconSize} className="drop-shadow-md" />
                               }
                             />
                           ) : (
-                            <FileIcon
+                            <NativeFileIcon
                               entry={entry}
                               size={iconSize}
                               className="shrink-0 drop-shadow-md"
