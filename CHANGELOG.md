@@ -16,7 +16,7 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 - **改进：表格浅/深双配色 + 手动切换**——弃主题 token，自带两套固定调色板（对齐 demo：浅色白底玉青 accent / 深色墨底薄荷绿 accent），默认跟随应用深浅主题；工具栏太阳/月亮钮可临时覆盖，覆盖为会话级、应用主题切换即回归跟随（修复「点过一次就再也不跟随」）；透明轨道 + 5px 圆角胶囊滚动条（hover 渐变主题强调色），scrollbar-gutter: stable 防过滤行数变化时左右抖动；Firefox 以 scrollbar-color 兜底。
 - **改进：浏览模式顶栏按类型分工具条**——图片（含无扩展名嗅探命中）保留全套旋转/翻转/适配四模式/相册面板；视频/音频预留空槽（未来播放控件）；文本 / Word(PDF/PPT) / Excel / 其他类型不再出现图像按钮（Excel 自身工具条在表格预览内）。图片专属快捷键（Ctrl+←→ 旋转、1/2/3/5/6 适配、H/V 翻转、−/+ 缩放）仅图片类型生效；导航键与 G 相册面板全类型保留。
 - **改进：全屏键位统一 mod+Enter**——批量改名 / 比对窗口最大化从 F11 与 mod+shift+F（mac 上 F11 被系统吃掉）统一为 ⌘↩ / Ctrl+↩，与搜索面板全屏键位一致，按钮 title 同步。
-- **i18n**：预览窗口补译（DocCard「首页缩略图」说明、表格预览全部新串：搜索/密度/选区摘要/复制反馈/隐藏工作表等）；复制格式名精简为 Markdown / HTML。L10n 仓六语言 1393 strings 覆盖全绿（待随 @rdir/l10n 下一次发布带出；本版应用内新串暂回退中文）。
+- **i18n**：预览窗口补译（DocCard「首页缩略图」说明、表格预览全部新串：搜索/密度/选区摘要/复制反馈/隐藏工作表等）；复制格式名精简为 Markdown / HTML。随 @rdir/l10n **v0.6.17** 同批发布——六语言 1393 strings / 31 errors 全量覆盖（表格预览全部文案、浏览模式分型提示、DocCard 补译），本版安装包即包含全部译文。
 - **修复**：web 桥 copy/move 收尾帧缺任务 id（emit_transfer_end 五参签名后 web 桥调用点漏改，web feature 编译破损）；表格预览配色不随应用深浅主题同步。
 - 测试：vitest 1009 绿（SheetView 10 + sheet-serialize 18 + NativeFileIcon 5 + browseKindOf 七类等）；cargo 337 绿（sheet_preview 4 + native_icon 3）；preview e2e 24 绿（S1–S7：表格渲染 / 六格式复制 / 搜索过滤 / 类型工具条 / 主题同步）；web 桥覆盖审计过。
 
