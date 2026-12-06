@@ -647,7 +647,7 @@ async fn run_local_transfer(
             }
             _ => unreachable!("phase 恒为 copy/move"),
         };
-        crate::emit_transfer_end(&sink, &phase_owned, n, &r);
+        crate::emit_transfer_end(&sink, &phase_owned, &id_task, n, &r);
         r
     })
     .await
