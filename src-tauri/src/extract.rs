@@ -708,7 +708,8 @@ pub async fn extract_archive(
     mode: Option<String>,
     password: Option<String>,
     overwrite: Option<bool>,
-    /// v0.54 单文件/多选解压：按规范化条目名过滤（仅 zip；None = 全部）
+    // v0.54 单文件/多选解压：按规范化条目名过滤（仅 zip；None = 全部）
+    // （参数上不能写 /// 文档注释：CI stable 已按硬错误处理）
     only: Option<Vec<String>>,
 ) -> Result<ExtractOutcome, String> {
     // 注册取消旗标（id 随进度事件下发；phase = extract 无前缀 → 前端 cancel_transfer）

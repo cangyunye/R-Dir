@@ -6,7 +6,7 @@
  * 挂载点：内容行容器（relative），故 top/bottom 自动落在工具栏与状态栏之间。
  */
 import { useRef } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, GalleryVertical } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, GalleryVertical, RectangleVertical } from "lucide-react";
 import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { PreviewBody } from "@/components/preview/PreviewBody";
 import type { ArchiveUiProps } from "@/components/preview/ArchiveInline";
@@ -27,6 +27,7 @@ export function PreviewDrawer({
   onBrowse,
   onOpenExternal,
   archiveUi,
+  onSwitchCenter,
 }: {
   /** 焦点窗格主选中（null = 占位提示） */
   entry: FileEntry | null;
@@ -42,6 +43,8 @@ export function PreviewDrawer({
   onOpenExternal: (path: string) => void;
   /** v0.54 压缩包查看插件（zip + 插件开启时由 App 装配；缺省 = 信息卡） */
   archiveUi?: ArchiveUiProps;
+  /** v0.54.1 切换为居中大窗展示（与 PreviewCenter 的「切回侧边」互为逆操作） */
+  onSwitchCenter?: () => void;
 }) {
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const t = useT();
@@ -108,6 +111,16 @@ export function PreviewDrawer({
             </>
           ) : (
             <span className="min-w-0 flex-1 text-xs font-medium text-muted-foreground">{t("预览")}</span>
+          )}
+          {onSwitchCenter && (
+            <button
+              data-testid="preview-drawer-switch-center"
+              onClick={onSwitchCenter}
+              title={t("切换为居中展示")}
+              className="rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <RectangleVertical className="h-3.5 w-3.5" />
+            </button>
           )}
           <button
             onClick={onCollapse}
