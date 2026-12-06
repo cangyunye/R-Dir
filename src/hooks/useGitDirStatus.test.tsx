@@ -7,7 +7,7 @@ vi.mock("@/lib/api", () => ({
   gitStatusDir: (...args: unknown[]) => gitStatusDir(...args),
 }));
 
-import { useGitDirStatus } from "./useGitDirStatus";
+import { clearGitDirStatusCache, useGitDirStatus } from "./useGitDirStatus";
 
 const DIR = "C:/repo";
 
@@ -15,6 +15,7 @@ describe("useGitDirStatus（防抖探测）", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     gitStatusDir.mockReset();
+    clearGitDirStatusCache(); // 会话缓存跨用例残留清除
     gitStatusDir.mockResolvedValue([
       { index_status: " ", worktree_status: "M", path: "docs.md", old_path: null },
     ]);
@@ -58,6 +59,31 @@ describe("useGitDirStatus（防抖探测）", () => {
     vi.advanceTimersByTime(400);
     await act(async () => {});
     expect(result.current).toBeNull();
+  });
+
+  it("会话缓存：重挂载/切回同目录同步命中（列不闪）", async () => {
+    const a = renderHook(() => useGitDirStatus(DIR));
+    vi.advanceTimersByTime(400);
+    await act(async () => {});
+    expect(a.result.current?.get("docs.md")?.letter).toBe("M");
+    const calls = gitStatusDir.mock.calls.length;
+    a.unmount();
+    // 重挂载：初始化即命中缓存（列零闪烁），随后仍防抖重探刷新
+    const b = renderHook(() => useGitDirStatus(DIR));
+    expect(b.result.current?.get("docs.md")?.letter).toBe("M");
+    vi.advanceTimersByTime(400);
+    await act(async () => {});
+    expect(gitStatusDir.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("探测失败缓存 null：切回不闪出旧角标", async () => {
+    gitStatusDir.mockRejectedValueOnce("GIT_ERR|boom");
+    const a = renderHook(() => useGitDirStatus(DIR));
+    vi.advanceTimersByTime(400);
+    await act(async () => {});
+    expect(a.result.current).toBeNull();
+    a.rerender(); // 无 bump 重渲染
+    expect(a.result.current).toBeNull();
   });
 
   it("空状态 → 空 Map（清除旧角标而非保留陈值）", async () => {

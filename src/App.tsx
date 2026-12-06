@@ -6987,6 +6987,11 @@ useEffect(() => {
             onBrowse={() => actionsRef.current.toggleBrowse?.()}
             onOpenExternal={openFileExternal}
             archiveUi={makeArchiveUi(selInEntries ? previewEntry : treePreviewEntry)}
+            onSwitchCenter={
+              previewEntry
+                ? () => updatePreviewPrefs({ displayMode: "center", expanded: true })
+                : undefined
+            }
           />
         )}
 
