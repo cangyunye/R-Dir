@@ -155,9 +155,12 @@ export function BrowseMode({
         )}
       </div>
 
-      {/* 底部横向缩略图条 */}
+      {/* 底部横向缩略图条：滚轮/拖拽横移（v0.54.1 隐藏滚动条——纯滚轮交互更干净） */}
       <footer className="shrink-0 border-t border-white/10 px-3 py-2">
-        <div ref={stripRef} className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+        <div
+          ref={stripRef}
+          className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {list.map((e, i) => {
             const active = i === index;
             const kind = previewKindOf(e);
