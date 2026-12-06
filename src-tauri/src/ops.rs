@@ -1679,7 +1679,9 @@ mod dest_norm_tests {
 
     #[test]
     fn permission_denied_hint_mentions_target_dir() {
-        let e = std::io::Error::from_raw_os_error(5);
+        // 按 ErrorKind 构造而非 raw_os_error(5)：Linux 的 5 是 EIO（Input/output
+        // error）而非拒绝访问，平台无关地锁定 PermissionDenied 语义
+        let e = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         let msg = io_hint(e);
         assert!(msg.contains("目标目录可能需要管理员权限"), "got: {msg}");
         assert!(msg.contains("只读、已锁定"), "got: {msg}");
