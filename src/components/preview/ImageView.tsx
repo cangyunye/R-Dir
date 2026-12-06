@@ -225,8 +225,6 @@ export function ImageView({
   const effW = transformSwapsDimensions(transform) ? natSize.h : natSize.w;
   // 显示比自然尺寸的百分比（zoom=1 时即当前模式的适配比）
   const actualPct = effW > 0 ? Math.round((layout.w / effW) * 100) : 0;
-  const fitActive = zoom === 1;
-  const percent = fitActive ? t("适配") : `${actualPct}%`;
   const fitView = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
@@ -238,7 +236,6 @@ export function ImageView({
     setZoom(clampZoom(baseW > 0 ? natSize.w / baseW : 1));
     setPan({ x: 0, y: 0 });
   };
-  const actualActive = !fitActive && actualPct === 100;
 
   const sx = transform.flipH ? -1 : 1;
   const sy = transform.flipV ? -1 : 1;
@@ -287,52 +284,44 @@ export function ImageView({
         )}
       </div>
       {showToolbar && url && natSize.w > 0 && (
-        <div className="flex shrink-0 justify-center">
-          <div
-            data-testid="iv-toolbar"
-            className="flex w-fit items-center gap-1 rounded-b-lg border border-t-0 border-white/10 bg-background/80 px-2 py-0.5 text-[11px] text-muted-foreground backdrop-blur-sm"
+        // v0.54.1 定稿：无背景纯文字行「− 适配 + 百分比%」——适配点按回适配，
+        // 尾数为相对原图的当前缩放比；不加任何底色/边框，浮在暗底上不抢画面
+        <div
+          data-testid="iv-toolbar"
+          className="flex w-fit items-center gap-2 px-2 py-0.5 text-[11px] text-zinc-400"
+        >
+          <button
+            data-testid="iv-zoom-out"
+            className="px-0.5 hover:text-zinc-100"
+            onClick={() => applyZoom(zoom / ZOOM_STEP)}
+            title={t("缩小")}
           >
-            <button
-              data-testid="iv-zoom-out"
-              className="rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground"
-              onClick={() => applyZoom(zoom / ZOOM_STEP)}
-              title={t("缩小")}
-            >
-              −
-            </button>
-            <span className="w-11 text-center font-mono tabular-nums">{percent}</span>
-            <button
-              data-testid="iv-zoom-in"
-              className="rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground"
-              onClick={() => applyZoom(zoom * ZOOM_STEP)}
-              title={t("放大")}
-            >
-              +
-            </button>
-            <span className="mx-0.5 h-3.5 w-px bg-border" />
-            <button
-              data-testid="iv-fit"
-              onClick={fitView}
-              title={t("适配窗口")}
-              className={cn(
-                "rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground",
-                fitActive && "bg-accent text-foreground",
-              )}
-            >
-              {t("适配")}
-            </button>
-            <button
-              data-testid="iv-actual"
-              onClick={actualSize}
-              title={t("实际大小")}
-              className={cn(
-                "rounded px-1.5 py-0.5 hover:bg-accent hover:text-foreground",
-                actualActive && "bg-accent text-foreground",
-              )}
-            >
-              100%
-            </button>
-          </div>
+            −
+          </button>
+          <button
+            data-testid="iv-fit"
+            onClick={fitView}
+            title={t("适配窗口")}
+            className="px-0.5 hover:text-zinc-100"
+          >
+            {t("适配")}
+          </button>
+          <button
+            data-testid="iv-zoom-in"
+            className="px-0.5 hover:text-zinc-100"
+            onClick={() => applyZoom(zoom * ZOOM_STEP)}
+            title={t("放大")}
+          >
+            +
+          </button>
+          <span
+            data-testid="iv-percent"
+            className="min-w-9 text-center font-mono tabular-nums"
+            title={t("实际大小")}
+            onClick={actualSize}
+          >
+            {actualPct}%
+          </span>
         </div>
       )}
     </div>
