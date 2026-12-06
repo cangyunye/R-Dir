@@ -594,3 +594,53 @@ html.dark .sheet-view:not([data-mode="light"]),
   background: var(--sv-hover) !important;
   color: var(--sv-text) !important;
 }
+
+/* ===== 表格预览滚动条（v0.55）：透明轨道 + 悬浮胶囊滑块 =====
+   13px 占位、4px 透明边框 → 视觉 ~5px 圆角胶囊；默认中性灰，
+   hover/拖动渐变主题强调色；scrollbar-color 兜底 Firefox（继承到子滚动容器）。 */
+.sheet-view {
+  --scroll-thumb: rgba(26, 36, 32, 0.2);
+  --scroll-thumb-hover: rgba(15, 122, 92, 0.55);
+  --scroll-track: transparent;
+}
+/* Firefox 兜底:仅在不支持 ::-webkit-scrollbar 的环境启用 scrollbar-width/color
+   ——Chromium 121+ 也支持这两个属性,若无条件设置会作废下面的精细胶囊样式 */
+@supports not selector(::-webkit-scrollbar) {
+  .sheet-view {
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    scrollbar-width: thin;
+  }
+}
+html.dark .sheet-view:not([data-mode="light"]),
+.sheet-view[data-mode="dark"] {
+  --scroll-thumb: rgba(232, 239, 235, 0.16);
+  --scroll-thumb-hover: rgba(52, 211, 153, 0.55);
+}
+/* WebKit/Chromium 精细控制（作用于 .sheet-view 内所有滚动容器：网格/页签栏） */
+.sheet-view ::-webkit-scrollbar {
+  width: 13px;
+  height: 13px;
+}
+.sheet-view ::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+.sheet-view ::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+}
+.sheet-view ::-webkit-scrollbar-thumb:hover,
+.sheet-view ::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-hover);
+  background-clip: padding-box;
+}
+.sheet-view ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* 箭头按钮隐藏:避免 ::-webkit-scrollbar 定制后仍带原生上下箭头 */
+.sheet-view ::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}

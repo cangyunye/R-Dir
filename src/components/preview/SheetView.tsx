@@ -522,7 +522,7 @@ export function SheetView({
     >
       {/* 页签栏(demo 式下划线页签) */}
       <div
-        className="flex items-center gap-1 overflow-x-auto border-b border-[var(--sv-line)] bg-[var(--sv-surface)] px-2"
+        className="flex items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-[var(--sv-line)] bg-[var(--sv-surface)] px-2"
         data-testid="sheet-tabs"
       >
         {info === null ? (
@@ -683,7 +683,7 @@ export function SheetView({
             tabIndex={0}
             onKeyDown={onKeyDown}
             onScroll={onScroll}
-            className="min-h-0 flex-1 select-none overflow-auto bg-[var(--sv-surface)] outline-none"
+            className="min-h-0 flex-1 select-none overflow-auto bg-[var(--sv-surface)] outline-none [scrollbar-gutter:stable]"
             data-testid="sheet-grid"
           >
             {/* sticky 头:列字母+列名一体,行号列横向冻结;角格=全选 */}
