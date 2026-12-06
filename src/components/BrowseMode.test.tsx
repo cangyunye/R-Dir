@@ -118,7 +118,7 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
     mockProbe.mockReset();
   });
 
-  it("顶栏 10 钮齐备（旋转/翻转/四适配模式/相册面板/全屏）", () => {
+  it("顶栏 9 钮齐备（旋转/翻转/四适配模式/相册面板；全屏钮已移除）", () => {
     setup([entry("a.png")]);
     for (const title of [
       "左转90°",
@@ -130,10 +130,10 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
       "适配高度",
       "适配宽度",
       "相册面板",
-      "全屏",
     ]) {
       expect(screen.getByTitle(title)).toBeTruthy();
     }
+    expect(screen.queryByTitle("全屏")).toBeNull();
   });
 
   it("header 三栏网格：工具条位于独立中栏（不随文件名长短漂移）", () => {

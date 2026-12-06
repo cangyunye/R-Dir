@@ -17,7 +17,6 @@ import {
   FlipHorizontal,
   FlipVertical,
   GalleryHorizontal,
-  Maximize,
   MoveHorizontal,
   MoveVertical,
   RotateCcw,
@@ -25,13 +24,11 @@ import {
   Scan,
   X,
 } from "lucide-react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FileIcon } from "@/components/FileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
 import { previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
 import { isSniffedImage } from "@/lib/probe";
-import { isTauri } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry } from "@/lib/types";
@@ -75,7 +72,6 @@ export function BrowseMode({
   const [fitMode, setFitMode] = useState<PreviewFitMode>("contain");
   const [zoomScale, setZoomScale] = useState(1);
   const [stripVisible, setStripVisible] = useState(true);
-  const [fullscreen, setFullscreen] = useState(false);
 
   // 切换图片：显示变换与缩放重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）
   useEffect(() => {
@@ -91,18 +87,6 @@ export function BrowseMode({
   };
   const nudgeZoom = (factor: number) => {
     setZoomScale((z) => clampZoom(z * factor));
-  };
-  const toggleFullscreen = () => {
-    if (isTauri()) {
-      const w = getCurrentWindow();
-      void w.isFullscreen().then((fs) => w.setFullscreen(!fs)).catch(() => {});
-      setFullscreen((v) => !v);
-      return;
-    }
-    // web：浏览器全屏 API
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else void document.documentElement.requestFullscreen().catch(() => {});
-    setFullscreen((v) => !v);
   };
 
   // 当前项滚动居中
@@ -220,11 +204,6 @@ export function BrowseMode({
           e.stopPropagation();
           nudgeZoom(ZOOM_STEP);
           break;
-        case "F11":
-          e.preventDefault();
-          e.stopPropagation();
-          toggleFullscreen();
-          break;
         case "g":
         case "G":
           e.preventDefault();
@@ -274,7 +253,8 @@ export function BrowseMode({
           </span>
         </div>
 
-        {/* 工具条：旋转/翻转 | 适配四模式 | 相册面板/全屏（键位见底部提示） */}
+        {/* 工具条：旋转/翻转 | 适配四模式 | 相册面板（全屏钮移除：Tauri capability
+            放行后仍无效的机型差异未定，待后续再议；键位见底部提示） */}
         <div className="flex items-center gap-1" data-testid="browse-toolbar">
           <button className={toolBtn} title={t("左转90°")} onClick={() => rotate(-1)}>
             <RotateCcw className="h-4 w-4" />
@@ -306,13 +286,6 @@ export function BrowseMode({
             onClick={() => setStripVisible((v) => !v)}
           >
             <GalleryHorizontal className="h-4 w-4" />
-          </button>
-          <button
-            className={cn(toolBtn, fullscreen && toolBtnActive)}
-            title={t("全屏")}
-            onClick={toggleFullscreen}
-          >
-            <Maximize className="h-4 w-4" />
           </button>
         </div>
 
