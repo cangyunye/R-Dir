@@ -424,6 +424,28 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect(page.getByTestId("preview-sheet")).toContainText("区域");
   });
 
+  test("S6 浏览模式按类型出工具条：表格/文档无图像钮，图片才有", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    await page.getByTestId("preview-browse-btn").click();
+    await expect(page.getByTestId("browse-mode")).toBeVisible();
+    // 表格类型:data-kind=sheet,不渲染任何图像工具钮
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "sheet");
+    await expect(page.getByTitle("左转90°")).toHaveCount(0);
+    await expect(page.getByTitle("相册面板")).toHaveCount(0);
+    // 缩略图条保留(表格也能切换):直接点条目切换,免排序位置假设
+    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 3/);
+    await page.getByTestId("browse-mode").locator('button[title="文档.docx"]').click();
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "doc");
+    await expect(page.getByTitle("左转90°")).toHaveCount(0);
+    // 回到表格条目仍是 sheet
+    await page.getByTestId("browse-mode").locator('button[title="销售数据.xlsx"]').click();
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "sheet");
+    await page.keyboard.press("Escape");
+  });
+
   test("S5 demo 式交互：搜索过滤/列头选整列状态栏摘要/快速复制 toast", async ({ page }) => {
     await openPreview(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -481,6 +503,9 @@ test.describe("图文浏览模式", () => {
 
     const browse = page.getByTestId("browse-mode");
     await expect(browse).toBeVisible();
+    // v0.55 图片类型:工具条出全套图像钮
+    await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "image");
+    await expect(page.getByTitle("左转90°")).toBeVisible();
     // 只收录可预览类型：a.png/b.png/c.jpg/doc.pdf 共 4 项（skip.zip 不参与）
     await expect(page.getByTestId("browse-counter")).toHaveText("1 / 4");
     await expect(browse.locator('button[title="skip.zip"]')).toHaveCount(0);

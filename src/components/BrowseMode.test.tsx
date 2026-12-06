@@ -120,6 +120,7 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
 
   it("顶栏 9 钮齐备（旋转/翻转/四适配模式/相册面板；全屏钮已移除）", () => {
     setup([entry("a.png")]);
+    expect(screen.getByTestId("browse-toolbar").getAttribute("data-kind")).toBe("image");
     for (const title of [
       "左转90°",
       "右转90°",
@@ -172,6 +173,42 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
     fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
     fireEvent.keyDown(window, { key: "ArrowRight" });
     expect(onNavigate).toHaveBeenCalledWith("/mock/home/b.png");
+  });
+
+  it("v0.55 非图片类型不出图片工具条：文本/文档/表格 data-kind 正确且容器内无按钮", () => {
+    const cases: [string, string][] = [
+      ["a.md", "text"],
+      ["c.pdf", "doc"],
+      ["d.xlsx", "sheet"],
+    ];
+    for (const [name, kind] of cases) {
+      const { unmount } = render(
+        <BrowseMode list={[entry(name)]} primaryPath={null} onNavigate={vi.fn()} {...base} />,
+      );
+      const bar = screen.getByTestId("browse-toolbar");
+      expect(bar.getAttribute("data-kind"), name).toBe(kind);
+      expect(bar.querySelector("button"), name).toBeNull();
+      expect(screen.queryByTitle("左转90°"), name).toBeNull();
+      expect(screen.queryByTitle("相册面板"), name).toBeNull();
+      unmount();
+    }
+  });
+
+  it("v0.55 非图片类型：图片专属键不吞导航；Ctrl+←→ 不旋转；G 仍可开关缩略图条", () => {
+    const { onNavigate } = setup([entry("a.md"), entry("b.md")], "/mock/home/a.md");
+    // 数字键（适配模式）与 h/v（翻转）在文本类型无副作用、不阻断后续导航
+    fireEvent.keyDown(window, { key: "6" });
+    fireEvent.keyDown(window, { key: "h" });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(onNavigate).toHaveBeenCalledWith("/mock/home/b.md");
+    // Ctrl+→:文本类型不触发旋转（onNavigate 也不动）
+    const calls = onNavigate.mock.calls.length;
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    expect(onNavigate.mock.calls.length).toBe(calls);
+    // G 全类型可用:缩略图条仍能收起/展开
+    expect(screen.getByTestId("browse-mode").querySelector('button[title="a.md"]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: "G" });
+    expect(screen.getByTestId("browse-mode").querySelector('button[title="a.md"]')).toBeNull();
   });
 
   it("F11 / − / + 按键不抛错（全屏 web 兜底、缩放下限钳 1）", () => {

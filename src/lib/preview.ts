@@ -118,6 +118,24 @@ export function previewKindOf(entry: FileEntry): PreviewKind {
   }
 }
 
+/** v0.55 浏览模式分型（顶栏工具条按类型渲染）：image 图片 / video 视频 /
+ *  audio 音乐 / text 文本 / doc 文档(Word/PDF/PPT) / sheet 表格(Excel) / other 其他。
+ *  无扩展名嗅探命中的图片由调用方（BrowseMode）先判 image 再落本函数。 */
+export type BrowseKind = "image" | "video" | "audio" | "text" | "doc" | "sheet" | "other";
+
+export function browseKindOf(entry: FileEntry): BrowseKind {
+  const pk = previewKindOf(entry);
+  if (pk === "image") return "image";
+  if (pk === "text" || pk === "text-probe") return "text";
+  if (pk === "sheet") return "sheet";
+  if (pk === "doc") return "doc";
+  // info 桶按 filekind 细分：视频/音频独立成类（未来播放器接入），其余归 other
+  const fk = fileKindOf(entry);
+  if (fk === "video") return "video";
+  if (fk === "audio") return "audio";
+  return "other";
+}
+
 /** 是否可预览内容（图文浏览模式收录依据；info 与 text-probe 不参与——未知类型批量读内容是 IO 放大） */
 export function isPreviewable(entry: FileEntry): boolean {
   const kind = previewKindOf(entry);
