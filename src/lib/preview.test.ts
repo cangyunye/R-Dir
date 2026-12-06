@@ -11,7 +11,6 @@ import {
   computeImageLayout,
   IDENTITY_TRANSFORM,
   type ImageTransform,
-  type PreviewFitMode,
 } from "./preview";
 import type { FileEntry } from "./types";
 
