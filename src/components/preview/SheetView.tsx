@@ -56,11 +56,6 @@ import {
 import type { SheetData, SheetInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
-import {
-  loadSheetScheme,
-  saveSheetScheme,
-  type SheetScheme,
-} from "@/lib/persist";
 
 /** 首窗/续载行数(后端防御上限 2000) */
 const WINDOW_ROWS = 500;
@@ -75,6 +70,10 @@ const VR_BUFFER = 6;
 
 /** 密度:舒适 34px / 紧凑 26px(默认舒适,与 demo 原型一致) */
 type Density = "comfortable" | "compact";
+
+/** 配色覆盖:auto 跟随应用深浅色(默认);light/dark 为会话级手动覆盖,
+ *  应用主题一旦变更即回归 auto(避免"点过一次就再不跟随"的陷阱) */
+type SheetScheme = "auto" | "light" | "dark";
 const ROW_H: Record<Density, number> = { comfortable: 34, compact: 26 };
 
 /** 复制格式(demo 口径 + 保留 YAML);label 在组件内 t() 化(Markdown/HTML 需词表) */
@@ -178,7 +177,7 @@ export function SheetView({
     () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
   );
   /** 用户手动配色覆盖(auto 跟随应用/Browse 强制深色;light/dark 显式) */
-  const [scheme, setScheme] = useState<SheetScheme>(() => loadSheetScheme());
+  const [scheme, setScheme] = useState<SheetScheme>("auto");
   /** 已访问工作表的行窗缓存:切页签免重载(行窗 500/表,量级可控) */
   const cacheRef = useRef<Map<string, SheetData>>(new Map());
   /** 当前激活表的实时引用:慢 promise 晚到时防串页(闭包里的 state 是旧值) */
@@ -259,11 +258,13 @@ export function SheetView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  // 应用深浅色切换监听(菜单门户配色跟随)
+  // 应用深浅色切换监听(菜单门户配色跟随;v0.55.1 同时把手动配色覆盖重置为 auto,
+  // 修复「xlsx 预览不随应用浅深主题同步」——覆盖只在本轮主题内有效)
   useEffect(() => {
-    const ob = new MutationObserver(() =>
-      setHtmlDark(document.documentElement.classList.contains("dark")),
-    );
+    const ob = new MutationObserver(() => {
+      setHtmlDark(document.documentElement.classList.contains("dark"));
+      setScheme("auto");
+    });
     ob.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => ob.disconnect();
   }, []);
@@ -481,9 +482,7 @@ export function SheetView({
   /** data-mode:auto 时保留 Browse 强制深色;显式覆盖时直给 */
   const modeAttr = scheme === "auto" ? (forceDark ? "dark" : undefined) : scheme;
   const toggleScheme = () => {
-    const next: SheetScheme = darkPalette ? "light" : "dark";
-    setScheme(next);
-    saveSheetScheme(next);
+    setScheme(darkPalette ? "light" : "dark");
   };
   const menuCls = cn(
     "sheet-view min-w-36 border-[var(--sv-line-strong)] bg-[var(--sv-surface)] text-[var(--sv-text)]",

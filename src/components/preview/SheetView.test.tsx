@@ -45,7 +45,7 @@ function setupClipboard() {
 describe("SheetView 表格预览(v0.55)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    localStorage.removeItem("rfm.sheet-scheme");
+    document.documentElement.classList.remove("dark");
     mockInfo.mockResolvedValue(info);
     mockRead.mockImplementation((_path, sheet) => {
       // 第二个表给一份不同数据,验证切页签确实重取
@@ -181,7 +181,7 @@ describe("SheetView 表格预览(v0.55)", () => {
     expect(comfortable.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("配色切换钮:auto(浅)→深→亮,data-mode 随动并持久化", async () => {
+  it("配色切换钮:auto→深→亮;应用主题变更时覆盖重置回 auto(同步跟随)", async () => {
     render(<SheetView path="/mock/a.xlsx" className="h-full" />);
     await waitFor(() => expect(screen.getByTestId("sheet-dims")).toBeTruthy());
     const root = screen.getByTestId("preview-sheet");
@@ -192,8 +192,10 @@ describe("SheetView 表格预览(v0.55)", () => {
     expect(root.getAttribute("data-mode")).toBe("dark");
     fireEvent.click(toggle);
     expect(root.getAttribute("data-mode")).toBe("light");
-    // 持久化:重挂载保持 light 覆盖
-    expect(localStorage.getItem("rfm.sheet-scheme")).toBe("light");
+    // 应用切到深色主题 → 手动覆盖自动作废,回 auto(不再「点过一次就永不同步」)
+    document.documentElement.classList.add("dark");
+    await waitFor(() => expect(root.getAttribute("data-mode")).toBeNull());
+    document.documentElement.classList.remove("dark");
   });
 
   it("关掉「首行作表头」:首行回到数据流,复制 CSV 不再带表头行", async () => {

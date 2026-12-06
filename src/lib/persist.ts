@@ -474,28 +474,6 @@ export function saveMenuConfig(cfg: MenuConfig): void {
   }
 }
 
-// ---- v0.55 表格预览配色（auto 跟随应用深浅色；light/dark 用户手动覆盖） ----
-const SHEET_SCHEME_KEY = "rfm.sheet-scheme";
-
-export type SheetScheme = "auto" | "light" | "dark";
-
-export function loadSheetScheme(): SheetScheme {
-  try {
-    const v = localStorage.getItem(SHEET_SCHEME_KEY);
-    return v === "light" || v === "dark" || v === "auto" ? v : "auto";
-  } catch {
-    return "auto";
-  }
-}
-
-export function saveSheetScheme(v: SheetScheme): void {
-  try {
-    localStorage.setItem(SHEET_SCHEME_KEY, v);
-  } catch {
-    /* ignore */
-  }
-}
-
 // ---- v0.55 文件图标方案：系统原生（按扩展名/exe 按文件取关联应用图标）或内置自绘 ----
 const NATIVE_ICONS_KEY = "rfm.native-icons";
 

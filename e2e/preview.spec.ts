@@ -454,6 +454,32 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await page.keyboard.press("Escape");
   });
 
+  test("S7 表格配色随应用深浅主题同步；手动覆盖在主题切换时回归 auto", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const drawer = page.getByTestId("preview-drawer");
+    const sheetRoot = drawer.getByTestId("preview-sheet");
+    await expect(sheetRoot).toContainText("SO-001");
+    const bg = () => sheetRoot.evaluate((el) => getComputedStyle(el).backgroundColor);
+    // 浅色应用 → 浅色表格
+    expect(await bg()).toBe("rgb(255, 255, 255)");
+    // 应用切深色 → 表格跟随（修复不随主题同步的问题）
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(17, 24, 22)");
+    // 应用回浅色 → 跟随
+    await page.getByRole("button", { name: /切换到浅色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(255, 255, 255)");
+    // 手动覆盖深色（白底应用下）
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    expect(await bg()).toBe("rgb(17, 24, 22)");
+    // 应用再切深→浅：覆盖应已重置，表格继续自动跟随（回白）
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await page.getByRole("button", { name: /切换到浅色主题/ }).first().click();
+    await expect.poll(bg).toBe("rgb(255, 255, 255)");
+  });
+
   test("S5 demo 式交互：搜索过滤/列头选整列状态栏摘要/快速复制 toast", async ({ page }) => {
     await openPreview(page);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
