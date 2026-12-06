@@ -112,3 +112,74 @@ describe("BrowseMode 图文浏览模式", () => {
     expect(tile!.className).toContain("w-20");
   });
 });
+
+describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
+  beforeEach(() => {
+    mockProbe.mockReset();
+  });
+
+  it("顶栏 10 钮齐备（旋转/翻转/四适配模式/相册面板/全屏）", () => {
+    setup([entry("a.png")]);
+    for (const title of [
+      "左转90°",
+      "右转90°",
+      "水平翻转",
+      "垂直翻转",
+      "适配窗口",
+      "填满窗口",
+      "适配高度",
+      "适配宽度",
+      "相册面板",
+      "全屏",
+    ]) {
+      expect(screen.getByTitle(title)).toBeTruthy();
+    }
+  });
+
+  it("header 三栏网格：工具条位于独立中栏（不随文件名长短漂移）", () => {
+    const strip = render(<BrowseMode list={[entry("a.png")]} primaryPath={null} onNavigate={vi.fn()} {...base} />);
+    const header = strip.container.querySelector("header");
+    expect(header?.className).toContain("grid-cols-[1fr_auto_1fr]");
+  });
+
+  it("数字键切换适配模式（1 实际大小 / 2 宽 / 3 高 / 5 窗口 / 6 填满），高亮随动", () => {
+    setup([entry("a.png")]);
+    const fitBtn = (title: string) => screen.getByTitle(title);
+    expect(fitBtn("适配窗口").className).toContain("bg-primary/25");
+    fireEvent.keyDown(window, { key: "6" });
+    expect(fitBtn("填满窗口").className).toContain("bg-primary/25");
+    expect(fitBtn("适配窗口").className).not.toContain("bg-primary/25");
+    fireEvent.keyDown(window, { key: "3" });
+    expect(fitBtn("适配高度").className).toContain("bg-primary/25");
+    fireEvent.keyDown(window, { key: "5" });
+    expect(fitBtn("适配窗口").className).toContain("bg-primary/25");
+    fireEvent.keyDown(window, { key: "1" });
+    // actual 模式无高亮钮（100% 键在浏览模式不展示），但其他钮全部退高亮
+    expect(fitBtn("适配窗口").className).not.toContain("bg-primary/25");
+  });
+
+  it("G 开关相册面板（缩略图条显隐）", () => {
+    setup([entry("a.png"), entry("b.png")]);
+    expect(screen.getByTestId("browse-mode").querySelector('button[title="a.png"]')).not.toBeNull();
+    fireEvent.keyDown(window, { key: "G" });
+    expect(screen.getByTestId("browse-mode").querySelector('button[title="a.png"]')).toBeNull();
+    fireEvent.keyDown(window, { key: "G" });
+    expect(screen.getByTestId("browse-mode").querySelector('button[title="a.png"]')).not.toBeNull();
+  });
+
+  it("Ctrl+←/→ 旋转后普通 ←/→ 仍可切换图片（不互相破坏）", () => {
+    const { onNavigate } = setup([entry("a.png"), entry("b.png")], "/mock/home/a.png");
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(onNavigate).toHaveBeenCalledWith("/mock/home/b.png");
+  });
+
+  it("F11 / − / + 按键不抛错（全屏 web 兜底、缩放下限钳 1）", () => {
+    setup([entry("a.png")]);
+    expect(() => {
+      fireEvent.keyDown(window, { key: "F11" });
+      fireEvent.keyDown(window, { key: "-" });
+      fireEvent.keyDown(window, { key: "+" });
+    }).not.toThrow();
+  });
+});

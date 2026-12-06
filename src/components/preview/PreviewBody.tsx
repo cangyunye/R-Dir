@@ -45,6 +45,8 @@ export function PreviewBody({
   onImageNaturalSize,
   imageTransform = IDENTITY_TRANSFORM,
   imageFitMode = "contain",
+  imageZoomScale,
+  onImageZoomScaleChange,
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
@@ -57,6 +59,9 @@ export function PreviewBody({
   imageTransform?: ImageTransform;
   /** v0.54.1 浏览模式：适配模式（工具条下发）；缺省 contain */
   imageFitMode?: PreviewFitMode;
+  /** v0.54.1 浏览模式：受控缩放倍率（键盘 −/+ 下发）与回调 */
+  imageZoomScale?: number;
+  onImageZoomScaleChange?: (z: number) => void;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -73,6 +78,8 @@ export function PreviewBody({
           onNaturalSize={onImageNaturalSize}
           transform={imageTransform}
           fitMode={imageFitMode}
+          zoomScale={imageZoomScale}
+          onZoomScaleChange={onImageZoomScaleChange}
         />
       );
     case "text":

@@ -29,7 +29,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FileIcon } from "@/components/FileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
-import { previewKindOf, IDENTITY_TRANSFORM, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
+import { previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
 import { isSniffedImage } from "@/lib/probe";
 import { isTauri } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
@@ -70,15 +70,17 @@ export function BrowseMode({
   const tileRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const t = useT();
 
-  // ---- v0.54.1 显示变换 / 适配模式 / 相册面板 / 全屏 ----
+  // ---- v0.54.1 显示变换 / 适配模式 / 相册面板 / 全屏 / 缩放 ----
   const [transform, setTransform] = useState<ImageTransform>(IDENTITY_TRANSFORM);
   const [fitMode, setFitMode] = useState<PreviewFitMode>("contain");
+  const [zoomScale, setZoomScale] = useState(1);
   const [stripVisible, setStripVisible] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
 
-  // 切换图片：显示变换重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）
+  // 切换图片：显示变换与缩放重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）
   useEffect(() => {
     setTransform(IDENTITY_TRANSFORM);
+    setZoomScale(1);
   }, [index]);
 
   const rotate = (dir: 1 | -1) => {
@@ -86,6 +88,9 @@ export function BrowseMode({
   };
   const flip = (axis: "H" | "V") => {
     setTransform((tf) => (axis === "H" ? { ...tf, flipH: !tf.flipH } : { ...tf, flipV: !tf.flipV }));
+  };
+  const nudgeZoom = (factor: number) => {
+    setZoomScale((z) => clampZoom(z * factor));
   };
   const toggleFullscreen = () => {
     if (isTauri()) {
@@ -118,13 +123,34 @@ export function BrowseMode({
         if (next !== index) onNavigate(list[next].path);
       };
       switch (e.key) {
+        // v0.54.1 Ctrl+←/→ = 左转/右转 90°（显示态变换）；普通方向键 = 切换
         case "ArrowRight":
+          if (e.ctrlKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            rotate(1);
+            break;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          step(1);
+          break;
         case "ArrowDown":
           e.preventDefault();
           e.stopPropagation();
           step(1);
           break;
         case "ArrowLeft":
+          if (e.ctrlKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            rotate(-1);
+            break;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          step(-1);
+          break;
         case "ArrowUp":
           e.preventDefault();
           e.stopPropagation();
@@ -144,6 +170,60 @@ export function BrowseMode({
           e.preventDefault();
           e.stopPropagation();
           if (current) onOpenExternal(current.path);
+          break;
+        // v0.54.1 专属键位：适配/缩放/翻转/相册面板（仅浏览模式，全局无冲突）
+        case "1":
+          e.preventDefault();
+          e.stopPropagation();
+          setFitMode("actual");
+          break;
+        case "2":
+          e.preventDefault();
+          e.stopPropagation();
+          setFitMode("fitW");
+          break;
+        case "3":
+          e.preventDefault();
+          e.stopPropagation();
+          setFitMode("fitH");
+          break;
+        case "5":
+          e.preventDefault();
+          e.stopPropagation();
+          setFitMode("contain");
+          break;
+        case "6":
+          e.preventDefault();
+          e.stopPropagation();
+          setFitMode("cover");
+          break;
+        case "h":
+        case "H":
+          e.preventDefault();
+          e.stopPropagation();
+          flip("H");
+          break;
+        case "v":
+        case "V":
+          e.preventDefault();
+          e.stopPropagation();
+          flip("V");
+          break;
+        case "-":
+          e.preventDefault();
+          e.stopPropagation();
+          nudgeZoom(1 / ZOOM_STEP);
+          break;
+        case "+":
+        case "=":
+          e.preventDefault();
+          e.stopPropagation();
+          nudgeZoom(ZOOM_STEP);
+          break;
+        case "F11":
+          e.preventDefault();
+          e.stopPropagation();
+          toggleFullscreen();
           break;
         case "g":
         case "G":
@@ -181,15 +261,21 @@ export function BrowseMode({
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-black/90 text-zinc-100" data-testid="browse-mode">
-      {/* 顶栏：文件名 + 工具条（v0.54.1 嵌中段空带）+ 序号 + 操作 */}
-      <header className="flex shrink-0 items-center gap-2 px-4 py-2.5">
-        {current && <FileIcon entry={current} size={16} />}
-        <span className="max-w-40 shrink truncate text-sm font-medium" title={current?.path}>
-          {current?.name ?? t("当前目录没有可预览的图片或文档")}
-        </span>
+      {/* 顶栏：三栏网格（左=文件名可截断 / 中=工具条恒居中 / 右=计数+操作）——
+          v0.54.1 工具条不再随文件名长短漂移 */}
+      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {current && <FileIcon entry={current} size={16} />}
+          <span
+            className="min-w-0 flex-1 truncate text-sm font-medium"
+            title={current?.path}
+          >
+            {current?.name ?? t("当前目录没有可预览的图片或文档")}
+          </span>
+        </div>
 
-        {/* v0.54.1 工具条：旋转/翻转 | 适配四模式 | 相册面板/全屏 */}
-        <div className="flex min-w-0 items-center gap-1 overflow-hidden" data-testid="browse-toolbar">
+        {/* 工具条：旋转/翻转 | 适配四模式 | 相册面板/全屏（键位见底部提示） */}
+        <div className="flex items-center gap-1" data-testid="browse-toolbar">
           <button className={toolBtn} title={t("左转90°")} onClick={() => rotate(-1)}>
             <RotateCcw className="h-4 w-4" />
           </button>
@@ -230,23 +316,25 @@ export function BrowseMode({
           </button>
         </div>
 
-        <span className="ml-auto shrink-0 font-mono text-xs text-zinc-400" data-testid="browse-counter">
-          {list.length > 0 ? `${index + 1} / ${list.length}` : "0 / 0"}
-        </span>
-        <button
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-white/20 px-2 py-1 text-xs transition-colors hover:bg-white/10 disabled:opacity-40"
-          disabled={!current}
-          onClick={() => current && onOpenExternal(current.path)}
-        >
-          <ExternalLink className="h-3.5 w-3.5" /> {t("外部打开")}
-        </button>
-        <button
-          className="flex shrink-0 items-center gap-1.5 rounded-md border border-white/20 px-2 py-1 text-xs transition-colors hover:bg-white/10"
-          onClick={onClose}
-          title={t("退出（Esc）")}
-        >
-          <X className="h-3.5 w-3.5" /> {t("退出")}
-        </button>
+        <div className="flex items-center justify-end gap-2">
+          <span className="shrink-0 font-mono text-xs text-zinc-400" data-testid="browse-counter">
+            {list.length > 0 ? `${index + 1} / ${list.length}` : "0 / 0"}
+          </span>
+          <button
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-white/20 px-2 py-1 text-xs transition-colors hover:bg-white/10 disabled:opacity-40"
+            disabled={!current}
+            onClick={() => current && onOpenExternal(current.path)}
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> {t("外部打开")}
+          </button>
+          <button
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-white/20 px-2 py-1 text-xs transition-colors hover:bg-white/10"
+            onClick={onClose}
+            title={t("退出（Esc）")}
+          >
+            <X className="h-3.5 w-3.5" /> {t("退出")}
+          </button>
+        </div>
       </header>
 
       {/* 中央内容（文本包浅色卡保证任何主题下可读） */}
@@ -263,6 +351,8 @@ export function BrowseMode({
             onOpenExternal={onOpenExternal}
             imageTransform={transform}
             imageFitMode={fitMode}
+            imageZoomScale={zoomScale}
+            onImageZoomScaleChange={setZoomScale}
           />
         )}
       </div>

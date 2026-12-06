@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import {
   IDENTITY_TRANSFORM,
+  ZOOM_STEP,
+  clampZoom,
   computeImageLayout,
   transformSwapsDimensions,
   type ImageTransform,
@@ -54,12 +56,6 @@ function cacheSet(key: string, url: string) {
   }
 }
 
-const ZOOM_MIN = 1;
-const ZOOM_MAX = 10;
-const ZOOM_STEP = 1.2;
-
-const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-
 export function ImageView({
   path,
   mtime,
@@ -72,6 +68,9 @@ export function ImageView({
   fitMode = "contain",
   /** 底部紧凑工具条（侧边栏/居中大窗显示；浏览模式控制收敛到顶栏，传 false 隐藏） */
   showToolbar = true,
+  /** 受控缩放倍率（≥1，相对当前适配模式基准；缺省 = 组件内部自管，浏览模式键盘 −/+ 经此下发） */
+  zoomScale,
+  onZoomScaleChange,
 }: {
   path: string;
   mtime: number | null;
@@ -83,13 +82,21 @@ export function ImageView({
   transform?: ImageTransform;
   fitMode?: PreviewFitMode;
   showToolbar?: boolean;
+  zoomScale?: number;
+  onZoomScaleChange?: (z: number) => void;
 }) {
   const t = useT();
   const key = `${path}|${mtime ?? 0}`;
   const [url, setUrl] = useState<string | null>(() => cacheGet(key) ?? null);
   const [failed, setFailed] = useState(false);
-  /** 用户缩放倍率（相对当前适配模式的基准，≥1） */
-  const [zoom, setZoom] = useState(1);
+  /** 用户缩放倍率（相对当前适配模式的基准，≥1）；受控/非受控双模 */
+  const [zoomState, setZoomState] = useState(1);
+  const zoom = zoomScale ?? zoomState;
+  const setZoom = (z: number) => {
+    const c = clampZoom(z);
+    if (onZoomScaleChange) onZoomScaleChange(c);
+    else setZoomState(c);
+  };
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);

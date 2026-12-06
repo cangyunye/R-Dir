@@ -161,8 +161,8 @@ export function computeCenterWindowSize(
 
 // ==================== 浏览模式图片布局（v0.54.1 工具条计划） ====================
 
-/** 浏览模式图片适配模式 */
-export type PreviewFitMode = "contain" | "cover" | "fitH" | "fitW";
+/** 浏览模式图片适配模式（actual = 实际大小 100%，按交换后自然尺寸 1:1 显示） */
+export type PreviewFitMode = "contain" | "cover" | "fitH" | "fitW" | "actual";
 
 /** 图片显示变换（显示态，不写文件）：90° 步进旋转 + 双向镜像 */
 export interface ImageTransform {
@@ -172,6 +172,12 @@ export interface ImageTransform {
 }
 
 export const IDENTITY_TRANSFORM: ImageTransform = { rotate: 0, flipH: false, flipV: false };
+
+/** 缩放边界与步进（浏览模式键盘 −/+ 与滚轮共用） */
+export const ZOOM_MIN = 1;
+export const ZOOM_MAX = 10;
+export const ZOOM_STEP = 1.2;
+export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 
 /** 旋转 90°/270° 时显示宽高对调（适配基准按显示宽高算） */
 export function transformSwapsDimensions(t: ImageTransform): boolean {
@@ -217,6 +223,11 @@ export function computeImageLayout(
     case "fitW":
       dw = bw;
       dh = (bw / w) * h;
+      break;
+    // actual：实际大小 100%（交换后自然尺寸 1:1）
+    case "actual":
+      dw = w;
+      dh = h;
       break;
     case "contain":
     default:
