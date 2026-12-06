@@ -2,24 +2,48 @@
  * 图文浏览模式（v0.28.0）：目录内图片/文档的沉浸式浏览。
  * - 覆盖侧边栏+文件区（挂内容行容器 absolute inset-0，工具栏/状态栏保留），暗色背景
  * - 中央：PreviewBody 复用（图片大图 / 文本卡 / 文档首页缩略图卡）
+ * - v0.54.1 顶栏工具条（ImageGlass 式排布）：左转/右转90°、水平/垂直翻转、
+ *   适配窗口/填满窗口/适配高度/适配宽度、相册面板开关、全屏（桌面 tauri / web API）
  * - 底部缩略图条：图片 = ThumbImage 懒加载卡；文档/文本 = 图标+文件名小卡；
- *   收录清单由调用方给（App 经 useSniffPreviewList：可预览类型 + 未知类型嗅探命中
- *   的图片，v0.42），当前项高亮并滚动居中
- * - 键盘（capture 捕获，先于 App 全局分发）：←/→/↑/↓ 切换、Home/End、
+ *   收录清单由调用方给（App 经 useSniffPreviewList），当前项高亮并滚动居中；
+ *   横向滚动条隐藏（滚轮/拖拽横移）
+ * - 键盘（capture 捕获，先于 App 全局分发）：←/→/↑/↓ 切换、Home/End、G 相册面板、
  *   Enter 外部打开、ESC 退出；导航即选中（onNavigate → 窗格 selection），三方同步
  */
-import { useEffect, useRef } from "react";
-import { ExternalLink, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Expand,
+  ExternalLink,
+  FlipHorizontal,
+  FlipVertical,
+  GalleryHorizontal,
+  Maximize,
+  MoveHorizontal,
+  MoveVertical,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  X,
+} from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FileIcon } from "@/components/FileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
-import { previewKindOf } from "@/lib/preview";
+import { previewKindOf, IDENTITY_TRANSFORM, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
 import { isSniffedImage } from "@/lib/probe";
+import { isTauri } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry } from "@/lib/types";
 import { useModalLayer } from "@/hooks/useModalLayer";
 import { isTopModalLayer } from "@/lib/modal-stack";
+
+const FIT_MODES: { mode: PreviewFitMode; title: string; icon: typeof Scan }[] = [
+  { mode: "contain", title: "适配窗口", icon: Scan },
+  { mode: "cover", title: "填满窗口", icon: Expand },
+  { mode: "fitH", title: "适配高度", icon: MoveVertical },
+  { mode: "fitW", title: "适配宽度", icon: MoveHorizontal },
+];
 
 export function BrowseMode({
   list,
@@ -45,6 +69,36 @@ export function BrowseMode({
   const stripRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const t = useT();
+
+  // ---- v0.54.1 显示变换 / 适配模式 / 相册面板 / 全屏 ----
+  const [transform, setTransform] = useState<ImageTransform>(IDENTITY_TRANSFORM);
+  const [fitMode, setFitMode] = useState<PreviewFitMode>("contain");
+  const [stripVisible, setStripVisible] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  // 切换图片：显示变换重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）
+  useEffect(() => {
+    setTransform(IDENTITY_TRANSFORM);
+  }, [index]);
+
+  const rotate = (dir: 1 | -1) => {
+    setTransform((tf) => ({ ...tf, rotate: (((tf.rotate + dir * 90) % 360 + 360) % 360) as 0 | 90 | 180 | 270 }));
+  };
+  const flip = (axis: "H" | "V") => {
+    setTransform((tf) => (axis === "H" ? { ...tf, flipH: !tf.flipH } : { ...tf, flipV: !tf.flipV }));
+  };
+  const toggleFullscreen = () => {
+    if (isTauri()) {
+      const w = getCurrentWindow();
+      void w.isFullscreen().then((fs) => w.setFullscreen(!fs)).catch(() => {});
+      setFullscreen((v) => !v);
+      return;
+    }
+    // web：浏览器全屏 API
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen().catch(() => {});
+    setFullscreen((v) => !v);
+  };
 
   // 当前项滚动居中
   useEffect(() => {
@@ -91,6 +145,12 @@ export function BrowseMode({
           e.stopPropagation();
           if (current) onOpenExternal(current.path);
           break;
+        case "g":
+        case "G":
+          e.preventDefault();
+          e.stopPropagation();
+          setStripVisible((v) => !v);
+          break;
         case "Escape":
           e.preventDefault();
           e.stopPropagation();
@@ -113,17 +173,64 @@ export function BrowseMode({
     };
     strip.addEventListener("wheel", onWheel, { passive: false });
     return () => strip.removeEventListener("wheel", onWheel);
-  }, [list.length]);
+  }, [list.length, stripVisible]);
+
+  const toolBtn =
+    "flex items-center justify-center rounded-md border border-white/20 p-1.5 text-zinc-200 transition-colors hover:bg-white/10";
+  const toolBtnActive = "border-primary bg-primary/25 text-zinc-100";
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-black/90 text-zinc-100" data-testid="browse-mode">
-      {/* 顶栏：文件名 + 序号 + 操作 */}
-      <header className="flex shrink-0 items-center gap-3 px-4 py-2.5">
+      {/* 顶栏：文件名 + 工具条（v0.54.1 嵌中段空带）+ 序号 + 操作 */}
+      <header className="flex shrink-0 items-center gap-2 px-4 py-2.5">
         {current && <FileIcon entry={current} size={16} />}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={current?.path}>
+        <span className="max-w-40 shrink truncate text-sm font-medium" title={current?.path}>
           {current?.name ?? t("当前目录没有可预览的图片或文档")}
         </span>
-        <span className="shrink-0 font-mono text-xs text-zinc-400" data-testid="browse-counter">
+
+        {/* v0.54.1 工具条：旋转/翻转 | 适配四模式 | 相册面板/全屏 */}
+        <div className="flex min-w-0 items-center gap-1 overflow-hidden" data-testid="browse-toolbar">
+          <button className={toolBtn} title={t("左转90°")} onClick={() => rotate(-1)}>
+            <RotateCcw className="h-4 w-4" />
+          </button>
+          <button className={toolBtn} title={t("右转90°")} onClick={() => rotate(1)}>
+            <RotateCw className="h-4 w-4" />
+          </button>
+          <button className={toolBtn} title={t("水平翻转")} onClick={() => flip("H")}>
+            <FlipHorizontal className="h-4 w-4" />
+          </button>
+          <button className={toolBtn} title={t("垂直翻转")} onClick={() => flip("V")}>
+            <FlipVertical className="h-4 w-4" />
+          </button>
+          <span className="mx-0.5 h-4 w-px bg-white/15" />
+          {FIT_MODES.map(({ mode, title, icon: Icon }) => (
+            <button
+              key={mode}
+              className={cn(toolBtn, fitMode === mode && toolBtnActive)}
+              title={t(title)}
+              onClick={() => setFitMode(mode)}
+            >
+              <Icon className="h-4 w-4" />
+            </button>
+          ))}
+          <span className="mx-0.5 h-4 w-px bg-white/15" />
+          <button
+            className={cn(toolBtn, stripVisible && toolBtnActive)}
+            title={t("相册面板")}
+            onClick={() => setStripVisible((v) => !v)}
+          >
+            <GalleryHorizontal className="h-4 w-4" />
+          </button>
+          <button
+            className={cn(toolBtn, fullscreen && toolBtnActive)}
+            title={t("全屏")}
+            onClick={toggleFullscreen}
+          >
+            <Maximize className="h-4 w-4" />
+          </button>
+        </div>
+
+        <span className="ml-auto shrink-0 font-mono text-xs text-zinc-400" data-testid="browse-counter">
           {list.length > 0 ? `${index + 1} / ${list.length}` : "0 / 0"}
         </span>
         <button
@@ -151,61 +258,68 @@ export function BrowseMode({
             </div>
           </div>
         ) : (
-          <PreviewBody entry={current} onOpenExternal={onOpenExternal} />
+          <PreviewBody
+            entry={current}
+            onOpenExternal={onOpenExternal}
+            imageTransform={transform}
+            imageFitMode={fitMode}
+          />
         )}
       </div>
 
-      {/* 底部横向缩略图条：滚轮/拖拽横移（v0.54.1 隐藏滚动条——纯滚轮交互更干净） */}
-      <footer className="shrink-0 border-t border-white/10 px-3 py-2">
-        <div
-          ref={stripRef}
-          className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {list.map((e, i) => {
-            const active = i === index;
-            const kind = previewKindOf(e);
-            // v0.42 嗅探命中的未知类型图片与原生图片同款缩略图 tile
-            const img = kind === "image" || isSniffedImage(e);
-            return (
-              <button
-                key={e.path}
-                ref={(el) => {
-                  tileRefs.current[i] = el;
-                }}
-                onClick={() => onNavigate(e.path)}
-                className={cn(
-                  "relative shrink-0 overflow-hidden rounded-md border transition-all",
-                  img ? "h-16 w-20" : "h-16 w-24 px-1.5",
-                  active
-                    ? "border-primary ring-2 ring-primary ring-offset-1 ring-offset-black/90"
-                    : "border-white/15 opacity-70 hover:opacity-100",
-                )}
-                title={e.name}
-              >
-                {img ? (
-                  <ThumbImage
-                    path={e.path}
-                    mtime={e.modified}
-                    size={144}
-                    className="h-full w-full"
-                    fallback={<FileIcon entry={e} size={22} />}
-                  />
-                ) : (
-                  <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-background/95 text-foreground">
-                    <FileIcon entry={e} size={20} />
-                    <span className="line-clamp-2 w-full break-all text-center text-[9px] leading-tight">
-                      {e.name}
+      {/* 底部横向缩略图条：滚轮/拖拽横移（v0.54.1 隐藏滚动条 + 相册面板可关） */}
+      {stripVisible && (
+        <footer className="shrink-0 border-t border-white/10 px-3 py-2">
+          <div
+            ref={stripRef}
+            className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {list.map((e, i) => {
+              const active = i === index;
+              const kind = previewKindOf(e);
+              // v0.42 嗅探命中的未知类型图片与原生图片同款缩略图 tile
+              const img = kind === "image" || isSniffedImage(e);
+              return (
+                <button
+                  key={e.path}
+                  ref={(el) => {
+                    tileRefs.current[i] = el;
+                  }}
+                  onClick={() => onNavigate(e.path)}
+                  className={cn(
+                    "relative shrink-0 overflow-hidden rounded-md border transition-all",
+                    img ? "h-16 w-20" : "h-16 w-24 px-1.5",
+                    active
+                      ? "border-primary ring-2 ring-primary ring-offset-1 ring-offset-black/90"
+                      : "border-white/15 opacity-70 hover:opacity-100",
+                  )}
+                  title={e.name}
+                >
+                  {img ? (
+                    <ThumbImage
+                      path={e.path}
+                      mtime={e.modified}
+                      size={144}
+                      className="h-full w-full"
+                      fallback={<FileIcon entry={e} size={22} />}
+                    />
+                  ) : (
+                    <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-background/95 text-foreground">
+                      <FileIcon entry={e} size={20} />
+                      <span className="line-clamp-2 w-full break-all text-center text-[9px] leading-tight">
+                        {e.name}
+                      </span>
                     </span>
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="pt-1 text-center text-[10px] text-zinc-500">
-          {t("← → 切换 · Home/End 首尾 · Enter 外部打开 · Esc 退出（滚轮/拖拽横移缩略图条）")}
-        </div>
-      </footer>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="pt-1 text-center text-[10px] text-zinc-500">
+            {t("← → 切换 · Home/End 首尾 · G 相册面板 · Enter 外部打开 · Esc 退出（滚轮/拖拽横移缩略图条）")}
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

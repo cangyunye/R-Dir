@@ -14,6 +14,9 @@ import {
   PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_TEXT_MAX_BYTES,
   previewKindOf,
+  IDENTITY_TRANSFORM,
+  type ImageTransform,
+  type PreviewFitMode,
 } from "@/lib/preview";
 import { browsableArchiveOf } from "@/lib/filekind";
 import type { FileEntry } from "@/lib/types";
@@ -40,6 +43,8 @@ export function PreviewBody({
   onOpenExternal,
   archiveUi,
   onImageNaturalSize,
+  imageTransform = IDENTITY_TRANSFORM,
+  imageFitMode = "contain",
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
@@ -48,6 +53,10 @@ export function PreviewBody({
   archiveUi?: ArchiveUiProps;
   /** v0.54 居中大窗图片自适应：原图加载后回报自然宽高（仅 image 分支透传；未传 = 不上报） */
   onImageNaturalSize?: (size: { w: number; h: number } | null) => void;
+  /** v0.54.1 浏览模式：显示变换（旋转/镜像，工具条下发）；缺省 = 无变换 */
+  imageTransform?: ImageTransform;
+  /** v0.54.1 浏览模式：适配模式（工具条下发）；缺省 contain */
+  imageFitMode?: PreviewFitMode;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -62,6 +71,8 @@ export function PreviewBody({
           className="h-full w-full"
           fallback={<InfoCard entry={entry} onOpenExternal={onOpenExternal} />}
           onNaturalSize={onImageNaturalSize}
+          transform={imageTransform}
+          fitMode={imageFitMode}
         />
       );
     case "text":

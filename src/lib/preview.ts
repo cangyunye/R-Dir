@@ -158,3 +158,74 @@ export function computeCenterWindowSize(
   h = Math.min(h + chromeH, PREVIEW_CENTER_HEIGHT_RATIO * ch);
   return { w: Math.round(w), h: Math.round(h) };
 }
+
+// ==================== 浏览模式图片布局（v0.54.1 工具条计划） ====================
+
+/** 浏览模式图片适配模式 */
+export type PreviewFitMode = "contain" | "cover" | "fitH" | "fitW";
+
+/** 图片显示变换（显示态，不写文件）：90° 步进旋转 + 双向镜像 */
+export interface ImageTransform {
+  rotate: 0 | 90 | 180 | 270;
+  flipH: boolean;
+  flipV: boolean;
+}
+
+export const IDENTITY_TRANSFORM: ImageTransform = { rotate: 0, flipH: false, flipV: false };
+
+/** 旋转 90°/270° 时显示宽高对调（适配基准按显示宽高算） */
+export function transformSwapsDimensions(t: ImageTransform): boolean {
+  return t.rotate === 90 || t.rotate === 270;
+}
+
+/**
+ * 浏览模式图片布局计算（纯函数）：给定容器、自然尺寸、适配模式与显示变换，
+ * 返回图片应渲染的显示尺寸（px，未含用户缩放倍率）。旋转/翻转先做显示宽高
+ * 对调再套模式——转 90° 后「适配高度」按原图宽度贴合。
+ * zoom 为用户在基准上的额外缩放倍率（≥1，滚轮/按钮调节）。
+ */
+export function computeImageLayout(
+  boxW: number,
+  boxH: number,
+  natW: number,
+  natH: number,
+  fitMode: PreviewFitMode,
+  transform: ImageTransform,
+  zoom = 1,
+): { w: number; h: number } {
+  const bw = Math.max(0, boxW);
+  const bh = Math.max(0, boxH);
+  if (bw === 0 || bh === 0 || natW <= 0 || natH <= 0) return { w: 0, h: 0 };
+  const swap = transformSwapsDimensions(transform);
+  const w = swap ? natH : natW;
+  const h = swap ? natW : natH;
+  let dw = 0;
+  let dh = 0;
+  switch (fitMode) {
+    // cover：比例 = max（短边贴合）——显示尺寸保持纵横比、超出容器由外层裁切，
+    // 若直接取容器宽高会把非同比例图拉变形
+    case "cover": {
+      const scale = Math.max(bw / w, bh / h);
+      dw = w * scale;
+      dh = h * scale;
+      break;
+    }
+    case "fitH":
+      dh = bh;
+      dw = (bh / h) * w;
+      break;
+    case "fitW":
+      dw = bw;
+      dh = (bw / w) * h;
+      break;
+    case "contain":
+    default:
+      dw = Math.min(bw / w, bh / h) * w;
+      dh = Math.min(bw / w, bh / h) * h;
+      break;
+  }
+  return {
+    w: Math.max(1, Math.round(dw * Math.max(1, zoom))),
+    h: Math.max(1, Math.round(dh * Math.max(1, zoom))),
+  };
+}

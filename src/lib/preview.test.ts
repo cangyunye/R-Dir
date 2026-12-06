@@ -8,6 +8,10 @@ import {
   isRemotePath,
   isTextLike,
   previewKindOf,
+  computeImageLayout,
+  IDENTITY_TRANSFORM,
+  type ImageTransform,
+  type PreviewFitMode,
 } from "./preview";
 import type { FileEntry } from "./types";
 
@@ -169,5 +173,45 @@ describe("computeCenterWindowSize（v0.54 居中大窗）", () => {
     const zero = computeCenterWindowSize(0, 0, PREVIEW_CENTER_A4_ASPECT, CHROME);
     expect(Number.isFinite(zero.w)).toBe(true);
     expect(Number.isFinite(zero.h)).toBe(true);
+  });
+});
+
+describe("computeImageLayout（v0.54.1 浏览模式适配/变换布局）", () => {
+  const id = IDENTITY_TRANSFORM;
+  const box = { w: 800, h: 600 };
+
+  it("contain：整图可见（1600×900 → 800×450，宽贴合）", () => {
+    const l = computeImageLayout(box.w, box.h, 1600, 900, "contain", id);
+    expect(l).toEqual({ w: 800, h: 450 });
+  });
+
+  it("cover：短边贴合、长边溢出由容器裁切（1600×900 → 1067×600）", () => {
+    const l = computeImageLayout(box.w, box.h, 1600, 900, "cover", id);
+    expect(l.w).toBe(1067);
+    expect(l.h).toBe(600);
+  });
+
+  it("fitH/fitW：单边贴合", () => {
+    expect(computeImageLayout(box.w, box.h, 1600, 900, "fitH", id)).toEqual({ w: 1067, h: 600 });
+    expect(computeImageLayout(box.w, box.h, 1600, 900, "fitW", id)).toEqual({ w: 800, h: 450 });
+  });
+
+  it("rotate 90°：显示宽高对调后再适配（1600×900 竖转 → 338×600）", () => {
+    const t: ImageTransform = { rotate: 90, flipH: false, flipV: false };
+    const l = computeImageLayout(box.w, box.h, 1600, 900, "contain", t);
+    expect(l.w).toBe(338); // 900×(600/1600)
+    expect(l.h).toBe(600);
+  });
+
+  it("zoom：用户倍率叠加且下限钳到 1", () => {
+    const a = computeImageLayout(box.w, box.h, 1600, 900, "contain", id, 2);
+    expect(a).toEqual({ w: 1600, h: 900 });
+    const b = computeImageLayout(box.w, box.h, 1600, 900, "contain", id, 0.5);
+    expect(b).toEqual({ w: 800, h: 450 });
+  });
+
+  it("零值防御：容器/图片为 0 返回 0 尺寸", () => {
+    expect(computeImageLayout(0, 600, 1600, 900, "contain", id)).toEqual({ w: 0, h: 0 });
+    expect(computeImageLayout(800, 600, 0, 0, "contain", id)).toEqual({ w: 0, h: 0 });
   });
 });

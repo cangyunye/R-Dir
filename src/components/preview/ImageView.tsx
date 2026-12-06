@@ -1,15 +1,23 @@
 /**
  * 预览原图查看器（v0.28.0）：preview_data 原字节 data URL。
- * - 滚轮缩放（以光标为中心，1–10 倍，1 = 适配）
+ * - 滚轮缩放（以光标为中心，基准 1–10 倍，1 = 当前适配模式）
  * - 拖拽平移；双击切换 适配 ⇄ 100%
+ * - v0.54.1 浏览模式工具条计划：外部可下发显示变换（旋转/镜像）与适配模式
+ *   （contain/cover/fitH/fitW），图片按布局计算显式渲染（不再依赖 max 约束隐式适配）；
+ *   底部紧凑工具条可隐藏（浏览模式的缩放/变换控制收敛到顶栏工具条）
  * - 内存 LRU 缓存（key = 路径|mtime），选中切换往返不重复加载
- * 逻辑尺寸说明：img 经 max-w/h 约束即为「适配」布局盒，transform
- * translate(px) scale(zoom) 中 zoom 是相对适配的倍率，pan 为屏幕像素。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { previewData } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
+import {
+  IDENTITY_TRANSFORM,
+  computeImageLayout,
+  transformSwapsDimensions,
+  type ImageTransform,
+  type PreviewFitMode,
+} from "@/lib/preview";
 
 /** v0.34.1 内存缓存上限改按总字节数：base64 比原字节膨胀 33%，后端单图上限 30MB，
  *  此前按张数（24 张）缓存连翻大图最坏可驻留 ~1GB；256MB 上限 + 单图超限不缓存。 */
@@ -58,6 +66,12 @@ export function ImageView({
   fallback,
   className,
   onNaturalSize,
+  /** v0.54.1 显示变换（旋转/镜像），BrowseMode 工具条下发；缺省 = 无变换 */
+  transform = IDENTITY_TRANSFORM,
+  /** v0.54.1 适配模式（contain = 旧「适配」语义）；缺省 contain */
+  fitMode = "contain",
+  /** 底部紧凑工具条（侧边栏/居中大窗显示；浏览模式控制收敛到顶栏，传 false 隐藏） */
+  showToolbar = true,
 }: {
   path: string;
   mtime: number | null;
@@ -66,19 +80,22 @@ export function ImageView({
   className?: string;
   /** v0.54 居中大窗图片自适应：img 加载成功回报自然尺寸；切换/失败回报 null（未传 = 不上报） */
   onNaturalSize?: (size: { w: number; h: number } | null) => void;
+  transform?: ImageTransform;
+  fitMode?: PreviewFitMode;
+  showToolbar?: boolean;
 }) {
   const t = useT();
   const key = `${path}|${mtime ?? 0}`;
   const [url, setUrl] = useState<string | null>(() => cacheGet(key) ?? null);
   const [failed, setFailed] = useState(false);
-  /** 适配百分比（自然尺寸 vs 容器），用于显示真实缩放比 */
-  const [fitPercent, setFitPercent] = useState(100);
-  /** zoom = 相对适配的倍率（1 = 适配）；pan 为屏幕像素平移 */
+  /** 用户缩放倍率（相对当前适配模式的基准，≥1） */
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  const [boxSize, setBoxSize] = useState({ w: 0, h: 0 });
+  const [natSize, setNatSize] = useState({ w: 0, h: 0 });
   // 回调进 ref：效果依赖不随调用方匿名函数变化而重触发
   const onNaturalSizeRef = useRef(onNaturalSize);
   onNaturalSizeRef.current = onNaturalSize;
@@ -89,6 +106,7 @@ export function ImageView({
     setFailed(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    setNatSize({ w: 0, h: 0 });
     onNaturalSizeRef.current?.(null);
   }, [path, mtime]);
 
@@ -117,39 +135,26 @@ export function ImageView({
     };
   }, [url, failed, path, key]);
 
-  const recomputeFit = useCallback(() => {
+  // 容器尺寸入状态（布局计算依赖；zoom 相对基准所以容器变化需重排）
+  useEffect(() => {
     const box = boxRef.current;
-    const img = imgRef.current;
-    if (!box || !img || !img.naturalWidth || !img.naturalHeight) return;
-    const fit = Math.min(
-      box.clientWidth / img.naturalWidth,
-      box.clientHeight / img.naturalHeight,
-    );
-    setFitPercent(Math.max(1, Math.round(fit * 100)));
+    if (!box) return;
+    const ro = new ResizeObserver(() => setBoxSize({ w: box.clientWidth, h: box.clientHeight }));
+    ro.observe(box);
+    setBoxSize({ w: box.clientWidth, h: box.clientHeight });
+    return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!url) return;
-    recomputeFit();
-    const box = boxRef.current;
-    if (!box || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(recomputeFit);
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, [url, recomputeFit]);
-
-  // img onLoad：适配比重算 + 自然尺寸上报（居中大窗图片自适应用）
+  // img onLoad：自然尺寸记录/上报（适配布局与居中大窗图片自适应用）
   const handleImgLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
       const img = e.currentTarget;
-      onNaturalSizeRef.current?.(
-        img.naturalWidth > 0 && img.naturalHeight > 0
-          ? { w: img.naturalWidth, h: img.naturalHeight }
-          : null,
-      );
-      recomputeFit();
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setNatSize({ w: img.naturalWidth, h: img.naturalHeight });
+        onNaturalSizeRef.current?.({ w: img.naturalWidth, h: img.naturalHeight });
+      }
     },
-    [recomputeFit],
+    [],
   );
 
   const applyZoom = useCallback(
@@ -157,7 +162,16 @@ export function ImageView({
       const nz = clampZoom(nextZoom);
       const box = boxRef.current;
       if (nz === zoom) return;
-      if (cx === undefined || cy === undefined || !box) {
+      const rotated = transform.rotate !== 0;
+      if (
+        cx === undefined ||
+        cy === undefined ||
+        !box ||
+        rotated ||
+        transform.flipH ||
+        transform.flipV
+      ) {
+        // 变换态锚点换算复杂：退化为中心缩放
         setZoom(nz);
         return;
       }
@@ -169,7 +183,7 @@ export function ImageView({
       setPan({ x: dx - (dx - pan.x) * k, y: dy - (dy - pan.y) * k });
       setZoom(nz);
     },
-    [zoom, pan],
+    [zoom, pan, transform],
   );
 
   // React 根节点 wheel 是 passive，preventDefault 需原生监听
@@ -198,32 +212,36 @@ export function ImageView({
     dragRef.current = null;
   };
 
-  const onDoubleClick = () => {
-    // 适配 ⇄ 100%（中心为锚，pan 归零）
-    if (zoom === 1) {
-      setZoom(clampZoom(100 / fitPercent));
-      setPan({ x: 0, y: 0 });
-    } else {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-    }
-  };
-
-  const percent = zoom === 1 ? t("适配") : `${Math.round(zoom * fitPercent)}%`;
+  // 布局：显式显示尺寸（适配模式 × 变换 × 用户缩放）
+  const layout = computeImageLayout(
+    boxSize.w,
+    boxSize.h,
+    natSize.w,
+    natSize.h,
+    fitMode,
+    transform,
+    zoom,
+  );
+  const effW = transformSwapsDimensions(transform) ? natSize.h : natSize.w;
+  // 显示比自然尺寸的百分比（zoom=1 时即当前模式的适配比）
+  const actualPct = effW > 0 ? Math.round((layout.w / effW) * 100) : 0;
   const fitActive = zoom === 1;
-  const actualPct = Math.round(zoom * fitPercent);
-  const actualActive = !fitActive && actualPct === 100;
-
-  // v0.54.1 缩放控制从图片上的悬浮胶囊改为底部工具条（ImageGlass 式排布）：
-  // 悬浮层盖在画面上影响观感；工具条随 ImageView 三处宿主（侧边栏/居中大窗/浏览模式）统一出现
+  const percent = fitActive ? t("适配") : `${actualPct}%`;
   const fitView = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   };
   const actualSize = () => {
-    setZoom(clampZoom(100 / fitPercent));
+    // 实际大小：显示尺寸 = 交换后的自然尺寸 → 反解用户倍率
+    const swap = transformSwapsDimensions(transform);
+    const baseW = swap ? natSize.h : natSize.w;
+    setZoom(clampZoom(baseW > 0 ? natSize.w / baseW : 1));
     setPan({ x: 0, y: 0 });
   };
+  const actualActive = !fitActive && actualPct === 100;
+
+  const sx = transform.flipH ? -1 : 1;
+  const sy = transform.flipV ? -1 : 1;
 
   return (
     <div className={cn("relative flex min-h-0 flex-col", className)}>
@@ -235,9 +253,9 @@ export function ImageView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        onDoubleClick={onDoubleClick}
+        onDoubleClick={fitView}
         style={{ cursor: dragRef.current ? "grabbing" : "grab" }}
-        title={t("滚轮缩放 · 拖拽平移 · 双击 100%/适配")}
+        title={t("滚轮缩放 · 拖拽平移 · 双击适配")}
       >
         {url ? (
           <img
@@ -246,11 +264,21 @@ export function ImageView({
             alt=""
             draggable={false}
             onLoad={handleImgLoad}
-            className="max-h-full max-w-full object-contain"
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transformOrigin: "center center",
-            }}
+            // 自然尺寸未知（首帧）先用约束适配显示（同时触发 onLoad），已知后切显式布局
+            className={
+              natSize.w > 0
+                ? "select-none"
+                : "max-h-full max-w-full object-contain select-none"
+            }
+            style={
+              natSize.w > 0
+                ? {
+                    width: layout.w,
+                    height: layout.h,
+                    transform: `translate(${pan.x}px, ${pan.y}px) rotate(${transform.rotate}deg) scale(${sx}, ${sy})`,
+                  }
+                : undefined
+            }
           />
         ) : failed ? (
           fallback
@@ -258,7 +286,7 @@ export function ImageView({
           <div className="h-full w-full animate-pulse bg-muted/40" />
         )}
       </div>
-      {url && (
+      {showToolbar && url && natSize.w > 0 && (
         <div className="flex shrink-0 justify-center">
           <div
             data-testid="iv-toolbar"
