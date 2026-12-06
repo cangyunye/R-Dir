@@ -1,6 +1,9 @@
 /**
- * 表格预览(v0.55,交互对齐 table_view_demo 原型):xlsx/xlsm/xlsb/xls/ods 只读展示,
+ * 表格预览(v0.55,交互与配色对齐 table_view_demo 原型):xlsx/xlsm/xlsb/xls/ods 只读展示,
  * 仅表格内容(样式/图表不解析)。
+ *
+ * 配色:自带浅/深两套固定调色板(index.css `.sheet-view` CSS 变量,与调色盘主题解耦)——
+ * 浅色默认,html.dark 自动切深色;BrowseMode 黑壳内经 forceDark 强制深色。
  *
  * 数据面:sheet_info 拿表名/隐藏标记(零解析),sheet_read 按 500 行窗懒加载,
  * 滚动近底自动续载(过滤态暂停续载,避免搜索时列表跳动);行列数随首窗返回。
@@ -12,7 +15,7 @@
  * - 搜索过滤:已载行内子串匹配(不区分大小写),行号保留原始行号,复制=选区∩可见
  * - 密度:舒适(34px)/紧凑(26px),虚拟滚动行高随动
  * - 复制:工具栏「复制为」下拉 + 右键 MenuGroup + 快速复制(CSV),完成经 App toast 反馈
- * - 斑马纹/悬停行高亮/活动格 ring/选中单元格 bg+ring
+ * - 斑马纹/悬停行高亮/活动格 ring/选中单元格 bg+ring/网格分隔线
  * 弹层打开时全局快捷键分发暂停,组件内 keydown 自理(TextDiffDialog 同路径)。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +61,8 @@ const WINDOW_ROWS = 500;
 const MAX_COLS = 256;
 /** 行号槽宽(px) */
 const GUTTER_W = 44;
+/** sticky 表头高度(px,列字母+列名两行,demo 口径) */
+const HEADER_H = 40;
 /** 虚拟滚动缓冲行(±) */
 const VR_BUFFER = 6;
 
@@ -95,7 +100,7 @@ function normSel(sel: Sel) {
   };
 }
 
-/** 单元格展示文本(空单元留白;布尔与 CSV 口径一致 TRUE/FALSE) */
+/** 单元格展示文本(空单元留白;布尔与 CSV 口径一致 TRUE/FALSE;日期时间 T→空格) */
 function cellText(cell: SheetCell | undefined): string {
   if (!cell || cell.t === "empty") return "";
   switch (cell.t) {
@@ -108,7 +113,7 @@ function cellText(cell: SheetCell | undefined): string {
   }
 }
 
-/** 类型 → 展示色/对齐(数字右对齐 tabular-nums,日期族着色,错误红) */
+/** 类型 → 展示对齐/着色(数字右对齐 tabular-nums,日期族/错误按类型着色) */
 function cellCls(cell: SheetCell | undefined): string {
   if (!cell) return "";
   switch (cell.t) {
@@ -116,7 +121,7 @@ function cellCls(cell: SheetCell | undefined): string {
     case "d": return "text-emerald-600 dark:text-emerald-400";
     case "dt": case "tm": return "text-teal-600 dark:text-teal-400";
     case "dur": return "text-sky-600 dark:text-sky-400";
-    case "b": return "text-muted-foreground";
+    case "b": return "opacity-80";
     case "err": return "text-red-600 dark:text-red-400 font-semibold";
     default: return "";
   }
@@ -130,15 +135,24 @@ function displayWidth(cell: SheetCell | undefined): number {
   return w;
 }
 
+/** 斑马纹底色(奇偶行,基于原始网格行号,过滤/滚动下条纹稳定) */
+function stripeOf(g: number, selected: boolean): string {
+  if (selected) return "bg-[var(--sv-sel-bg)]";
+  return g % 2 === 1 ? "bg-[var(--sv-surface-2)]" : "bg-[var(--sv-surface)]";
+}
+
 export function SheetView({
   path,
   className,
   onToast,
+  forceDark,
 }: {
   path: string;
   className?: string;
   /** 复制成功等操作反馈(App.flashClipboardTip 下发;缺省静默) */
   onToast?: (text: string) => void;
+  /** 强制深色配色(BrowseMode 黑壳内,demo 深色版) */
+  forceDark?: boolean;
 }) {
   const t = useT();
   const [info, setInfo] = useState<SheetInfo | null>(null);
@@ -152,6 +166,10 @@ export function SheetView({
   const [viewportH, setViewportH] = useState(400);
   const [sel, setSel] = useState<Sel | null>(null);
   const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
+  /** 应用深色态响应式(菜单 portal 在 body 下,需要主动带 data-mode) */
+  const [htmlDark, setHtmlDark] = useState(
+    () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
+  );
   /** 已访问工作表的行窗缓存:切页签免重载(行窗 500/表,量级可控) */
   const cacheRef = useRef<Map<string, SheetData>>(new Map());
   /** 当前激活表的实时引用:慢 promise 晚到时防串页(闭包里的 state 是旧值) */
@@ -232,6 +250,15 @@ export function SheetView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
+  // 应用深浅色切换监听(菜单门户配色跟随)
+  useEffect(() => {
+    const ob = new MutationObserver(() =>
+      setHtmlDark(document.documentElement.classList.contains("dark")),
+    );
+    ob.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => ob.disconnect();
+  }, []);
+
   // 视口高度测量(虚拟滚动的 viewportH)
   useEffect(() => {
     const el = scrollRef.current;
@@ -272,7 +299,7 @@ export function SheetView({
   }, [rows, hdrOffset, filter]);
   const totalFlow = visibleRows.length;
 
-  // 虚拟滚动(行高随密度;本地计算,不使用固定 26px 的 visibleRange)
+  // 虚拟滚动(行高随密度;本地计算)
   const vr = useMemo(() => {
     const start = Math.max(0, Math.floor(scrollTop / rowH) - VR_BUFFER);
     const end = Math.min(totalFlow, Math.ceil((scrollTop + viewportH) / rowH) + VR_BUFFER);
@@ -371,9 +398,8 @@ export function SheetView({
     const el = scrollRef.current;
     if (el) {
       const top = nextIdx * rowH;
-      const hH = rowH; // sticky 头高度
-      if (top < el.scrollTop + hH) {
-        el.scrollTop = Math.max(0, top - hH);
+      if (top < el.scrollTop + HEADER_H) {
+        el.scrollTop = Math.max(0, top - HEADER_H);
       } else if (top + rowH > el.scrollTop + el.clientHeight) {
         el.scrollTop = top + rowH - el.clientHeight;
       }
@@ -441,11 +467,19 @@ export function SheetView({
   };
   const active = sel?.focus ?? null;
   const selCols = sel ? normSel(sel) : null;
+  /** 当前实际配色(菜单门户需要显式复刻 .sheet-view 变量与 data-mode) */
+  const darkPalette = forceDark || htmlDark;
+  const menuCls = cn(
+    "sheet-view min-w-36 border-[var(--sv-line-strong)] bg-[var(--sv-surface)] text-[var(--sv-text)]",
+  );
 
   if (failed) {
     return (
-      <div className={cn("flex h-full items-center justify-center p-4 text-xs text-muted-foreground", className)}>
-        {t("表格读取失败")}
+      <div
+        className={cn("sheet-view flex h-full items-center justify-center p-4 text-xs", className)}
+        data-mode={forceDark ? "dark" : undefined}
+      >
+        <span className="text-[var(--sv-muted)]">{t("表格读取失败")}</span>
       </div>
     );
   }
@@ -465,11 +499,18 @@ export function SheetView({
   };
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col", className)} data-testid="preview-sheet">
+    <div
+      className={cn("sheet-view flex h-full min-h-0 flex-col", className)}
+      data-mode={forceDark ? "dark" : undefined}
+      data-testid="preview-sheet"
+    >
       {/* 页签栏(demo 式下划线页签) */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b px-2" data-testid="sheet-tabs">
+      <div
+        className="flex items-center gap-1 overflow-x-auto border-b border-[var(--sv-line)] bg-[var(--sv-surface)] px-2"
+        data-testid="sheet-tabs"
+      >
         {info === null ? (
-          <div className="my-2 h-5 w-24 animate-pulse rounded bg-muted/60" />
+          <div className="my-2 h-5 w-24 animate-pulse rounded bg-[var(--sv-surface-2)]" />
         ) : (
           info.sheets.map((s) => (
             <button
@@ -480,8 +521,8 @@ export function SheetView({
               className={cn(
                 "relative -mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs transition-colors",
                 s.name === activeName
-                  ? "border-primary font-semibold text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
+                  ? "border-[var(--sv-accent)] font-semibold text-[var(--sv-accent)]"
+                  : "border-transparent text-[var(--sv-muted)] hover:text-[var(--sv-text)]",
                 s.hidden && "opacity-50",
               )}
               title={s.hidden ? t("隐藏工作表") : undefined}
@@ -499,8 +540,8 @@ export function SheetView({
         )}
       </div>
       {/* 工具栏:搜索 + 表头开关 + 密度 + 复制 */}
-      <div className="flex flex-wrap items-center gap-2 border-b px-2 py-1.5">
-        <label className="flex h-7 min-w-40 flex-1 items-center gap-1.5 rounded-md border bg-background px-2 text-muted-foreground focus-within:border-primary sm:max-w-72">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--sv-line)] bg-[var(--sv-surface)] px-2 py-1.5">
+        <label className="flex h-7 min-w-40 flex-1 items-center gap-1.5 rounded-md border border-[var(--sv-line-strong)] bg-[var(--sv-surface)] px-2 text-[var(--sv-faint)] focus-within:border-[var(--sv-accent)] sm:max-w-72">
           <Search className="h-3.5 w-3.5 shrink-0" />
           <input
             value={filter}
@@ -509,7 +550,7 @@ export function SheetView({
               setSel(null);
             }}
             placeholder={t("搜索表格内容…")}
-            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+            className="min-w-0 flex-1 bg-transparent text-xs text-[var(--sv-text)] outline-none placeholder:text-[var(--sv-faint)]"
             data-testid="sheet-search"
             aria-label={t("搜索表格内容…")}
           />
@@ -517,7 +558,7 @@ export function SheetView({
             <button
               type="button"
               onClick={() => setFilter("")}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-muted"
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-[var(--sv-hover)]"
               title={t("清空搜索")}
               aria-label={t("清空搜索")}
             >
@@ -525,7 +566,10 @@ export function SheetView({
             </button>
           )}
         </label>
-        <label className="flex shrink-0 items-center gap-1.5 text-[10px] text-muted-foreground" data-testid="sheet-header-toggle">
+        <label
+          className="flex shrink-0 items-center gap-1.5 text-[10px] text-[var(--sv-muted)]"
+          data-testid="sheet-header-toggle"
+        >
           <Checkbox
             id="sheet-header-on"
             checked={headerOn}
@@ -533,12 +577,12 @@ export function SheetView({
               setHeaderOn(v === true);
               setSel(null);
             }}
-            className="size-3.5"
+            className="size-3.5 border-[var(--sv-line-strong)] data-[state=checked]:border-[var(--sv-accent)] data-[state=checked]:bg-[var(--sv-accent)] data-[state=checked]:text-[var(--sv-accent-ink)]"
           />
           {t("首行作表头")}
         </label>
         <div
-          className="flex shrink-0 gap-0.5 rounded-md border bg-muted/40 p-0.5"
+          className="flex shrink-0 gap-0.5 rounded-md border border-[var(--sv-line-strong)] bg-[var(--sv-surface-2)] p-0.5"
           role="group"
           aria-label={t("行密度")}
           data-testid="sheet-density"
@@ -558,11 +602,11 @@ export function SheetView({
               className={cn(
                 "rounded px-2 py-0.5 text-[10px] transition-colors",
                 density === v
-                  ? "bg-background font-semibold text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-[var(--sv-surface)] font-semibold text-[var(--sv-text)] shadow-sm"
+                  : "text-[var(--sv-muted)] hover:text-[var(--sv-text)]",
               )}
             >
-              {t(label)}
+              {label}
             </button>
           ))}
         </div>
@@ -570,14 +614,14 @@ export function SheetView({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] text-foreground transition-colors hover:bg-muted"
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--sv-line-strong)] px-2 text-[10px] text-[var(--sv-text)] transition-colors hover:bg-[var(--sv-hover)]"
               data-testid="sheet-copy-as-menu"
             >
               <ClipboardCopy className="h-3.5 w-3.5" />
               {t("复制为")}
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-36">
+          <DropdownMenuContent align="end" className={menuCls} data-mode={darkPalette ? "dark" : undefined}>
             {COPY_FORMATS.map((fmt) => (
               <DropdownMenuItem key={fmt} data-copy={fmt} onSelect={() => copyAs(fmt)}>
                 {formatLabel(fmt, t)}
@@ -588,7 +632,7 @@ export function SheetView({
         <button
           type="button"
           onClick={() => copyAs("csv")}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-primary bg-primary px-2 text-[10px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--sv-accent)] bg-[var(--sv-accent)] px-2 text-[10px] font-medium text-[var(--sv-accent-ink)] transition-colors hover:border-[var(--sv-accent-strong)] hover:bg-[var(--sv-accent-strong)]"
           title={t("复制选区（CSV）")}
           data-testid="sheet-quick-copy"
         >
@@ -597,12 +641,12 @@ export function SheetView({
         </button>
       </div>
       {data?.truncated && (
-        <div className="border-b bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground">
+        <div className="border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]">
           {t("列数较多，仅展示前 {n} 列", { n: String(MAX_COLS) })}
         </div>
       )}
       {data && data.cells.length < data.totalRows && !filter.trim() && (
-        <div className="border-b bg-muted/40 px-3 py-1 text-[10px] text-muted-foreground">
+        <div className="border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]">
           {t("表格较大，已载入前 {n} 行，滚动到底部自动续载", { n: String(data.cells.length) })}
         </div>
       )}
@@ -613,19 +657,22 @@ export function SheetView({
             tabIndex={0}
             onKeyDown={onKeyDown}
             onScroll={onScroll}
-            className="min-h-0 flex-1 select-none overflow-auto outline-none"
+            className="min-h-0 flex-1 select-none overflow-auto bg-[var(--sv-surface)] outline-none"
             data-testid="sheet-grid"
           >
             {/* sticky 头:列字母+列名一体,行号列横向冻结;角格=全选 */}
-            <div className="sticky top-0 z-10 border-b bg-background" style={{ left: 0 }}>
-              <div className="grid" style={{ gridTemplateColumns: colsTpl, height: rowH }}>
+            <div
+              className="sticky top-0 z-10 border-b border-[var(--sv-line-strong)] bg-[var(--sv-surface)]"
+              style={{ left: 0 }}
+            >
+              <div className="grid" style={{ gridTemplateColumns: colsTpl, height: HEADER_H }}>
                 <button
                   type="button"
                   onClick={selectAll}
                   data-testid="sheet-select-all"
                   title={t("全选")}
                   aria-label={t("全选")}
-                  className="sticky left-0 z-10 flex items-center justify-center bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="sticky left-0 z-10 flex items-center justify-center border-r border-[var(--sv-line-strong)] bg-[var(--sv-surface)] text-[var(--sv-faint)] transition-colors hover:bg-[var(--sv-hover)] hover:text-[var(--sv-accent)]"
                 >
                   <Grid2X2 className="h-3 w-3" />
                 </button>
@@ -636,11 +683,13 @@ export function SheetView({
                     onClick={() => selectColumn(c)}
                     data-colhead={c}
                     className={cn(
-                      "flex min-w-0 flex-col items-start justify-center px-2 text-left transition-colors hover:bg-muted",
-                      selCols && c >= selCols.c0 && c <= selCols.c1 && "text-primary",
+                      "flex min-w-0 flex-col items-start justify-center border-r border-[var(--sv-line)] px-2 text-left transition-colors last:border-r-0 hover:bg-[var(--sv-hover)]",
+                      selCols && c >= selCols.c0 && c <= selCols.c1
+                        ? "text-[var(--sv-accent)]"
+                        : "text-[var(--sv-text)]",
                     )}
                   >
-                    <span className="text-[10px] leading-3 text-muted-foreground">
+                    <span className="text-[10px] leading-3 text-[var(--sv-faint)]">
                       {colLabel(startCol + c)}
                     </span>
                     <span className="w-full truncate text-xs font-semibold leading-4">
@@ -652,14 +701,14 @@ export function SheetView({
             </div>
             {/* 虚拟滚动行区 */}
             {data === null ? (
-              <div className="h-3/4 w-full animate-pulse bg-muted/20" />
+              <div className="h-3/4 w-full animate-pulse bg-[var(--sv-surface-2)]" />
             ) : totalFlow === 0 && filter.trim() ? (
-              <div className="flex h-40 flex-col items-center justify-center gap-1 text-center text-xs text-muted-foreground">
-                <span className="text-sm font-semibold text-foreground">{t("没有匹配的行")}</span>
+              <div className="flex h-40 flex-col items-center justify-center gap-1 text-center text-xs text-[var(--sv-muted)]">
+                <span className="text-sm font-semibold text-[var(--sv-text)]">{t("没有匹配的行")}</span>
                 <span className="text-[10px]">{t("换个关键词或清空搜索试试")}</span>
               </div>
             ) : rows.length === 0 ? (
-              <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
+              <div className="flex h-40 items-center justify-center text-xs text-[var(--sv-muted)]">
                 {t("空工作表")}
               </div>
             ) : (
@@ -671,11 +720,10 @@ export function SheetView({
                     if (g === undefined) return null;
                     const row = rows[g];
                     if (!row) return null;
-                    const zebra = g % 2 === 1;
                     return (
                       <div
                         key={g}
-                        className="group grid text-xs"
+                        className="group grid border-b border-[var(--sv-line)] text-xs"
                         style={{ gridTemplateColumns: colsTpl, height: rowH }}
                       >
                         <button
@@ -683,12 +731,12 @@ export function SheetView({
                           onClick={() => selectRow(g)}
                           style={{ lineHeight: `${rowH}px` }}
                           className={cn(
-                            "sticky left-0 z-[1] pr-1 text-right text-[10px] text-muted-foreground transition-colors group-hover:bg-muted/60",
-                            zebra ? "bg-muted/20" : "bg-background",
+                            "sticky left-0 z-[1] border-r border-[var(--sv-line-strong)] text-center font-mono text-[11.5px] text-[var(--sv-faint)] transition-colors group-hover:bg-[var(--sv-hover)]",
+                            stripeOf(g, false),
                             selCols &&
                               g >= selCols.r0 &&
                               g <= selCols.r1 &&
-                              "bg-primary/10 font-semibold text-primary",
+                              "bg-[var(--sv-sel-bg)] font-bold text-[var(--sv-accent)]",
                           )}
                         >
                           {startRow + g + 1}
@@ -704,11 +752,11 @@ export function SheetView({
                               onContextMenu={() => onCellContextMenu(g, c)}
                               style={{ lineHeight: `${rowH}px` }}
                               className={cn(
-                                "min-w-0 truncate px-2 transition-colors group-hover:bg-muted/60",
-                                zebra ? "bg-muted/20" : "bg-background",
+                                "min-w-0 truncate border-r border-[var(--sv-line)] px-2 transition-colors last:border-r-0 group-hover:bg-[var(--sv-hover)]",
+                                stripeOf(g, selected),
                                 cellCls(cell),
-                                selected && "bg-primary/10 outline-1 -outline-offset-1 outline-primary/40",
-                                isActive && "outline-2 -outline-offset-2 outline-primary",
+                                selected && "outline-1 -outline-offset-1 outline-[var(--sv-sel-ring)]",
+                                isActive && "outline-2 -outline-offset-2 outline-[var(--sv-sel-ring)]",
                               )}
                             >
                               {cellText(cell)}
@@ -723,7 +771,7 @@ export function SheetView({
             )}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent className="min-w-40" data-testid="sheet-context-menu">
+        <ContextMenuContent className={cn(menuCls, "min-w-40")} data-mode={darkPalette ? "dark" : undefined} data-testid="sheet-context-menu">
           <MenuGroup
             id="copyAs"
             label={t("复制为")}
@@ -743,7 +791,7 @@ export function SheetView({
         </ContextMenuContent>
       </ContextMenu>
       {/* 状态栏(demo 式):选区摘要 + 维度/只读提示 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-3 py-1 text-[10px] text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--sv-line-strong)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]">
         <span className="min-w-0 truncate" data-testid="sheet-sel-status">
           {selSummary()}
         </span>

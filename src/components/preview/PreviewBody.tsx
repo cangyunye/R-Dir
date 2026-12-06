@@ -50,6 +50,7 @@ export function PreviewBody({
   imageZoomScale,
   onImageZoomScaleChange,
   onToast,
+  sheetDark,
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
@@ -67,6 +68,8 @@ export function PreviewBody({
   onImageZoomScaleChange?: (z: number) => void;
   /** v0.55 操作反馈（表格复制成功等；App.flashClipboardTip 下发） */
   onToast?: (text: string) => void;
+  /** v0.55 表格预览强制深色配色（BrowseMode 黑壳内） */
+  sheetDark?: boolean;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -101,7 +104,7 @@ export function PreviewBody({
       return entry.size > PREVIEW_SHEET_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
-        <SheetView path={entry.path} className="h-full w-full" onToast={onToast} />
+        <SheetView path={entry.path} className="h-full w-full" onToast={onToast} forceDark={sheetDark} />
       );
     case "doc":
       return <DocCard entry={entry} />;

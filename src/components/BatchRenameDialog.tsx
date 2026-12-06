@@ -79,7 +79,7 @@ export function BatchRenameDialog({
   const [undoing, setUndoing] = useState(false);
   const [notice, setNotice] = useState("");
   const [previewNonce, setPreviewNonce] = useState(0);
-  /** v0.52 窗口最大化（同比对工具：F11 / mod+shift+F 切换，按钮 title 显示键位） */
+  /** v0.52 窗口最大化（mod+Enter 切换，与搜索面板全屏键位一致；按钮 title 显示键位） */
   const [maximized, setMaximized] = useState(false);
 
   const platform = useMemo(() => targetPlatformFor(dirPath), [dirPath]);
@@ -188,11 +188,8 @@ export function BatchRenameDialog({
       setPage((p) => Math.min(totalPages - 1, Math.max(0, p + (e.key === "PageDown" ? 1 : -1))));
       return;
     }
-    // 窗口最大化切换：F11 / mod+shift+F（同比对工具；F11 在 mac 被系统吃掉补一路 ⌘⇧F）
-    if (
-      e.key === "F11" ||
-      (e.key === "F" && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey)
-    ) {
+    // 窗口最大化切换：mod+Enter（v0.55 与搜索面板全屏键位统一，弃 F11/F11 系 fallback）
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       e.stopPropagation();
       setMaximized((m) => !m);
@@ -264,8 +261,8 @@ export function BatchRenameDialog({
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               title={
                 maximized
-                  ? t("还原窗口（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
-                  : t("最大化（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
+                  ? t("还原窗口（{keys}）", { keys: isMac ? "⌘↩" : "Ctrl+↩" })
+                  : t("最大化（{keys}）", { keys: isMac ? "⌘↩" : "Ctrl+↩" })
               }
             >
               {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}

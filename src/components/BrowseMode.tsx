@@ -318,7 +318,7 @@ export function BrowseMode({
         {current && previewKindOf(current) === "text" ? (
           <div className="mx-auto h-full w-full max-w-4xl p-4">
             <div className="h-full overflow-hidden rounded-lg bg-background shadow-xl">
-              <PreviewBody entry={current} onOpenExternal={onOpenExternal} onToast={onToast} />
+              <PreviewBody entry={current} onOpenExternal={onOpenExternal} onToast={onToast} sheetDark />
             </div>
           </div>
         ) : (
@@ -326,6 +326,7 @@ export function BrowseMode({
             entry={current}
             onOpenExternal={onOpenExternal}
             onToast={onToast}
+            sheetDark
             imageTransform={transform}
             imageFitMode={fitMode}
             imageZoomScale={zoomScale}

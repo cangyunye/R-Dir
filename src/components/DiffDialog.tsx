@@ -150,14 +150,11 @@ export function DiffDialog({
   // 开在本框后面成为隐形层
   useModalLayer("diff", 85, true);
 
-  // F11 / ⌘⇧F 全屏切换：仅在比对窗口打开期间注册，天然限定生效范围。
-  // v0.29.1：macOS 把 F11 绑定为「调度中心 → 显示桌面」，按键在系统层就被吃掉、
-  // 页面收不到（表现为 F11 无效），补一路 mod+shift+F（mac ⌘⇧F / win Ctrl+Shift+F）。
+  // mod+Enter 全屏切换：仅在比对窗口打开期间注册，天然限定生效范围。
+  // v0.55：与搜索面板全屏键位（⌘↩ / Ctrl+↩）统一，弃 F11 与 F11 系 fallback。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const maximizeKey =
-        e.key === "F11" ||
-        (e.key === "F" && e.shiftKey && (e.metaKey || e.ctrlKey) && !e.altKey);
+      const maximizeKey = e.key === "Enter" && (e.metaKey || e.ctrlKey);
       if (maximizeKey) {
         // 栈顶仲裁：文本比对窗（z-85 同层）叠在上面时让位
         if (!isTopModalLayer("diff")) return;
@@ -406,8 +403,8 @@ export function DiffDialog({
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               title={
                 maximized
-                  ? t("还原窗口（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
-                  : t("最大化（{keys}）", { keys: isMac ? "F11 / ⌘⇧F" : "F11 / Ctrl+Shift+F" })
+                  ? t("还原窗口（{keys}）", { keys: isMac ? "⌘↩" : "Ctrl+↩" })
+                  : t("最大化（{keys}）", { keys: isMac ? "⌘↩" : "Ctrl+↩" })
               }
             >
               {maximized ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
