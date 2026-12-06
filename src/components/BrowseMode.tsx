@@ -48,6 +48,7 @@ export function BrowseMode({
   onNavigate,
   onClose,
   onOpenExternal,
+  onToast,
 }: {
   /** 收录清单（App 经 useSniffPreviewList：可预览类型 + 未知类型嗅探命中的图片，v0.42） */
   list: FileEntry[];
@@ -57,6 +58,8 @@ export function BrowseMode({
   onNavigate: (path: string) => void;
   onClose: () => void;
   onOpenExternal: (path: string) => void;
+  /** v0.55 操作反馈（表格复制成功等） */
+  onToast?: (text: string) => void;
 }) {
   const index = Math.max(
     0,
@@ -315,13 +318,14 @@ export function BrowseMode({
         {current && previewKindOf(current) === "text" ? (
           <div className="mx-auto h-full w-full max-w-4xl p-4">
             <div className="h-full overflow-hidden rounded-lg bg-background shadow-xl">
-              <PreviewBody entry={current} onOpenExternal={onOpenExternal} />
+              <PreviewBody entry={current} onOpenExternal={onOpenExternal} onToast={onToast} />
             </div>
           </div>
         ) : (
           <PreviewBody
             entry={current}
             onOpenExternal={onOpenExternal}
+            onToast={onToast}
             imageTransform={transform}
             imageFitMode={fitMode}
             imageZoomScale={zoomScale}

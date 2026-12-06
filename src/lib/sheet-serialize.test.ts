@@ -151,3 +151,24 @@ describe("sliceCells", () => {
     expect(sliceCells(rows, 2, 2, 0, 0)).toEqual(rows);
   });
 });
+
+describe("HTML(表格样式,table_view_demo 口径)", () => {
+  it("thead 表头 + tbody 行;特殊字符转义(&<>\"');布尔 TRUE/FALSE", () => {
+    const table: SheetTable = {
+      header: ["a&b", 'x"y'],
+      rows: [row([{ t: "s", v: "<tag>" }, { t: "b", v: false }])],
+    };
+    const out = serializeSheet(table, "html");
+    expect(out).toContain("</table>");
+    expect(out).toContain("<th>a&amp;b</th>");
+    expect(out).toContain("<th>x&quot;y</th>");
+    expect(out).toContain("<td>&lt;tag&gt;</td>");
+    expect(out).toContain("<td>FALSE</td>");
+  });
+  it("表头关 → 列字母当 thead", () => {
+    const table: SheetTable = { header: null, rows: [row([{ t: "i", v: 7 }])] };
+    const out = serializeSheet(table, "html");
+    expect(out).toContain("<th>A</th>");
+    expect(out).toContain("<td>7</td>");
+  });
+});

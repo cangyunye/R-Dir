@@ -29,6 +29,7 @@ export function PreviewCenter({
   onOpenExternal,
   onSwitchSide,
   archiveUi,
+  onToast,
 }: {
   /** 焦点窗格主选中（null = 占位提示） */
   entry: FileEntry | null;
@@ -44,6 +45,8 @@ export function PreviewCenter({
   onSwitchSide: () => void;
   /** v0.54 压缩包查看插件（zip/tar 系内嵌浏览器；缺省 = 信息卡） */
   archiveUi?: import("@/components/preview/ArchiveInline").ArchiveUiProps;
+  /** v0.55 操作反馈（表格复制成功等） */
+  onToast?: (text: string) => void;
 }) {
   const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -146,7 +149,7 @@ export function PreviewCenter({
 
           {/* 内容 */}
           <div className="min-h-0 flex-1 overflow-hidden">
-            <PreviewBody entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={handleNaturalSize} archiveUi={archiveUi} />
+            <PreviewBody entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={handleNaturalSize} archiveUi={archiveUi} onToast={onToast} />
           </div>
 
           {/* 底部操作条（与拉门一致） */}

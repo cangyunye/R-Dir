@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { SheetView } from "./SheetView";
 import { sheetInfo, sheetRead } from "@/lib/api";
 import type { SheetCell, SheetData, SheetInfo } from "@/lib/types";
@@ -26,12 +26,13 @@ const info: SheetInfo = {
 const win: SheetData = {
   startRow: 0,
   startCol: 0,
-  totalRows: 2,
+  totalRows: 3,
   totalCols: 2,
   truncated: false,
   cells: [
     [S("订单号"), S("金额")],
     [S("SO-001"), F(1234.5)],
+    [S("SO-002"), F(980)],
   ],
 };
 
@@ -61,18 +62,20 @@ describe("SheetView 表格预览(v0.55)", () => {
     });
   });
 
-  it("载入摘要与首窗:页签/表头/数据行/行列徽章齐备", async () => {
+  it("载入摘要与首窗:页签/表头(列字母+列名)/数据行/行列徽章齐备", async () => {
     render(<SheetView path="/mock/a.xlsx" className="h-full" />);
     await waitFor(() => expect(screen.getByTestId("sheet-tabs").textContent).toContain("数据"));
     expect(screen.getByTestId("sheet-tabs").textContent).toContain("汇总");
-    await waitFor(() => expect(screen.getByTestId("sheet-dims").textContent).toContain("2/2 行"));
-    // sticky 列字母与表头(首行作表头默认开)
+    await waitFor(() => expect(screen.getByTestId("sheet-dims").textContent).toContain("3/3 行"));
+    // sticky 列字母与列名(首行作表头默认开,demo 式合并表头)
     expect(screen.getByText("A")).toBeTruthy();
     expect(screen.getByText("B")).toBeTruthy();
     expect(screen.getByText("订单号")).toBeTruthy();
     // 数据行(表头行不再入流)
     expect(screen.getByText("SO-001")).toBeTruthy();
     expect(screen.getByText("1234.5")).toBeTruthy();
+    // 状态栏:未选择提示
+    expect(screen.getByTestId("sheet-sel-status").textContent).toContain("未选择");
   });
 
   it("切页签重新取数;隐藏表半透明但仍可点", async () => {
@@ -86,28 +89,95 @@ describe("SheetView 表格预览(v0.55)", () => {
     expect(hiddenTab.className).toContain("opacity-50");
   });
 
-  it("右键「复制为」折叠组:展开出五种格式,点 CSV 写剪贴板;Ctrl+C 快速复制整表 CSV", async () => {
+  it("右键「复制为」折叠组:六格式齐备;HTML 出 <table>,Ctrl+C 快速出 CSV", async () => {
     const writeText = setupClipboard();
     render(<SheetView path="/mock/a.xlsx" className="h-full" />);
     await waitFor(() => expect(screen.getByTestId("sheet-dims")).toBeTruthy());
-    // 打开右键菜单(折叠组子项展开前不在 DOM)
+    // 打开右键菜单(折叠组子项展开前不在 DOM;工具栏也有同名「复制为」,须按菜单作用域取)
     fireEvent.contextMenu(screen.getByTestId("sheet-grid"));
     await waitFor(() => expect(screen.getByTestId("sheet-context-menu")).toBeTruthy());
-    expect(screen.getByText("复制为")).toBeTruthy();
-    fireEvent.click(screen.getByText("复制为"));
-    await waitFor(() => expect(screen.getByText("CSV")).toBeTruthy());
+    const menu = within(screen.getByTestId("sheet-context-menu"));
+    fireEvent.click(menu.getByText("复制为"));
+    await waitFor(() => expect(menu.getByText("CSV")).toBeTruthy());
     for (const fmt of ["TSV", "JSON", "YAML"]) {
-      expect(screen.getByText(fmt)).toBeTruthy();
+      expect(menu.getByText(fmt)).toBeTruthy();
     }
-    expect(screen.getByText("Markdown 表格")).toBeTruthy();
-    fireEvent.click(screen.getByText("CSV"));
+    expect(menu.getByText("Markdown 表格")).toBeTruthy();
+    expect(menu.getByText("HTML 表格")).toBeTruthy();
+    // HTML 表格:转义后的 <table>(无选区 = 整表,表头行入 thead)
+    fireEvent.click(menu.getByText("HTML 表格"));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
-    // 无选区 → 整表(表头行 + 数据行,字符串引号/数字裸值)
-    expect(writeText.mock.calls[0][0]).toBe('"订单号","金额"\n"SO-001",1234.5');
-    // Ctrl+C → 同一张表直接出 CSV
+    const html = writeText.mock.calls[0][0] as string;
+    expect(html).toContain("<table>");
+    expect(html).toContain("<th>订单号</th>");
+    expect(html).toContain("<td>SO-001</td>");
+    expect(html).toContain("<td>1234.5</td>");
+    // Ctrl+C → 整表 CSV(字符串引号/数字裸值)
     fireEvent.keyDown(screen.getByTestId("sheet-grid"), { ctrlKey: true, key: "c" });
     await waitFor(() => expect(writeText.mock.calls.length).toBeGreaterThan(1));
-    expect(writeText.mock.calls[1][0]).toBe('"订单号","金额"\n"SO-001",1234.5');
+    expect(writeText.mock.calls[1][0]).toBe('"订单号","金额"\n"SO-001",1234.5\n"SO-002",980');
+  });
+
+  it("搜索过滤:已载行内匹配;无命中出空态;清空恢复;复制=可见行", async () => {
+    const writeText = setupClipboard();
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    const search = screen.getByTestId("sheet-search");
+    fireEvent.change(search, { target: { value: "SO-002" } });
+    await waitFor(() => expect(screen.queryByText("SO-001")).toBeNull());
+    expect(screen.getByText("SO-002")).toBeTruthy();
+    // 过滤态 Ctrl+C = 可见数据行
+    fireEvent.keyDown(screen.getByTestId("sheet-grid"), { ctrlKey: true, key: "c" });
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0][0]).toBe('"订单号","金额"\n"SO-002",980');
+    // 无命中 → 空态
+    fireEvent.change(search, { target: { value: "不存在的词" } });
+    await waitFor(() => expect(screen.getByText("没有匹配的行")).toBeTruthy());
+    // 清空 → 恢复全部
+    fireEvent.change(search, { target: { value: "" } });
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+  });
+
+  it("列头点击选整列;方向键移动活动格;Shift+方向键扩展(状态栏摘要)", async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    // 列头点击 → 整列选区 B2:B3(第 2 列,数据行 2..3)
+    fireEvent.click(document.querySelector('[data-colhead="1"]')!);
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("B2:B3"),
+    );
+    expect(screen.getByTestId("sheet-sel-status").textContent).toContain("2 个单元格");
+    // 方向键:Esc 清选区后第一下箭头落在首可见行 A2
+    fireEvent.keyDown(screen.getByTestId("sheet-grid"), { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("未选择"),
+    );
+    fireEvent.keyDown(screen.getByTestId("sheet-grid"), { key: "ArrowDown" });
+    await waitFor(() => expect(screen.getByTestId("sheet-sel-status").textContent).toContain("A2"));
+    // Shift+右 → A2:B2
+    fireEvent.keyDown(screen.getByTestId("sheet-grid"), { key: "ArrowRight", shiftKey: true });
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("A2:B2"),
+    );
+  });
+
+  it("快速复制 + toast 反馈;密度切换 aria-pressed", async () => {
+    const writeText = setupClipboard();
+    const onToast = vi.fn();
+    render(<SheetView path="/mock/a.xlsx" className="h-full" onToast={onToast} />);
+    await waitFor(() => expect(screen.getByTestId("sheet-dims")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("sheet-quick-copy"));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(onToast).toHaveBeenCalledTimes(1);
+    expect(onToast.mock.calls[0][0]).toContain("已复制");
+    // 密度:默认舒适;点紧凑切换
+    const seg = screen.getByTestId("sheet-density");
+    const compact = within(seg).getByText("紧凑");
+    const comfortable = within(seg).getByText("舒适");
+    expect(comfortable.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(compact);
+    expect(compact.getAttribute("aria-pressed")).toBe("true");
+    expect(comfortable.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("关掉「首行作表头」:首行回到数据流,复制 CSV 不再带表头行", async () => {
@@ -119,7 +189,7 @@ describe("SheetView 表格预览(v0.55)", () => {
     expect(screen.getByText("订单号")).toBeTruthy();
     fireEvent.keyDown(screen.getByTestId("sheet-grid"), { ctrlKey: true, key: "c" });
     await waitFor(() => expect(writeText).toHaveBeenCalled());
-    expect(writeText.mock.calls[0][0]).toBe('"订单号","金额"\n"SO-001",1234.5');
+    expect(writeText.mock.calls[0][0]).toBe('"订单号","金额"\n"SO-001",1234.5\n"SO-002",980');
   });
 
   it("选区复制:点击单元格后 Ctrl+C 只复制选中矩形(表头仍作首行)", async () => {

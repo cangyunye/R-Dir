@@ -8,7 +8,7 @@
  * CSV/TSV/MD 落地时把日期时间的 "T" 换成空格(Excel 粘贴更友好),JSON/YAML 保留 ISO。
  */
 
-export type SheetCopyFormat = "csv" | "tsv" | "json" | "yaml" | "md";
+export type SheetCopyFormat = "csv" | "tsv" | "json" | "yaml" | "md" | "html";
 
 /** 类型化单元格——与后端 sheet_preview.rs 的 Cell 标签对(tag="t", content="v")一致 */
 export type SheetCell =
@@ -165,6 +165,21 @@ export function serializeSheet(table: SheetTable, fmt: SheetCopyFormat): string 
         ...rows.map((row) => `| ${row.map(mdField).join(" | ")} |`),
       ];
       return lines.join("\n");
+    }
+    case "html": {
+      // HTML 表格(table_view_demo 口径):转义 &<>"';数字 td 右对齐样式留给宿主 CSS
+      const esc = (s: string) =>
+        s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      const head = names.map((name) => `<th>${esc(name)}</th>`).join("");
+      const body = rows
+        .map((row) => `    <tr>${row.map((cell) => `<td>${esc(cellText(cell))}</td>`).join("")}</tr>`)
+        .join("\n");
+      return `<table>\n  <thead>\n    <tr>${head}</tr>\n  </thead>\n  <tbody>\n${body}\n  </tbody>\n</table>`;
     }
   }
 }

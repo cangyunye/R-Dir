@@ -379,7 +379,7 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect(sheet).toContainText("SO-002");
   });
 
-  test("S2 右键「复制为」折叠组五种格式；CSV 落剪贴板含类型区分（字符串引号/数字裸值/日期 ISO）", async ({
+  test("S2 右键「复制为」折叠组六种格式；CSV 落剪贴板含类型区分（字符串引号/数字裸值/日期 ISO）", async ({
     page,
   }) => {
     await openPreview(page);
@@ -395,7 +395,10 @@ test.describe("表格预览与原生图标（v0.55）", () => {
       await expect(page.getByRole("menuitem", { name: fmt, exact: true })).toBeVisible();
     }
     await expect(page.getByRole("menuitem", { name: "Markdown 表格" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "HTML 表格" })).toBeVisible();
     await page.getByRole("menuitem", { name: "CSV", exact: true }).click();
+    // 复制反馈走 App toast（v0.55 接线）
+    await expect(page.locator("[data-toast]")).toContainText("已复制");
     // 类型区分：字符串双引号、数字/错误裸值、日期 ISO、日期时间空格分隔、布尔 TRUE/FALSE
     // （Windows 剪贴板会把 \n 规范化为 \r\n，比较前归一回 \n）
     await expect
@@ -419,6 +422,38 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     // 关表头开关：首行「区域」成为普通数据行（sticky 表头消失）
     await page.getByRole("checkbox").click();
     await expect(page.getByTestId("preview-sheet")).toContainText("区域");
+  });
+
+  test("S5 demo 式交互：搜索过滤/列头选整列状态栏摘要/快速复制 toast", async ({ page }) => {
+    await openPreview(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 搜索过滤：仅命中行可见，无命中出空态
+    const search = page.getByTestId("sheet-search");
+    await search.fill("SO-002");
+    await expect(page.getByTestId("preview-sheet")).not.toContainText("SO-001");
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-002");
+    await search.fill("不存在的词");
+    await expect(page.getByTestId("preview-sheet")).toContainText("没有匹配的行");
+    await search.fill("");
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // 列头点击 = 选整列（第 2 列 金额 → B2:B3,状态栏摘要）
+    await page.locator('[data-colhead="1"]').click();
+    await expect(page.getByTestId("sheet-sel-status")).toContainText("B2:B3");
+    await expect(page.getByTestId("sheet-sel-status")).toContainText("2 个单元格");
+    // 快速复制按钮 → 剪贴板 CSV + App toast
+    await page.getByTestId("sheet-quick-copy").click();
+    await expect(page.locator("[data-toast]")).toContainText("已复制");
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n"),
+      )
+      .toBe('"金额"\n1234.5\n980');
+    // 密度切换（紧凑/舒适）保持可用
+    await page.getByRole("button", { name: "紧凑" }).click();
+    await expect(page.getByRole("button", { name: "紧凑" })).toHaveAttribute("aria-pressed", "true");
   });
 
   test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {

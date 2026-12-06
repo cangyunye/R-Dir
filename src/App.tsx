@@ -6973,6 +6973,7 @@ useEffect(() => {
             onOpenExternal={openFileExternal}
             onSwitchSide={() => updatePreviewPrefs({ displayMode: "side", expanded: true })}
             archiveUi={makeArchiveUi(selInEntries ? previewEntry : treePreviewEntry)}
+            onToast={(text) => flashClipboardTip(text, 1800, "copy")}
           />
         ) : (
           <PreviewDrawer
@@ -6992,6 +6993,7 @@ useEffect(() => {
                 ? () => updatePreviewPrefs({ displayMode: "center", expanded: true })
                 : undefined
             }
+            onToast={(text) => flashClipboardTip(text, 1800, "copy")}
           />
         )}
 
@@ -7019,6 +7021,7 @@ useEffect(() => {
             onNavigate={(path) => activePane && selectRange(activePane.id, [path])}
             onClose={() => setBrowseOpen(false)}
             onOpenExternal={openFileExternal}
+            onToast={(text) => flashClipboardTip(text, 1800, "copy")}
           />
         )}
       </div>
