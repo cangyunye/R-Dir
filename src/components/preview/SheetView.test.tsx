@@ -45,6 +45,7 @@ function setupClipboard() {
 describe("SheetView 表格预览(v0.55)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.removeItem("rfm.sheet-scheme");
     mockInfo.mockResolvedValue(info);
     mockRead.mockImplementation((_path, sheet) => {
       // 第二个表给一份不同数据,验证切页签确实重取
@@ -102,10 +103,10 @@ describe("SheetView 表格预览(v0.55)", () => {
     for (const fmt of ["TSV", "JSON", "YAML"]) {
       expect(menu.getByText(fmt)).toBeTruthy();
     }
-    expect(menu.getByText("Markdown 表格")).toBeTruthy();
-    expect(menu.getByText("HTML 表格")).toBeTruthy();
+    expect(menu.getByText("Markdown")).toBeTruthy();
+    expect(menu.getByText("HTML")).toBeTruthy();
     // HTML 表格:转义后的 <table>(无选区 = 整表,表头行入 thead)
-    fireEvent.click(menu.getByText("HTML 表格"));
+    fireEvent.click(menu.getByText("HTML"));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const html = writeText.mock.calls[0][0] as string;
     expect(html).toContain("<table>");
@@ -178,6 +179,21 @@ describe("SheetView 表格预览(v0.55)", () => {
     fireEvent.click(compact);
     expect(compact.getAttribute("aria-pressed")).toBe("true");
     expect(comfortable.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("配色切换钮:auto(浅)→深→亮,data-mode 随动并持久化", async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByTestId("sheet-dims")).toBeTruthy());
+    const root = screen.getByTestId("preview-sheet");
+    const toggle = screen.getByTestId("sheet-theme-toggle");
+    // auto + 浅色应用 → 无 data-mode(CSS 落浅色)
+    expect(root.getAttribute("data-mode")).toBeNull();
+    fireEvent.click(toggle);
+    expect(root.getAttribute("data-mode")).toBe("dark");
+    fireEvent.click(toggle);
+    expect(root.getAttribute("data-mode")).toBe("light");
+    // 持久化:重挂载保持 light 覆盖
+    expect(localStorage.getItem("rfm.sheet-scheme")).toBe("light");
   });
 
   it("关掉「首行作表头」:首行回到数据流,复制 CSV 不再带表头行", async () => {

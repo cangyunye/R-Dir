@@ -24,7 +24,9 @@ import {
   ClipboardCopy,
   Copy,
   Grid2X2,
+  Moon,
   Search,
+  Sun,
   TextSelect,
   X,
 } from "lucide-react";
@@ -54,6 +56,11 @@ import {
 import type { SheetData, SheetInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
+import {
+  loadSheetScheme,
+  saveSheetScheme,
+  type SheetScheme,
+} from "@/lib/persist";
 
 /** 首窗/续载行数(后端防御上限 2000) */
 const WINDOW_ROWS = 500;
@@ -73,15 +80,15 @@ const ROW_H: Record<Density, number> = { comfortable: 34, compact: 26 };
 /** 复制格式(demo 口径 + 保留 YAML);label 在组件内 t() 化(Markdown/HTML 需词表) */
 const COPY_FORMATS: SheetCopyFormat[] = ["csv", "tsv", "json", "yaml", "md", "html"];
 
-/** 格式展示名(CSV/TSV/JSON/YAML 为通用缩写不译;MD/HTML 走 t) */
-function formatLabel(fmt: SheetCopyFormat, t: (k: string) => string): string {
+/** 格式展示名(CSV/TSV/JSON/YAML/Markdown/HTML 均为通用缩写/专名,无需词表) */
+function formatLabel(fmt: SheetCopyFormat): string {
   switch (fmt) {
     case "csv": return "CSV";
     case "tsv": return "TSV";
     case "json": return "JSON";
     case "yaml": return "YAML";
-    case "md": return t("Markdown 表格");
-    case "html": return t("HTML 表格");
+    case "md": return "Markdown";
+    case "html": return "HTML";
   }
 }
 
@@ -170,6 +177,8 @@ export function SheetView({
   const [htmlDark, setHtmlDark] = useState(
     () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
   );
+  /** 用户手动配色覆盖(auto 跟随应用/Browse 强制深色;light/dark 显式) */
+  const [scheme, setScheme] = useState<SheetScheme>(() => loadSheetScheme());
   /** 已访问工作表的行窗缓存:切页签免重载(行窗 500/表,量级可控) */
   const cacheRef = useRef<Map<string, SheetData>>(new Map());
   /** 当前激活表的实时引用:慢 promise 晚到时防串页(闭包里的 state 是旧值) */
@@ -430,7 +439,7 @@ export function SheetView({
       t("已复制 {n}×{m} 区域 · {fmt}", {
         n: String(table.rows.length),
         m: String(table.header?.length ?? table.rows[0]?.length ?? 0),
-        fmt: formatLabel(fmt, t),
+        fmt: formatLabel(fmt),
       }),
     );
   };
@@ -468,7 +477,14 @@ export function SheetView({
   const active = sel?.focus ?? null;
   const selCols = sel ? normSel(sel) : null;
   /** 当前实际配色(菜单门户需要显式复刻 .sheet-view 变量与 data-mode) */
-  const darkPalette = forceDark || htmlDark;
+  const darkPalette = scheme === "light" ? false : scheme === "dark" ? true : forceDark || htmlDark;
+  /** data-mode:auto 时保留 Browse 强制深色;显式覆盖时直给 */
+  const modeAttr = scheme === "auto" ? (forceDark ? "dark" : undefined) : scheme;
+  const toggleScheme = () => {
+    const next: SheetScheme = darkPalette ? "light" : "dark";
+    setScheme(next);
+    saveSheetScheme(next);
+  };
   const menuCls = cn(
     "sheet-view min-w-36 border-[var(--sv-line-strong)] bg-[var(--sv-surface)] text-[var(--sv-text)]",
   );
@@ -477,7 +493,7 @@ export function SheetView({
     return (
       <div
         className={cn("sheet-view flex h-full items-center justify-center p-4 text-xs", className)}
-        data-mode={forceDark ? "dark" : undefined}
+        data-mode={modeAttr}
       >
         <span className="text-[var(--sv-muted)]">{t("表格读取失败")}</span>
       </div>
@@ -501,7 +517,7 @@ export function SheetView({
   return (
     <div
       className={cn("sheet-view flex h-full min-h-0 flex-col", className)}
-      data-mode={forceDark ? "dark" : undefined}
+      data-mode={modeAttr}
       data-testid="preview-sheet"
     >
       {/* 页签栏(demo 式下划线页签) */}
@@ -624,7 +640,7 @@ export function SheetView({
           <DropdownMenuContent align="end" className={menuCls} data-mode={darkPalette ? "dark" : undefined}>
             {COPY_FORMATS.map((fmt) => (
               <DropdownMenuItem key={fmt} data-copy={fmt} onSelect={() => copyAs(fmt)}>
-                {formatLabel(fmt, t)}
+                {formatLabel(fmt)}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -638,6 +654,16 @@ export function SheetView({
         >
           <Copy className="h-3.5 w-3.5" />
           {t("复制")}
+        </button>
+        <button
+          type="button"
+          onClick={toggleScheme}
+          className="flex h-7 shrink-0 items-center justify-center rounded-md border border-[var(--sv-line-strong)] px-2 text-[var(--sv-text)] transition-colors hover:bg-[var(--sv-hover)]"
+          title={darkPalette ? t("切换到浅色主题") : t("切换到深色主题")}
+          aria-label={darkPalette ? t("切换到浅色主题") : t("切换到深色主题")}
+          data-testid="sheet-theme-toggle"
+        >
+          {darkPalette ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
         </button>
       </div>
       {data?.truncated && (
@@ -781,7 +807,7 @@ export function SheetView({
           >
             {COPY_FORMATS.map((fmt) => (
               <ContextMenuItem key={fmt} data-copy={fmt} onSelect={() => copyAs(fmt)}>
-                {formatLabel(fmt, t)}
+                {formatLabel(fmt)}
               </ContextMenuItem>
             ))}
           </MenuGroup>
