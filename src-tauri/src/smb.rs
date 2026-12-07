@@ -146,7 +146,7 @@ fn pwstr_to_string(p: windows::core::PWSTR) -> String {
 #[cfg(windows)]
 fn list_shares(host: &str) -> Result<Vec<String>, String> {
     use windows::core::PCWSTR;
-    use windows::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NERR_Success};
+    use windows::Win32::NetworkManagement::NetManagement::{NERR_Success, NetApiBufferFree};
     use windows::Win32::Storage::FileSystem::{
         NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK,
     };
@@ -205,7 +205,10 @@ mod tests {
 
     #[test]
     fn to_unc_basic_and_edge() {
-        assert_eq!(to_unc("smb://192.168.1.5/rdir").unwrap(), "\\\\192.168.1.5\\rdir");
+        assert_eq!(
+            to_unc("smb://192.168.1.5/rdir").unwrap(),
+            "\\\\192.168.1.5\\rdir"
+        );
         assert_eq!(
             to_unc("smb://192.168.1.5/rdir/文档/hello.txt").unwrap(),
             "\\\\192.168.1.5\\rdir\\文档\\hello.txt"

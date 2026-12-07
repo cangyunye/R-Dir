@@ -255,7 +255,10 @@ mod tests {
             sniff_image_format(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
             Some(ImageFormat::Png)
         );
-        assert_eq!(sniff_image_format(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(ImageFormat::Jpeg));
+        assert_eq!(
+            sniff_image_format(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageFormat::Jpeg)
+        );
         assert_eq!(sniff_image_format(b"GIF89a......"), Some(ImageFormat::Gif));
         assert_eq!(sniff_image_format(b"GIF87a......"), Some(ImageFormat::Gif));
         assert_eq!(
@@ -276,7 +279,10 @@ mod tests {
         assert_eq!(sniff_image_format(b"BMWindows"), None);
         assert_eq!(sniff_image_format(b"PK\x03\x04 zip-like"), None);
         assert_eq!(sniff_image_format(b"RIFF\x24\x00\x00\x00WAVEfmt "), None);
-        assert_eq!(sniff_image_format(b"\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00"), None);
+        assert_eq!(
+            sniff_image_format(b"\x00\x00\x00\x20ftypM4A \x00\x00\x00\x00"),
+            None
+        );
         assert_eq!(sniff_image_format(b"GIF89"), None);
         assert_eq!(sniff_image_format(b""), None);
     }
@@ -287,7 +293,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // png 字节无扩展名 → Image
         let p = dir.join("photo_noext");
-        std::fs::write(&p, [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]).unwrap();
+        std::fs::write(
+            &p,
+            [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00],
+        )
+        .unwrap();
         match probe_blocking(p.to_string_lossy().to_string()).unwrap() {
             ProbeOutcome::Image { format } => assert_eq!(format, "png"),
             _ => panic!("png 字节应路由为图片"),
@@ -336,7 +346,11 @@ mod tests {
         #[cfg(unix)]
         {
             let fifo = dir.join("namedpipe");
-            assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+            assert!(std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success());
             let err = match probe_blocking(fifo.to_string_lossy().to_string()) {
                 Err(e) => e,
                 Ok(_) => panic!("FIFO 应被拒绝"),

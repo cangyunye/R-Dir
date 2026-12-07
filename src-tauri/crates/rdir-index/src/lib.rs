@@ -79,12 +79,18 @@ mod tests {
         let base = roots_fingerprint(&["/a".into()], &mk(&[], &[]));
         let no_hidden = roots_fingerprint(
             &["/a".into()],
-            &Exclusions { hidden: false, ..mk(&[], &[]) },
+            &Exclusions {
+                hidden: false,
+                ..mk(&[], &[])
+            },
         );
         assert_ne!(base, no_hidden);
         let incl = roots_fingerprint(
             &["/a".into()],
-            &Exclusions { files: FileFilter::Include(vec!["md".into()]), ..mk(&[], &[]) },
+            &Exclusions {
+                files: FileFilter::Include(vec!["md".into()]),
+                ..mk(&[], &[])
+            },
         );
         assert_ne!(base, incl);
     }

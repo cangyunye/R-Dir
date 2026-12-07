@@ -50,3 +50,13 @@ dts/
 
 # R-Dir-L10n 语言包子仓库（独立 git 仓库临时寄放在此，勿提交；日后迁出为主仓库兄弟目录）
 /R-Dir-L10n/
+
+# v0.57 清理：IDE 元数据 / 设计源素材 / 一次性探针 / 生成的 E2E 截图产物
+.openidea/
+/design-assets/
+/tools/_scratch/
+/e2e-shots/_scratch/
+/e2e-shots/_artifacts/
+e2e-shots/*/
+e2e/_probe-*.spec.ts
+e2e/*-probe.spec.ts

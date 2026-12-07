@@ -2,8 +2,8 @@
 //! "打开方式"仍只显示用户自定义注册项（v0.6.3 约定）；
 //! VSCode 与 Git 打开是固定的右键入口，探测逻辑集中在本文件。
 
-use serde::Serialize;
 use super::ShellItem;
+use serde::Serialize;
 
 fn is_mac() -> bool {
     cfg!(target_os = "macos")
@@ -49,13 +49,17 @@ fn win_cli_in_dir(dir: &str, cmd: &str) -> Option<String> {
 /// 说明：fish 已移除；Terminal.app 置顶（最常用，open -a 直接以目录为起始目录开窗）
 pub fn shell_items() -> Vec<ShellItem> {
     if is_mac() {
-        let terminal_app =
-            std::path::Path::new("/System/Applications/Utilities/Terminal.app").exists()
-                || std::path::Path::new("/Applications/Utilities/Terminal.app").exists();
+        let terminal_app = std::path::Path::new("/System/Applications/Utilities/Terminal.app")
+            .exists()
+            || std::path::Path::new("/Applications/Utilities/Terminal.app").exists();
         vec![
             shell("terminal", "Terminal", terminal_app),
             shell("zsh", "zsh", find_cli("zsh").is_some()),
-            shell("iterm", "iTerm2", std::path::Path::new("/Applications/iTerm.app").exists()),
+            shell(
+                "iterm",
+                "iTerm2",
+                std::path::Path::new("/Applications/iTerm.app").exists(),
+            ),
         ]
     } else {
         vec![
@@ -108,12 +112,16 @@ pub fn find_vscode() -> VscodeLaunch {
         }
     } else {
         // 安装器默认路径：用户级 %LOCALAPPDATA%\Programs、系统级 Program Files
-        let local =
-            std::env::var("LOCALAPPDATA").map(|d| format!(r"{d}\Programs\Microsoft VS Code\Code.exe"));
+        let local = std::env::var("LOCALAPPDATA")
+            .map(|d| format!(r"{d}\Programs\Microsoft VS Code\Code.exe"));
         let candidates = [
             local.ok(),
-            std::env::var("ProgramFiles").ok().map(|d| format!(r"{d}\Microsoft VS Code\Code.exe")),
-            std::env::var("ProgramFiles(x86)").ok().map(|d| format!(r"{d}\Microsoft VS Code\Code.exe")),
+            std::env::var("ProgramFiles")
+                .ok()
+                .map(|d| format!(r"{d}\Microsoft VS Code\Code.exe")),
+            std::env::var("ProgramFiles(x86)")
+                .ok()
+                .map(|d| format!(r"{d}\Microsoft VS Code\Code.exe")),
         ];
         let exe = candidates
             .into_iter()
@@ -204,16 +212,38 @@ pub fn find_sublime_merge() -> Option<String> {
 /// 由前端隐藏已装项之外的概念——这里始终返回全量清单 + detected 标记）。
 pub fn git_tool_items() -> Vec<GitToolItem> {
     if is_mac() {
-        let app = |name: &str| {
-            std::path::Path::new(&format!("/Applications/{name}.app")).exists()
-        };
+        let app = |name: &str| std::path::Path::new(&format!("/Applications/{name}.app")).exists();
         vec![
-            GitToolItem { id: "github-desktop".into(), name: "GitHub Desktop".into(), detected: app("GitHub Desktop") },
-            GitToolItem { id: "fork".into(), name: "Fork".into(), detected: app("Fork") },
-            GitToolItem { id: "tower".into(), name: "Tower".into(), detected: app("Tower") },
-            GitToolItem { id: "sourcetree".into(), name: "Sourcetree".into(), detected: app("Sourcetree") },
-            GitToolItem { id: "sublime-merge".into(), name: "Sublime Merge".into(), detected: app("Sublime Merge") },
-            GitToolItem { id: "gitkraken".into(), name: "GitKraken".into(), detected: app("GitKraken") },
+            GitToolItem {
+                id: "github-desktop".into(),
+                name: "GitHub Desktop".into(),
+                detected: app("GitHub Desktop"),
+            },
+            GitToolItem {
+                id: "fork".into(),
+                name: "Fork".into(),
+                detected: app("Fork"),
+            },
+            GitToolItem {
+                id: "tower".into(),
+                name: "Tower".into(),
+                detected: app("Tower"),
+            },
+            GitToolItem {
+                id: "sourcetree".into(),
+                name: "Sourcetree".into(),
+                detected: app("Sourcetree"),
+            },
+            GitToolItem {
+                id: "sublime-merge".into(),
+                name: "Sublime Merge".into(),
+                detected: app("Sublime Merge"),
+            },
+            GitToolItem {
+                id: "gitkraken".into(),
+                name: "GitKraken".into(),
+                detected: app("GitKraken"),
+            },
         ]
     } else {
         vec![
@@ -270,11 +300,15 @@ fn exe_at(paths: &[Option<String>]) -> Option<String> {
 }
 
 fn win_local(exe: &str) -> Option<String> {
-    std::env::var("LOCALAPPDATA").ok().map(|d| format!(r"{d}\Programs\{exe}"))
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|d| format!(r"{d}\Programs\{exe}"))
 }
 
 fn win_pf(exe: &str) -> Option<String> {
-    std::env::var("ProgramFiles").ok().map(|d| format!(r"{d}\{exe}"))
+    std::env::var("ProgramFiles")
+        .ok()
+        .map(|d| format!(r"{d}\{exe}"))
 }
 
 /// 探测本机常见编辑器（按平台目录表；探不到的项不出现）
@@ -292,11 +326,7 @@ pub fn editor_candidates() -> Vec<EditorCandidate> {
             ("fleet", "Fleet", "Fleet"),
         ] {
             if let Some(exec) = app_in_applications(app) {
-                out.push(EditorCandidate {
-                    id,
-                    name,
-                    exec,
-                });
+                out.push(EditorCandidate { id, name, exec });
             }
         }
         out
@@ -336,11 +366,7 @@ pub fn editor_candidates() -> Vec<EditorCandidate> {
                     .map(|d| format!(r"{d}\Notepad++\notepad++.exe")),
             ]),
         );
-        push(
-            "fleet",
-            "Fleet",
-            exe_at(&[win_local(r"Fleet\Fleet.exe")]),
-        );
+        push("fleet", "Fleet", exe_at(&[win_local(r"Fleet\Fleet.exe")]));
         out
     }
 }

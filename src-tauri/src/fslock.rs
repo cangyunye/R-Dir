@@ -47,7 +47,10 @@ pub struct FileLockStatus {
 #[tauri::command]
 pub async fn probe_file_lock(paths: Vec<String>) -> Result<Vec<FileLockStatus>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        paths.iter().map(|p| probe_one(p)).collect::<Vec<FileLockStatus>>()
+        paths
+            .iter()
+            .map(|p| probe_one(p))
+            .collect::<Vec<FileLockStatus>>()
     })
     .await
     .map_err(|e| e.to_string())
@@ -236,20 +239,48 @@ fn win_rm_lockers(p: &Path, self_pid: u32) -> Vec<LockHolder> {
     let holders = (|| {
         let wide = to_wide(&p.to_string_lossy());
         let files = [wide.as_ptr()];
-        if unsafe { RmRegisterResources(session, 1, files.as_ptr(), 0, std::ptr::null(), 0, std::ptr::null()) } != 0 {
+        if unsafe {
+            RmRegisterResources(
+                session,
+                1,
+                files.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+            )
+        } != 0
+        {
             return Vec::new();
         }
         let mut needed = 0u32;
         let mut count = 0u32;
         let mut reasons = 0u32;
         // 首调用以空缓冲探得需要的条数（预期 ERROR_MORE_DATA=234）
-        let rc = unsafe { RmGetList(session, &mut needed, &mut count, std::ptr::null_mut(), &mut reasons) };
+        let rc = unsafe {
+            RmGetList(
+                session,
+                &mut needed,
+                &mut count,
+                std::ptr::null_mut(),
+                &mut reasons,
+            )
+        };
         if rc != ERROR_MORE_DATA || needed == 0 || needed > 8192 {
             return Vec::new();
         }
         let mut infos: Vec<RmProcessInfo> = vec![unsafe { std::mem::zeroed() }; needed as usize];
         count = needed;
-        if unsafe { RmGetList(session, &mut needed, &mut count, infos.as_mut_ptr(), &mut reasons) } != 0 {
+        if unsafe {
+            RmGetList(
+                session,
+                &mut needed,
+                &mut count,
+                infos.as_mut_ptr(),
+                &mut reasons,
+            )
+        } != 0
+        {
             return Vec::new();
         }
         infos.truncate(count as usize);
@@ -397,7 +428,13 @@ fn mac_scan_lockers(p: &Path, self_pid: u32) -> Vec<LockHolder> {
             }
             let mut buf = [0u8; BUF_SIZE];
             let r = unsafe {
-                proc_pidfdinfo(pid, fi.fd, PROC_PIDFDVNODEPATHINFO, buf.as_mut_ptr().cast(), BUF_SIZE as i32)
+                proc_pidfdinfo(
+                    pid,
+                    fi.fd,
+                    PROC_PIDFDVNODEPATHINFO,
+                    buf.as_mut_ptr().cast(),
+                    BUF_SIZE as i32,
+                )
             };
             if r <= PATH_OFFSET as i32 {
                 continue;
@@ -599,11 +636,7 @@ mod mac_tests {
         fs::write(&f, b"x").unwrap();
         let held = fs::File::open(&f).unwrap();
         let st = probe_one(f.to_string_lossy().as_ref());
-        assert!(
-            !st.locked,
-            "自身句柄应被过滤: {:?}",
-            st.holders
-        );
+        assert!(!st.locked, "自身句柄应被过滤: {:?}", st.holders);
         drop(held);
         let _ = fs::remove_dir_all(&dir);
     }

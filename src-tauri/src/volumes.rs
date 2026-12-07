@@ -256,7 +256,10 @@ mod tests {
 
     #[test]
     fn signature_is_stable_for_same_set_and_changes_on_add_remove() {
-        let a = vec![vol("Macintosh HD", "/", "root"), vol("U盘", "/Volumes/U盘", "volume")];
+        let a = vec![
+            vol("Macintosh HD", "/", "root"),
+            vol("U盘", "/Volumes/U盘", "volume"),
+        ];
         assert_eq!(volumes_signature(&a), volumes_signature(&a.clone()));
 
         // 新增卷 → 签名变化（触发刷新）
@@ -339,7 +342,8 @@ mod tests {
         assert_eq!(v.kind, "fixed", "系统盘 {prefix}: 必须分类为 fixed");
         // 映射网络驱动器（若本机有）绝不能被分类成 fixed——否则会被默认索引
         assert!(
-            vols.iter().all(|v| v.kind != "fixed" || !v.path.to_uppercase().starts_with("Z")),
+            vols.iter()
+                .all(|v| v.kind != "fixed" || !v.path.to_uppercase().starts_with("Z")),
             "Z: 网络盘不得分类为 fixed（如本机确有 fixed 类 Z: 可放宽此断言）"
         );
     }

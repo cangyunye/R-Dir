@@ -59,9 +59,7 @@ pub async fn serve(mut state: crate::AppState, options: WebOptions) -> Result<()
             .map_err(|e| format!("无法创建数据目录 {}：{e}", dir.display()))?;
     }
     // NFS 伴生进程插件安装根与 GUI setup 同构（config_dir/plugins）
-    state
-        .nfs
-        .init(Some(options.config_dir.join("plugins")));
+    state.nfs.init(Some(options.config_dir.join("plugins")));
     // 插件启用状态与 GUI 共用同一份 plugins.json（用户在桌面版关掉的插件，web 同步关闭）
     crate::plugins::init_in(&options.config_dir, &mut state.plugins);
     let emitter = Arc::new(crate::events::WebEmitter::new());
@@ -205,7 +203,11 @@ async fn pump_events(socket: WebSocket, rx: &mut tokio::sync::broadcast::Receive
     loop {
         match rx.recv().await {
             Ok(frame) => {
-                if sender.send(Message::Text(frame.to_string().into())).await.is_err() {
+                if sender
+                    .send(Message::Text(frame.to_string().into()))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -229,7 +231,10 @@ async fn login_handler(
     );
     (
         StatusCode::SEE_OTHER,
-        [(header::SET_COOKIE, cookie), (header::LOCATION, "/".to_string())],
+        [
+            (header::SET_COOKIE, cookie),
+            (header::LOCATION, "/".to_string()),
+        ],
         String::new(),
     )
         .into_response()
@@ -385,7 +390,10 @@ async fn file_handler(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("sandbox"),
     );
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if let Ok(v) = HeaderValue::from_str(&format!(
         "{disposition}; filename=\"{}\"",
@@ -560,7 +568,11 @@ mod tests {
             Some("abc123")
         ));
         assert!(!authorized(&ctx, &HeaderMap::new(), None));
-        assert!(!authorized(&ctx, &headers_with_cookie("wrong"), Some("wrong2")));
+        assert!(!authorized(
+            &ctx,
+            &headers_with_cookie("wrong"),
+            Some("wrong2")
+        ));
     }
 
     #[test]
@@ -598,10 +610,7 @@ mod tests {
     #[test]
     fn upload_name_sanitized_and_made_unique() {
         // 末段提取 + 危险名拒绝
-        assert_eq!(
-            sanitize_upload_name("a/b/c.txt"),
-            Some("c.txt".to_string())
-        );
+        assert_eq!(sanitize_upload_name("a/b/c.txt"), Some("c.txt".to_string()));
         assert_eq!(sanitize_upload_name("..\\x"), Some("x".to_string()));
         assert_eq!(sanitize_upload_name(".."), None);
         assert_eq!(sanitize_upload_name("  "), None);

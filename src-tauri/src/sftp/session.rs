@@ -476,7 +476,9 @@ impl SftpSession {
     pub async fn list_dir(&mut self, path: &str) -> Result<Vec<(String, SftpAttrs)>, String> {
         let raw_dir = self.raw_path(path);
         let raw_for_req = raw_dir.clone();
-        let (_ty, body) = self.request(proto::OPENDIR, |b| b.bytes(&raw_for_req)).await?;
+        let (_ty, body) = self
+            .request(proto::OPENDIR, |b| b.bytes(&raw_for_req))
+            .await?;
         let handle = read_handle(&body)?;
         let mut out = Vec::new();
         loop {
@@ -780,10 +782,7 @@ impl SftpSession {
                         for (ms, me) in coverage.missing(req_offset, end) {
                             let off = (ms - req_offset) as usize;
                             let len = (me - ms) as usize;
-                            if tx.send((ms, data[off..off + len].to_vec()))
-                                .await
-                                .is_err()
-                            {
+                            if tx.send((ms, data[off..off + len].to_vec())).await.is_err() {
                                 // 消费方（B 端写）已退出：中止读，错误交由消费方传递
                                 self.request(proto::CLOSE, |b| b.str(&handle)).await?;
                                 return Err(crate::ERR_CANCELLED.into());
@@ -1530,7 +1529,10 @@ No space left on device"
         let (gbk, _, had_err) = encoding_rs::GB18030.encode("中文测试.txt");
         assert!(!had_err);
         assert_eq!(super::decode_remote_name(&gbk), "中文测试.txt");
-        assert_eq!(super::decode_remote_name("ascii.bin".as_bytes()), "ascii.bin");
+        assert_eq!(
+            super::decode_remote_name("ascii.bin".as_bytes()),
+            "ascii.bin"
+        );
         // UTF-8 中文不得被 GB18030 二次解码（合法 UTF-8 走直通分支）
         assert_eq!(super::decode_remote_name("目录".as_bytes()), "目录");
     }
@@ -1555,15 +1557,12 @@ No space left on device"
             map["/home/中文目录"]
         );
         // 父命中：子名（新建的 UTF-8 名）拼在父原始字节后
-        assert_eq!(
-            super::resolve_raw(&map, "/home/中文目录/new.txt"),
-            {
-                let mut p = map["/home/中文目录"].clone();
-                p.push(b'/');
-                p.extend_from_slice(b"new.txt");
-                p
-            }
-        );
+        assert_eq!(super::resolve_raw(&map, "/home/中文目录/new.txt"), {
+            let mut p = map["/home/中文目录"].clone();
+            p.push(b'/');
+            p.extend_from_slice(b"new.txt");
+            p
+        });
         // 整链未命中：UTF-8 回退
         assert_eq!(
             super::resolve_raw(&map, "/home/plain/x.txt"),

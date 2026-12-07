@@ -14,11 +14,11 @@
 //! - 门禁：plugin_enabled(state.plugins, "archive")（同 gitinfo.rs 范式）；
 //!   tar 等其余格式本期不接入（双击维持系统关联打开）
 
+use base64::Engine as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use base64::Engine as _;
 use tauri::AppHandle;
 
 use crate::extract::{
@@ -148,14 +148,16 @@ fn scan_zip_entries(
 
 /// zip DateTime → epoch 毫秒（无时区信息，按本地语义直接换算，与解压落盘 mtime 同口径）
 fn zip_datetime_to_ms(dt: zip::DateTime) -> Option<i64> {
-    Some(civil_to_epoch_s(
-        dt.year() as i64,
-        dt.month() as u32,
-        dt.day() as u32,
-        dt.hour() as u32,
-        dt.minute() as u32,
-        dt.second() as u32,
-    ) * 1000)
+    Some(
+        civil_to_epoch_s(
+            dt.year() as i64,
+            dt.month() as u32,
+            dt.day() as u32,
+            dt.hour() as u32,
+            dt.minute() as u32,
+            dt.second() as u32,
+        ) * 1000,
+    )
 }
 
 fn ms_to_zip_datetime(ms: Option<i64>) -> zip::DateTime {
@@ -201,7 +203,14 @@ fn epoch_to_civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     let y = if m <= 2 { y + 1 } else { y };
-    (y, m, d, (rem / 3600) as u32, ((rem % 3600) / 60) as u32, (rem % 60) as u32)
+    (
+        y,
+        m,
+        d,
+        (rem / 3600) as u32,
+        ((rem % 3600) / 60) as u32,
+        (rem % 60) as u32,
+    )
 }
 
 // ==================== 核心：列目录 ====================
@@ -480,7 +489,10 @@ impl<'a> EditProgress<'a> {
         self.total = total;
         self.done = 0;
         self.throttle.reset();
-        self.emit(TransferProgress::start("compress", "更新压缩包…", total), true);
+        self.emit(
+            TransferProgress::start("compress", "更新压缩包…", total),
+            true,
+        );
     }
     fn entry(&mut self, name: &str, size: u64) {
         self.throttle.reset();
@@ -587,8 +599,7 @@ fn rewrite_archive(
     let cleanup = |tmp: &Path| {
         let _ = std::fs::remove_file(tmp);
     };
-    let out = std::fs::File::create(&tmp)
-        .map_err(|e| format!("无法创建临时文件：{e}"))?;
+    let out = std::fs::File::create(&tmp).map_err(|e| format!("无法创建临时文件：{e}"))?;
     let mut w = zip::ZipWriter::new(out);
     fn base_opts<'k>(
         modified: Option<i64>,
@@ -637,7 +648,11 @@ fn rewrite_archive(
         };
         if let Err(err) = w.start_file(
             e.name.as_str(),
-            base_opts(e.modified, e.unix_mode, if e.encrypted { password } else { None }),
+            base_opts(
+                e.modified,
+                e.unix_mode,
+                if e.encrypted { password } else { None },
+            ),
         ) {
             aborted = Some(format!("写入条目失败（{}）：{err}", e.name));
             break;
@@ -770,21 +785,15 @@ pub fn zip_delete_core(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     if !matches!(archive_kind(&fname), Some(ArchiveKind::Zip)) {
-        return Err("ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into());
+        return Err(
+            "ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into(),
+        );
     }
     if names.is_empty() {
         return Err("未选择要删除的条目".into());
     }
     let set: BTreeSet<String> = names.iter().map(|n| normalize_entry_name(n)).collect();
-    let (removed, _bytes) = rewrite_archive(
-        sink,
-        id,
-        flag,
-        Path::new(path),
-        password,
-        &set,
-        &[],
-    )?;
+    let (removed, _bytes) = rewrite_archive(sink, id, flag, Path::new(path), password, &set, &[])?;
     Ok(ZipEditOutcome { removed, bytes: 0 })
 }
 
@@ -811,7 +820,9 @@ pub fn zip_add_core(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     if !matches!(archive_kind(&fname), Some(ArchiveKind::Zip)) {
-        return Err("ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into());
+        return Err(
+            "ARCHIVE_TAR_READONLY|仅 zip 压缩包支持删除/添加条目（tar 系为只读浏览）".into(),
+        );
     }
     if fs_paths.is_empty() {
         return Err("未选择要添加的文件".into());
@@ -890,7 +901,12 @@ pub async fn zip_list(
 ) -> Result<ZipListing, String> {
     let enabled = crate::plugins::plugin_enabled(&state.plugins, "archive");
     let result = tauri::async_runtime::spawn_blocking(move || {
-        zip_list_core(enabled, &path, dir.as_deref().unwrap_or(""), password.as_deref())
+        zip_list_core(
+            enabled,
+            &path,
+            dir.as_deref().unwrap_or(""),
+            password.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -1042,10 +1058,10 @@ mod tests {
             "list-root",
             &[
                 ("docs/", b""),
-                ("docs/a.txt", b"hello"),                    // 5B
+                ("docs/a.txt", b"hello"), // 5B
                 ("docs/sub/", b""),
-                ("docs/sub/deep.txt", b"1234567"),           // 7B
-                ("root.txt", b"xy"),                         // 2B
+                ("docs/sub/deep.txt", b"1234567"), // 7B
+                ("root.txt", b"xy"),               // 2B
             ],
         );
         let l = zip_list_core(true, &path.to_str().unwrap(), "", None).unwrap();
@@ -1139,7 +1155,12 @@ mod tests {
     fn delete_and_add_roundtrip() {
         let path = make_zip(
             "edit-roundtrip",
-            &[("docs/", b""), ("docs/a.txt", b"1"), ("docs/b.txt", b"22"), ("keep.txt", b"3")],
+            &[
+                ("docs/", b""),
+                ("docs/a.txt", b"1"),
+                ("docs/b.txt", b"22"),
+                ("keep.txt", b"3"),
+            ],
         );
         let p = path.to_str().unwrap();
         // 删除 docs/（后代展开）
@@ -1297,8 +1318,8 @@ mod tests {
         );
         let p = path.to_str().unwrap();
         let flag = AtomicBool::new(true); // 预置取消
-        let err = zip_delete_core(true, NO_SINK, "t7", &flag, p, &["a.txt".into()], None)
-            .unwrap_err();
+        let err =
+            zip_delete_core(true, NO_SINK, "t7", &flag, p, &["a.txt".into()], None).unwrap_err();
         assert!(crate::is_cancelled(&err), "got: {err}");
         // 原包未被破坏
         assert!(zip_list_core(true, p, "", None).is_ok());
@@ -1322,7 +1343,10 @@ mod tests {
         let path = dir.join(if gz { "t.tar.gz" } else { "t.tar" });
         let f = std::fs::File::create(&path).unwrap();
         let mut b = tar::Builder::new(if gz {
-            Box::new(flate2::write::GzEncoder::new(f, flate2::Compression::default())) as Box<dyn std::io::Write>
+            Box::new(flate2::write::GzEncoder::new(
+                f,
+                flate2::Compression::default(),
+            )) as Box<dyn std::io::Write>
         } else {
             Box::new(f) as Box<dyn std::io::Write>
         });
@@ -1332,7 +1356,8 @@ mod tests {
                 h.set_size(0);
                 h.set_entry_type(tar::EntryType::Directory);
                 h.set_cksum();
-                b.append_data(&mut h, name.trim_end_matches('/'), std::io::empty()).unwrap();
+                b.append_data(&mut h, name.trim_end_matches('/'), std::io::empty())
+                    .unwrap();
                 continue;
             }
             let mut h = tar::Header::new_gnu();
@@ -1374,15 +1399,25 @@ mod tests {
         assert_eq!(deep.entries.len(), 1);
         let content = zip_read_file_core(true, p, deep.entries[0].index, None).unwrap();
         assert_eq!(
-            String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&content.base64).unwrap()).unwrap(),
+            String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(&content.base64)
+                    .unwrap()
+            )
+            .unwrap(),
             "1234567"
         );
         // 越界 + 超限
         assert!(zip_read_file_core(true, p, 999, None).is_err());
-        let big = make_tar("tar-big", false, &[("big.bin", &vec![0u8; 11 * 1024 * 1024])]);
+        let big = make_tar(
+            "tar-big",
+            false,
+            &[("big.bin", &vec![0u8; 11 * 1024 * 1024])],
+        );
         let lb = zip_list_core(true, &big.to_str().unwrap(), "", None).unwrap();
         assert_eq!(
-            zip_read_file_core(true, &big.to_str().unwrap(), lb.entries[0].index, None).unwrap_err(),
+            zip_read_file_core(true, &big.to_str().unwrap(), lb.entries[0].index, None)
+                .unwrap_err(),
             "ARCHIVE_FILE_TOO_BIG"
         );
     }
@@ -1392,7 +1427,8 @@ mod tests {
         let path = make_tar("tar-edit", false, &[("a.txt", b"1")]);
         let p = path.to_str().unwrap();
         let flag = noflag();
-        let err = zip_delete_core(true, NO_SINK, "t9", &flag, p, &["a.txt".into()], None).unwrap_err();
+        let err =
+            zip_delete_core(true, NO_SINK, "t9", &flag, p, &["a.txt".into()], None).unwrap_err();
         assert!(err.starts_with("ARCHIVE_TAR_READONLY"), "got: {err}");
         let add = dir_of(&path).join("x.txt");
         std::fs::write(&add, b"x").unwrap();
@@ -1424,7 +1460,11 @@ mod tests {
         for (i, slot) in table.iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
-                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
             }
             *slot = c;
         }

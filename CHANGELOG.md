@@ -28,7 +28,7 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 - **前端接入**——`previewKindOf` 新增 `xml` 类型（放在 `isTextLike` 之前），`browseKindOf` 归入文本浏览；`PreviewBody` 8MB 前守卫回信息卡；居中大窗 XML 用 4:3，浏览模式沿用文本白卡（更宽）；源码态按需 `read_text_file` 懒读，避免 outline 携带整份 XML 放大 IPC；新增 `--xml-tag/attr/value/text/punct/selection/hit/warn/error` 浅深两套主题 token。
 - **Web 桥**——`web/bridge.rs` 增加 `xml_outline` 只读分发表项与命令清单锚点，`rdir-web` 与桌面同能力。
 - **测试**——Rust `xml_preview` 10 项（嵌套/属性/文本/CDATA/实体/未知实体/畸形部分树/二进制/UTF-16/空白折叠/非绝对路径/序列化 camelCase），合并 v0.56.1 后 cargo 全量 352 绿；vitest 新增 `XmlView` 5 项 + `PreviewBody` XML 2 项 + `previewKindOf` 门控，合并后全量 1043 绿；e2e preview 28 绿（含 X1 manifest 树/属性/源码懒读、X2 畸形 XML 部分树 + 行号）。
-- **i18n**——新增「树/源码/只看节点/搜索标签、属性或文本/展开全部/收起全部/复制节点路径/XML 不完整 · 第 {line} 行/结构较大，仅显示前 {n} 个节点/源码较大…」等中文键，翻译随 @rdir/l10n 下一批 extract/coverage 同步。
+- **i18n**——随 @rdir/l10n **v0.6.18** 发布：+47 strings × 6 语言（XML 预览工具栏/状态栏/右键菜单/空态、v0.56 CSV 截断提示、v0.56.1 跨窗格比较提示），1440 strings / 31 errors 全量覆盖；六包 meta 0.1.x +1。
 ## v0.56.1 (2026-12-07)
 
 > 修复：Ctrl+Shift+D 跨窗格两选；SFTP → 本地粘贴同名冲突确认。

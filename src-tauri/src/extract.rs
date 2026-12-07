@@ -277,8 +277,8 @@ fn extract_zip(
     let has_pw = password.is_some();
     // zip 9 读取选项：加密条目必须带 password 打开（by_index 不解密）
     let pw_buf: Option<Vec<u8>> = password.map(|p| p.as_bytes().to_vec());
-    let only_set: Option<std::collections::BTreeSet<String>> = only
-        .map(|names| names.iter().map(|n| normalize_entry_name(n)).collect());
+    let only_set: Option<std::collections::BTreeSet<String>> =
+        only.map(|names| names.iter().map(|n| normalize_entry_name(n)).collect());
 
     // 第一遍：只读条目名（中央目录，开销极小），规划落点与总数
     let mut z = open_zip_archive(path, password)?;
@@ -305,10 +305,7 @@ fn extract_zip(
     }
     let dest = plan_dest(&names, path, target_dir, mode, overwrite)?;
     std::fs::create_dir_all(&dest).map_err(|e| format!("无法创建目录：{e}"))?;
-    let total = names
-        .iter()
-        .filter(|n| !n.ends_with('/'))
-        .count();
+    let total = names.iter().filter(|n| !n.ends_with('/')).count();
     cb(CbEv::Plan(total));
 
     // 第二遍：逐条目落盘（解码名 → 滤垃圾 → 防穿越 → 流式写 + 进度）
@@ -462,9 +459,7 @@ fn extract_tar(
     let mut files = 0usize;
     let mut skipped = 0usize;
     let mut bytes_total = 0u64;
-    let entries = ar
-        .entries()
-        .map_err(|e| format!("无法读取归档：{e}"))?;
+    let entries = ar.entries().map_err(|e| format!("无法读取归档：{e}"))?;
     for e in entries {
         if check_cancel() {
             return Err(cancelled());
@@ -629,9 +624,7 @@ fn extract_sys_tar(
 ) -> Result<ExtractOutcome, String> {
     // 第一遍：tar -tf 列条目（libarchive 解析，速度快；不解盘）
     let mut cmd = std::process::Command::new("tar");
-    cmd.arg("-tf")
-        .arg(path)
-        .stdin(std::process::Stdio::null());
+    cmd.arg("-tf").arg(path).stdin(std::process::Stdio::null());
     no_window(&mut cmd);
     let list = cmd
         .output()
@@ -723,7 +716,17 @@ pub async fn extract_archive(
     let id_task = id.clone();
     let sink = crate::events::EventSink::from(app);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_extract(&sink, &id_task, &flag, &path, &target_dir, mode.as_deref().unwrap_or("smart"), password.as_deref(), overwrite.unwrap_or(false), only.as_deref())
+        run_extract(
+            &sink,
+            &id_task,
+            &flag,
+            &path,
+            &target_dir,
+            mode.as_deref().unwrap_or("smart"),
+            password.as_deref(),
+            overwrite.unwrap_or(false),
+            only.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -806,12 +809,12 @@ pub(crate) fn run_extract(
     let guard = |r: Result<ExtractOutcome, String>| -> Result<ExtractOutcome, String> { r };
 
     let r = match kind {
-        ArchiveKind::Zip => {
-            guard(extract_zip(src, target, mode, password, only, overwrite, cb, &check))
-        }
-        ArchiveKind::Tar(comp) => {
-            guard(extract_tar(src, target, mode, comp, only, overwrite, cb, &check))
-        }
+        ArchiveKind::Zip => guard(extract_zip(
+            src, target, mode, password, only, overwrite, cb, &check,
+        )),
+        ArchiveKind::Tar(comp) => guard(extract_tar(
+            src, target, mode, comp, only, overwrite, cb, &check,
+        )),
         ArchiveKind::Single(comp) => {
             if only.is_some() {
                 return Err("该格式暂不支持按条目解压（仅 zip 支持）".into());
@@ -886,7 +889,10 @@ mod tests {
             archive_kind("a.tbz"),
             Some(ArchiveKind::Tar(Some(TarComp::Bz2)))
         ));
-        assert!(matches!(archive_kind("a.tar"), Some(ArchiveKind::Tar(None))));
+        assert!(matches!(
+            archive_kind("a.tar"),
+            Some(ArchiveKind::Tar(None))
+        ));
         assert!(matches!(
             archive_kind("a.gz"),
             Some(ArchiveKind::Single(TarComp::Gz))
@@ -898,10 +904,13 @@ mod tests {
         assert!(matches!(archive_kind("a.rar"), Some(ArchiveKind::SysTar)));
         assert!(matches!(archive_kind("a.7z"), Some(ArchiveKind::SysTar)));
         assert!(matches!(archive_kind("a.txz"), Some(ArchiveKind::SysTar)));
-        assert!(matches!(archive_kind("a.tar.xz"), Some(ArchiveKind::SysTar)));
+        assert!(matches!(
+            archive_kind("a.tar.xz"),
+            Some(ArchiveKind::SysTar)
+        ));
         assert!(archive_kind("a.txt").is_none());
         assert!(archive_kind("a.xz").is_none()); // 裸 xz 本版不支持
-        // 目录形态路径也按文件名分派
+                                                 // 目录形态路径也按文件名分派
         assert!(matches!(
             archive_kind("/tmp/dir/sub.tar.gz"),
             Some(ArchiveKind::Tar(Some(TarComp::Gz)))
@@ -914,8 +923,8 @@ mod tests {
         assert_eq!(decode_archive_name("中文.txt".as_bytes()), "中文.txt");
         // GBK 字节（Windows 资源管理器 zip）：中文目录/测试文档.txt
         let gbk: &[u8] = &[
-            0xd6, 0xd0, 0xce, 0xc4, 0xc4, 0xbf, 0xc2, 0xbc, 0x2f, 0xb2, 0xe2, 0xca, 0xd4,
-            0xce, 0xc4, 0xb5, 0xb5, 0x2e, 0x74, 0x78, 0x74,
+            0xd6, 0xd0, 0xce, 0xc4, 0xc4, 0xbf, 0xc2, 0xbc, 0x2f, 0xb2, 0xe2, 0xca, 0xd4, 0xce,
+            0xc4, 0xb5, 0xb5, 0x2e, 0x74, 0x78, 0x74,
         ];
         assert_eq!(decode_archive_name(gbk), "中文目录/测试文档.txt");
         // 非 CJK 任意字节 → Latin-1 兜底（不报错、非空）
@@ -964,16 +973,43 @@ mod tests {
     fn plan_dest_folder_mode_always_stems() {
         let dir = setup("planf");
         // folder 模式：无条件落 <归档名>/（无撞名时原名直达）
-        let d = plan_dest(&["src/".into(), "src/a.txt".into()], Path::new("/x/foo.zip"), &dir, "folder", false).unwrap();
+        let d = plan_dest(
+            &["src/".into(), "src/a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "folder",
+            false,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
-        let d = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "folder", false).unwrap();
+        let d = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "folder",
+            false,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
         // v0.52 同名已存在 → EXTRACT_CONFLICT（前端弹覆盖确认）；overwrite=true 原名合并
         std::fs::create_dir_all(dir.join("foo")).unwrap();
-        let r = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "folder", false);
+        let r = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "folder",
+            false,
+        );
         assert!(r.is_err());
         assert!(String::from(r.unwrap_err()).starts_with("EXTRACT_CONFLICT|"));
-        let d = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "folder", true).unwrap();
+        let d = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "folder",
+            true,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -982,20 +1018,54 @@ mod tests {
     fn plan_dest_smart_and_collision() {
         let dir = setup("plan");
         // 单顶层目录且不存在 → 就地
-        let d = plan_dest(&["src/".into(), "src/a.txt".into()], Path::new("/x/foo.zip"), &dir, "smart", false).unwrap();
+        let d = plan_dest(
+            &["src/".into(), "src/a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "smart",
+            false,
+        )
+        .unwrap();
         assert_eq!(d, dir);
         // 多顶层 → foo/ 文件夹
-        let d = plan_dest(&["a.txt".into(), "src/b.txt".into()], Path::new("/x/foo.zip"), &dir, "smart", false).unwrap();
+        let d = plan_dest(
+            &["a.txt".into(), "src/b.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "smart",
+            false,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
         // 单顶层但与现有文件撞 → 落到 foo/ 归档名文件夹内（内部无文件级冲突不弹提示）
         std::fs::write(dir.join("a.txt"), "x").unwrap();
-        let d = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "smart", false).unwrap();
+        let d = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "smart",
+            false,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
         // v0.52 归档名文件夹已存在 → EXTRACT_CONFLICT / overwrite 原名合并
         std::fs::create_dir_all(dir.join("foo")).unwrap();
-        let r = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "smart", false);
+        let r = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "smart",
+            false,
+        );
         assert!(r.is_err());
-        let d = plan_dest(&["a.txt".into()], Path::new("/x/foo.zip"), &dir, "smart", true).unwrap();
+        let d = plan_dest(
+            &["a.txt".into()],
+            Path::new("/x/foo.zip"),
+            &dir,
+            "smart",
+            true,
+        )
+        .unwrap();
         assert_eq!(d, dir.join("foo"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1085,28 +1155,44 @@ mod tests {
                 // GBK：「中文目录/测试文档.txt」
                 FixtureEntry {
                     name: &[
-                        0xd6, 0xd0, 0xce, 0xc4, 0xc4, 0xbf, 0xc2, 0xbc, 0x2f, 0xb2, 0xe2,
-                        0xca, 0xd4, 0xce, 0xc4, 0xb5, 0xb5, 0x2e, 0x74, 0x78, 0x74,
+                        0xd6, 0xd0, 0xce, 0xc4, 0xc4, 0xbf, 0xc2, 0xbc, 0x2f, 0xb2, 0xe2, 0xca,
+                        0xd4, 0xce, 0xc4, 0xb5, 0xb5, 0x2e, 0x74, 0x78, 0x74,
                     ],
                     data: b"content",
                 },
-                FixtureEntry { name: b"plain.txt", data: b"ok" },
+                FixtureEntry {
+                    name: b"plain.txt",
+                    data: b"ok",
+                },
                 // AppleDouble 垃圾（ditto -k 会产出的形态）
-                FixtureEntry { name: b"__MACOSX/plain.txt", data: b"junk" },
-                FixtureEntry { name: b"._plain.txt", data: b"junk" },
+                FixtureEntry {
+                    name: b"__MACOSX/plain.txt",
+                    data: b"junk",
+                },
+                FixtureEntry {
+                    name: b"._plain.txt",
+                    data: b"junk",
+                },
             ],
         );
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            None,
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap();
         assert_eq!(out.files, 2, "{out:?}");
         assert_eq!(out.skipped, 2, "{out:?}");
         // 多顶层 → 文件夹模式，落点为 归档名/
         assert_eq!(Path::new(&out.dest), &target.join("打包"));
-        assert_eq!(
-            std::fs::read(target.join("打包/plain.txt")).unwrap(),
-            b"ok"
-        );
+        assert_eq!(std::fs::read(target.join("打包/plain.txt")).unwrap(), b"ok");
         assert_eq!(
             std::fs::read(target.join("打包/中文目录/测试文档.txt")).unwrap(),
             b"content"
@@ -1123,13 +1209,29 @@ mod tests {
         write_min_zip(
             &archive,
             &[
-                FixtureEntry { name: b"proj/src/main.rs", data: b"fn main(){}" },
-                FixtureEntry { name: b"proj/README.md", data: b"readme" },
+                FixtureEntry {
+                    name: b"proj/src/main.rs",
+                    data: b"fn main(){}",
+                },
+                FixtureEntry {
+                    name: b"proj/README.md",
+                    data: b"readme",
+                },
             ],
         );
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            None,
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap();
         // 单顶层目录 proj 且不撞 → 就地解到 target/proj
         assert_eq!(Path::new(&out.dest), &target);
         assert!(target.join("proj/src/main.rs").exists());
@@ -1155,7 +1257,17 @@ mod tests {
         assert!(st.success(), "系统 tar 打包失败");
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_tar(&archive, &target, "smart", Some(TarComp::Gz), None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_tar(
+            &archive,
+            &target,
+            "smart",
+            Some(TarComp::Gz),
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap();
         // 单顶层 src 且不撞 → 就地
         assert_eq!(Path::new(&out.dest), &target);
         assert_eq!(std::fs::read(target.join("src/a.txt")).unwrap(), b"hello");
@@ -1197,7 +1309,17 @@ mod tests {
         let _ = st; // --transform 各平台行为不一，失败也不影响主断言
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let out = extract_tar(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap();
+        let out = extract_tar(
+            &archive,
+            &target,
+            "smart",
+            None,
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(target.join("src/a.txt")).unwrap(), b"hello");
         assert!(!target.join("src/._a.txt").exists(), "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1213,7 +1335,11 @@ mod tests {
                 std::fs::File::create(&f).unwrap(),
                 flate2::Compression::default(),
             );
-            std::io::copy(&mut std::fs::File::open(dir.join("_raw")).unwrap(), &mut enc).unwrap();
+            std::io::copy(
+                &mut std::fs::File::open(dir.join("_raw")).unwrap(),
+                &mut enc,
+            )
+            .unwrap();
             drop(raw);
         }
         std::fs::remove_file(dir.join("_raw")).unwrap();
@@ -1233,7 +1359,17 @@ mod tests {
         std::fs::write(&archive, b"not a zip").unwrap();
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let err = extract_zip(&archive, &target, "smart", None, None, false, nocb(), &not_cancelled).unwrap_err();
+        let err = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            None,
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap_err();
         assert!(err.contains("无法读取 zip"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1261,17 +1397,41 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
 
         // 未提供密码 → 需要密码
-        let err = extract_zip(&archive, &target, "smart", None, false, nocb(), &not_cancelled)
-            .unwrap_err();
+        let err = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            None,
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap_err();
         assert_eq!(err, ERR_NEED_PASSWORD, "{err}");
         // 密码错误 → 密码错误（且无半成品残留）
-        let err = extract_zip(&archive, &target, "smart", Some("wrong"), false, nocb(), &not_cancelled)
-            .unwrap_err();
+        let err = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            Some("wrong"),
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap_err();
         assert_eq!(err, ERR_WRONG_PASSWORD, "{err}");
         assert!(!target.join("sec").exists(), "错误密码不应留下解出文件");
         // 密码正确 → 解出
-        let out = extract_zip(&archive, &target, "smart", Some("pw123"), false, nocb(), &not_cancelled)
-            .unwrap();
+        let out = extract_zip(
+            &archive,
+            &target,
+            "smart",
+            Some("pw123"),
+            false,
+            nocb(),
+            &not_cancelled,
+        )
+        .unwrap();
         assert_eq!(out.files, 1, "{out:?}");
         assert_eq!(
             std::fs::read(target.join("sec/secret.txt")).unwrap(),
@@ -1287,7 +1447,8 @@ mod tests {
         std::fs::write(&fake, b"not a rar").unwrap();
         let target = dir.join("out");
         std::fs::create_dir_all(&target).unwrap();
-        let err = extract_sys_tar(&fake, &target, "smart", false, nocb(), &not_cancelled).unwrap_err();
+        let err =
+            extract_sys_tar(&fake, &target, "smart", false, nocb(), &not_cancelled).unwrap_err();
         assert!(!err.is_empty(), "{err}");
         assert!(!err.contains("Enter passphrase"), "不能出现交互提示：{err}");
         let _ = std::fs::remove_dir_all(&dir);

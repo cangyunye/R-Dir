@@ -185,7 +185,9 @@ fn decode_utf8(mut bytes: Vec<u8>, non_utf8: NonUtf8) -> Option<Decoded> {
     };
     if non_utf8 != NonUtf8::Lossy {
         // 严格解码：首个非法序列即放弃，PDF 等非 GBK 字节流不会被整段解码；BOM 已处理，不再嗅探
-        if let Some(cow) = encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(&bytes) {
+        if let Some(cow) =
+            encoding_rs::GBK.decode_without_bom_handling_and_without_replacement(&bytes)
+        {
             return Some(Decoded {
                 text: cow.into_owned(),
                 lossy: false,
@@ -338,15 +340,19 @@ pub fn detect_eol(s: &str) -> &'static str {
 /// 非空且 eol != "none" 时结尾补一个换行（与 split_lines 去掉结尾换行的语义对称）。
 /// encoding：None / utf-8 → UTF-8（不写 BOM）；其他 WhatWG 标签经 encoding_rs 编码，
 /// 不可映射字符按 HTML 数字实体替换（尽力而为，不报错）。
-pub fn encode_lines(lines: &[String], eol: &str, encoding: Option<&str>) -> Result<Vec<u8>, String> {
+pub fn encode_lines(
+    lines: &[String],
+    eol: &str,
+    encoding: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let sep = if eol == "crlf" { "\r\n" } else { "\n" };
     let mut text = lines.join(sep);
     if !lines.is_empty() && eol != "none" {
         text.push_str(sep);
     }
-    let label = encoding
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("utf-8") && !s.eq_ignore_ascii_case("utf8"));
+    let label = encoding.map(str::trim).filter(|s| {
+        !s.is_empty() && !s.eq_ignore_ascii_case("utf-8") && !s.eq_ignore_ascii_case("utf8")
+    });
     match label {
         Some(label) => {
             let enc = encoding_rs::Encoding::for_label(label.as_bytes())
@@ -444,12 +450,13 @@ fn backtrack(trace: &[Vec<isize>], n: isize, m: isize, offset: isize) -> Vec<Op>
     for (d, v) in trace.iter().enumerate().rev() {
         let di = d as isize;
         let k = x - y;
-        let prev_k =
-            if k == -di || (k != di && v[(k - 1 + offset) as usize] < v[(k + 1 + offset) as usize]) {
-                k + 1
-            } else {
-                k - 1
-            };
+        let prev_k = if k == -di
+            || (k != di && v[(k - 1 + offset) as usize] < v[(k + 1 + offset) as usize])
+        {
+            k + 1
+        } else {
+            k - 1
+        };
         let prev_x = v[(prev_k + offset) as usize];
         let prev_y = prev_x - prev_k;
         // 先回放对角线（相同行）
@@ -552,7 +559,13 @@ fn run_eq(ia: &[u64], ib: &[u64], x: usize, y: usize) -> bool {
 /// 小窗重同步：按 di+dj 递增找首个「两侧各偏移 (di,dj) 后 ≥ RESYNC_RUN 行连续相同」的点，
 /// 返回 (di, dj)。只认重新对齐处（散布改动 / 短段替换的最近共同锚），预算按试过的
 /// 候选 × RESYNC_RUN 扣减，耗尽返回 None。
-fn resync_small(ia: &[u64], ib: &[u64], i: usize, j: usize, work: &mut u64) -> Option<(usize, usize)> {
+fn resync_small(
+    ia: &[u64],
+    ib: &[u64],
+    i: usize,
+    j: usize,
+    work: &mut u64,
+) -> Option<(usize, usize)> {
     let (max_di, max_dj) = (
         (ia.len() - i).min(RESYNC_MAX_SUM),
         (ib.len() - j).min(RESYNC_MAX_SUM),
@@ -581,7 +594,13 @@ fn resync_small(ia: &[u64], ib: &[u64], i: usize, j: usize, work: &mut u64) -> O
 
 /// 大位移重同步：小窗搜不到时的兜底，识别整块纯插入（di=0，b 前进 dj 行后重新对齐）
 /// 与整块纯删除（dj=0）。数千行的块级增删一次命中，未命中按预算返回 None。
-fn resync_big(ia: &[u64], ib: &[u64], i: usize, j: usize, work: &mut u64) -> Option<(usize, usize)> {
+fn resync_big(
+    ia: &[u64],
+    ib: &[u64],
+    i: usize,
+    j: usize,
+    work: &mut u64,
+) -> Option<(usize, usize)> {
     for dj in 1..=(ib.len() - j).min(RESYNC_BIG_WIN) {
         *work = work.saturating_sub(RESYNC_RUN as u64);
         if run_eq(ia, ib, i, j + dj) {
@@ -924,7 +943,10 @@ mod tests {
         b[1899] = "<entry id=\"0\" note=\"right\"/>".into();
         let (segs, coarse) = diff_segments(&a, &b);
         assert!(!coarse);
-        assert_eq!(kinds(&segs), vec!["eq", "del", "add", "eq", "del", "add", "eq"]);
+        assert_eq!(
+            kinds(&segs),
+            vec!["eq", "del", "add", "eq", "del", "add", "eq"]
+        );
         assert_eq!(segment_stats(&segs), (2, 2, false));
     }
 
@@ -1009,7 +1031,9 @@ mod tests {
         // v0.46：日志时间戳掩码——比较按掩码文本判定 same/eq，eq 段带右侧行原文
         let a = lines(&["2026-11-11 10:00:00.001 INFO worker started", "shared line"]);
         let b = lines(&["2026-11-11 10:00:05.789 INFO worker started", "shared line"]);
-        let res = compile_ignore_patterns(&[r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?".to_string()]).unwrap();
+        let res =
+            compile_ignore_patterns(&[r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?".to_string()])
+                .unwrap();
         let ca = mask_lines(&a, &res);
         let cb = mask_lines(&b, &res);
         let (segs, coarse) = diff_segments_cmp(&a, &b, &ca, &cb);
@@ -1017,7 +1041,10 @@ mod tests {
         assert_eq!(kinds(&segs), vec!["eq"]);
         assert_eq!(segment_stats(&segs), (0, 0, true));
         // eq 段展示保留各自原文（时间戳不同的行不再互相覆盖展示）
-        assert_eq!(segs[0].lines[0], "2026-11-11 10:00:00.001 INFO worker started");
+        assert_eq!(
+            segs[0].lines[0],
+            "2026-11-11 10:00:00.001 INFO worker started"
+        );
         assert_eq!(
             segs[0].right_lines.as_ref().unwrap()[0],
             "2026-11-11 10:00:05.789 INFO worker started"
@@ -1037,9 +1064,18 @@ mod tests {
     #[test]
     fn ignore_regex_masked_diff_keeps_original_text_in_del_add() {
         // 掩码只影响判定：真差异行（正文不同）的 del/add 仍携带原文
-        let a = lines(&["2026-11-11 10:00:00 INFO start", "do A", "2026-11-11 10:00:01 INFO end"]);
-        let b = lines(&["2026-11-11 10:00:09 INFO start", "do B", "2026-11-11 10:00:11 INFO end"]);
-        let res = compile_ignore_patterns(&[r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}".to_string()]).unwrap();
+        let a = lines(&[
+            "2026-11-11 10:00:00 INFO start",
+            "do A",
+            "2026-11-11 10:00:01 INFO end",
+        ]);
+        let b = lines(&[
+            "2026-11-11 10:00:09 INFO start",
+            "do B",
+            "2026-11-11 10:00:11 INFO end",
+        ]);
+        let res =
+            compile_ignore_patterns(&[r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}".to_string()]).unwrap();
         let ca = mask_lines(&a, &res);
         let cb = mask_lines(&b, &res);
         let (segs, coarse) = diff_segments_cmp(&a, &b, &ca, &cb);
@@ -1047,8 +1083,14 @@ mod tests {
         assert_eq!(kinds(&segs), vec!["eq", "del", "add", "eq"]);
         assert_eq!(segs[1].lines, lines(&["do A"]));
         assert_eq!(segs[2].lines, lines(&["do B"]));
-        assert_eq!(segs[0].right_lines.as_ref().unwrap()[0], "2026-11-11 10:00:09 INFO start");
-        assert_eq!(segs[3].right_lines.as_ref().unwrap()[0], "2026-11-11 10:00:11 INFO end");
+        assert_eq!(
+            segs[0].right_lines.as_ref().unwrap()[0],
+            "2026-11-11 10:00:09 INFO start"
+        );
+        assert_eq!(
+            segs[3].right_lines.as_ref().unwrap()[0],
+            "2026-11-11 10:00:11 INFO end"
+        );
     }
 
     #[test]
@@ -1136,10 +1178,16 @@ mod tests {
         assert!(t.lossy);
         assert_eq!(t.encoding, "UTF-8");
         // 守卫与二进制判定同 read_local_text_full
-        assert!(read_local_text_display(&dir).err().unwrap().starts_with("NOT_FILE|"));
+        assert!(read_local_text_display(&dir)
+            .err()
+            .unwrap()
+            .starts_with("NOT_FILE|"));
         let fb = dir.join("b.bin");
         std::fs::write(&fb, [0x68, 0x00, 0x69]).unwrap();
-        assert!(read_local_text_display(&fb).err().unwrap().starts_with("NOT_TEXT|"));
+        assert!(read_local_text_display(&fb)
+            .err()
+            .unwrap()
+            .starts_with("NOT_TEXT|"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1186,7 +1234,10 @@ mod tests {
         let f = dir.join("p.png");
         std::fs::write(
             &f,
-            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52],
+            [
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+                0x44, 0x52,
+            ],
         )
         .unwrap();
         assert!(read_local_text(&f, None).is_err());
@@ -1223,7 +1274,10 @@ mod tests {
         #[cfg(unix)]
         {
             let fifo = dir.join("namedpipe");
-            let st = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+            let st = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap();
             assert!(st.success());
             let err = match read_local_text_full(&fifo, None) {
                 Err(e) => e,
@@ -1241,8 +1295,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("payload");
         let png_head: [u8; 16] = [
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-            0x52,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52,
         ];
         std::fs::write(&f, png_head).unwrap();
         let err = match read_local_text_full(&f, None) {
@@ -1269,7 +1323,10 @@ mod tests {
         assert_eq!(encode_lines(&l, "lf", None).unwrap(), b"a\nb\n");
         assert_eq!(encode_lines(&l, "crlf", None).unwrap(), b"a\r\nb\r\n");
         assert_eq!(encode_lines(&l, "mixed", None).unwrap(), b"a\nb\n");
-        assert_eq!(encode_lines(&lines(&["only"]), "none", None).unwrap(), b"only");
+        assert_eq!(
+            encode_lines(&lines(&["only"]), "none", None).unwrap(),
+            b"only"
+        );
         assert_eq!(encode_lines(&[], "lf", None).unwrap(), b"");
         // 往返：split_lines(encode) == 原行
         let bytes = encode_lines(&l, "crlf", Some("utf-8")).unwrap();

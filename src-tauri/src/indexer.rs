@@ -18,12 +18,12 @@
 //! 同样置脏——可能漏了事件，靠重扫对账。
 
 use crate::plugins;
+/// 命令返回类型经本模块透出（lib.rs / bridge 引用 indexer::IndexHit）
+pub use rdir_index::IndexHit;
 use rdir_index::{
     load_snapshot, normalize_exts, roots_fingerprint, save_snapshot, EngineState, Exclusions,
     FileFilter, MatchMode, Snapshot,
 };
-/// 命令返回类型经本模块透出（lib.rs / bridge 引用 indexer::IndexHit）
-pub use rdir_index::IndexHit;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
@@ -314,9 +314,10 @@ fn normalize_roots(roots: &[String]) -> Vec<String> {
 
 pub fn load_config(config_dir: &Path) -> IndexConfigFile {
     let path = config_dir.join(INDEX_CONFIG_FILE);
-    let loaded: Option<IndexConfigFile> = crate::json_store::read_json(&path, "读索引配置失败", "解析索引配置失败")
-        .ok()
-        .flatten();
+    let loaded: Option<IndexConfigFile> =
+        crate::json_store::read_json(&path, "读索引配置失败", "解析索引配置失败")
+            .ok()
+            .flatten();
     match loaded {
         Some(mut cfg) if !cfg.roots.is_empty() => {
             cfg.roots = normalize_roots(&cfg.roots);
@@ -433,7 +434,11 @@ impl Indexer {
         let idx = Arc::new(Indexer {
             config_dir,
             state: RwLock::new(Arc::new(None)),
-            phase: AtomicU8::new(if enabled { PHASE_BUILDING } else { PHASE_DISABLED }),
+            phase: AtomicU8::new(if enabled {
+                PHASE_BUILDING
+            } else {
+                PHASE_DISABLED
+            }),
             enabled: AtomicBool::new(enabled),
             wants_full: AtomicBool::new(false),
             last_scan_ms: AtomicI64::new(0),
@@ -614,7 +619,10 @@ fn should_rescan(
 /// 自家写盘 → 再写盘」的自反馈循环，永不收敛。
 fn on_watch_event(idx: &Indexer, res: Result<notify::Event, notify::Error>) {
     let relevant = match &res {
-        Ok(ev) => !matches!(ev.kind, notify::EventKind::Access(_) | notify::EventKind::Other),
+        Ok(ev) => !matches!(
+            ev.kind,
+            notify::EventKind::Access(_) | notify::EventKind::Other
+        ),
         Err(_) => true, // 溢出/停止：可能漏事件，置脏靠重扫对账
     };
     if !relevant {
@@ -731,7 +739,8 @@ fn thread_loop(idx: Arc<Indexer>) {
                     if st.roots_fp == fp {
                         idx.errors.store(0, Ordering::Relaxed);
                         idx.last_scan_ms.store(now_ms(), Ordering::Relaxed);
-                        idx.last_duration_ms.store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
+                        idx.last_duration_ms
+                            .store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
                         idx.phase.store(PHASE_READY, Ordering::Relaxed);
                         *idx.state.write().unwrap() = Arc::new(Some(st));
                         last_rescan = Some(Instant::now());
@@ -740,7 +749,8 @@ fn thread_loop(idx: Arc<Indexer>) {
                 }
                 let (st, errs) = EngineState::build_full(&cfg.roots, &excl, fp);
                 idx.errors.store(errs, Ordering::Relaxed);
-                idx.last_duration_ms.store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
+                idx.last_duration_ms
+                    .store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
                 idx.swap(st);
                 persist(&idx);
                 last_rescan = Some(Instant::now());
@@ -764,7 +774,8 @@ fn thread_loop(idx: Arc<Indexer>) {
                     let t0 = Instant::now();
                     let (new, errs) = EngineState::build_full(&cfg.roots, &excl, fp);
                     idx.errors.store(errs, Ordering::Relaxed);
-                    idx.last_duration_ms.store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
+                    idx.last_duration_ms
+                        .store(t0.elapsed().as_millis() as i64, Ordering::Relaxed);
                     idx.swap(new);
                     persist(&idx);
                     last_rescan = Some(Instant::now());
@@ -825,7 +836,15 @@ pub fn search_checked(
         return Err("INDEX_DISABLED|全盘索引未启用：请在 设置 → 插件 中开启".into());
     }
     indexer.sync_enabled(plugins_state);
-    indexer.query(query, case_sensitive, glob, regex, is_dir, exts, show_hidden)
+    indexer.query(
+        query,
+        case_sensitive,
+        glob,
+        regex,
+        is_dir,
+        exts,
+        show_hidden,
+    )
 }
 
 #[cfg(test)]
@@ -835,15 +854,50 @@ mod tests {
     #[test]
     fn should_rescan_truth_table() {
         // 干净且未到期：不扫
-        assert!(!should_rescan(false, 0, 10_000, 3_000, 600, Some(Duration::from_secs(1))));
+        assert!(!should_rescan(
+            false,
+            0,
+            10_000,
+            3_000,
+            600,
+            Some(Duration::from_secs(1))
+        ));
         // 脏但未安静（最后事件距今 < quiet）：不扫（防抖）
-        assert!(!should_rescan(true, 9_000, 10_000, 3_000, 600, Some(Duration::from_secs(1))));
+        assert!(!should_rescan(
+            true,
+            9_000,
+            10_000,
+            3_000,
+            600,
+            Some(Duration::from_secs(1))
+        ));
         // 脏且已安静：扫
-        assert!(should_rescan(true, 6_000, 10_000, 3_000, 600, Some(Duration::from_secs(1))));
+        assert!(should_rescan(
+            true,
+            6_000,
+            10_000,
+            3_000,
+            600,
+            Some(Duration::from_secs(1))
+        ));
         // 干净但例行到期：扫
-        assert!(should_rescan(false, 0, 10_000, 3_000, 60, Some(Duration::from_secs(61))));
+        assert!(should_rescan(
+            false,
+            0,
+            10_000,
+            3_000,
+            60,
+            Some(Duration::from_secs(61))
+        ));
         // 干净、未到期：不扫
-        assert!(!should_rescan(false, 0, 10_000, 3_000, 60, Some(Duration::from_secs(59))));
+        assert!(!should_rescan(
+            false,
+            0,
+            10_000,
+            3_000,
+            60,
+            Some(Duration::from_secs(59))
+        ));
         // 仅事件模式（interval=0）：干净时不扫，脏且安静时照扫
         assert!(!should_rescan(false, 0, 10_000, 3_000, 0, None));
         assert!(should_rescan(true, 0, 10_000, 3_000, 0, None));
@@ -869,14 +923,20 @@ mod tests {
         assert!(cfg.watch_enabled);
         // 迁移：用户自定义项 + 平台默认项并集，版本号推到当前
         assert_eq!(cfg.config_version, CONFIG_VERSION);
-        assert!(cfg.exclusions.contains(&"/my/custom-excl".to_string()), "用户自定义排除项保留");
+        assert!(
+            cfg.exclusions.contains(&"/my/custom-excl".to_string()),
+            "用户自定义排除项保留"
+        );
         for d in default_exclusions() {
             assert!(cfg.exclusions.contains(&d), "新默认排除项 {d} 应并入");
         }
         // 名字级排除（v3 新字段，旧文件缺省为空）：默认名单并入
         assert!(cfg.name_exclusions.contains(&"node_modules".to_string()));
         for d in default_name_exclusions() {
-            assert!(cfg.name_exclusions.contains(&d), "新默认名字排除 {d} 应并入");
+            assert!(
+                cfg.name_exclusions.contains(&d),
+                "新默认名字排除 {d} 应并入"
+            );
         }
         // 隐藏开关/文件类型模式（纯新增字段，serde default 即得，无并集迁移）
         assert!(cfg.index_hidden, "隐藏开关缺省 = 索引（旧行为）");
@@ -896,21 +956,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rdir_indexer_cur_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        save_config(&dir, &IndexConfigFile {
-            roots: vec!["/tmp/x".into()],
-            exclusions: vec!["/only-this".into()],
-            name_exclusions: vec!["my-dep".into()],
-            index_hidden: false,
-            file_mode: "include".into(),
-            exclude_exts: vec!["log".into()],
-            include_exts: vec![".MD".into()],
-            rescan_interval_secs: 60,
-            watch_enabled: false,
-            config_version: CONFIG_VERSION,
-        })
+        save_config(
+            &dir,
+            &IndexConfigFile {
+                roots: vec!["/tmp/x".into()],
+                exclusions: vec!["/only-this".into()],
+                name_exclusions: vec!["my-dep".into()],
+                index_hidden: false,
+                file_mode: "include".into(),
+                exclude_exts: vec!["log".into()],
+                include_exts: vec![".MD".into()],
+                rescan_interval_secs: 60,
+                watch_enabled: false,
+                config_version: CONFIG_VERSION,
+            },
+        )
         .unwrap();
         let cfg = load_config(&dir);
-        assert_eq!(cfg.exclusions, vec!["/only-this".to_string()], "当前版本不做默认项并集");
+        assert_eq!(
+            cfg.exclusions,
+            vec!["/only-this".to_string()],
+            "当前版本不做默认项并集"
+        );
         assert_eq!(cfg.name_exclusions, vec!["my-dep".to_string()]);
         assert!(!cfg.index_hidden);
         assert_eq!(cfg.file_mode, "include");
@@ -922,15 +989,33 @@ mod tests {
     #[test]
     fn normalize_roots_dedups_and_strips_nested() {
         // 完全重复
-        assert_eq!(normalize_roots(&["C:\\".into(), "C:\\".into()]), vec!["C:\\"]);
+        assert_eq!(
+            normalize_roots(&["C:\\".into(), "C:\\".into()]),
+            vec!["C:\\"]
+        );
         // 嵌套（子在前 / 父在前，两种输入顺序都收敛到父）
-        assert_eq!(normalize_roots(&["C:\\".into(), "C:\\Users\\".into()]), vec!["C:\\"]);
-        assert_eq!(normalize_roots(&["C:\\Users\\".into(), "C:\\".into()]), vec!["C:\\"]);
+        assert_eq!(
+            normalize_roots(&["C:\\".into(), "C:\\Users\\".into()]),
+            vec!["C:\\"]
+        );
+        assert_eq!(
+            normalize_roots(&["C:\\Users\\".into(), "C:\\".into()]),
+            vec!["C:\\"]
+        );
         // 大小写归一（Windows 目录名不区分大小写）
-        assert_eq!(normalize_roots(&["C:\\a".into(), "C:\\A\\b".into()]), vec!["C:\\a"]);
+        assert_eq!(
+            normalize_roots(&["C:\\a".into(), "C:\\A\\b".into()]),
+            vec!["C:\\a"]
+        );
         // Unix 风格嵌套 + 前缀非组件边界不得误判（/tmp ≠ /tmpfoo 的祖先）
-        assert_eq!(normalize_roots(&["/tmp".into(), "/tmp/x".into()]), vec!["/tmp"]);
-        assert_eq!(normalize_roots(&["/tmp".into(), "/tmpfoo".into()]), vec!["/tmp", "/tmpfoo"]);
+        assert_eq!(
+            normalize_roots(&["/tmp".into(), "/tmp/x".into()]),
+            vec!["/tmp"]
+        );
+        assert_eq!(
+            normalize_roots(&["/tmp".into(), "/tmpfoo".into()]),
+            vec!["/tmp", "/tmpfoo"]
+        );
         // 兄弟根互不影响；尾分隔符归一
         assert_eq!(
             normalize_roots(&["C:\\a\\".into(), "C:\\b".into(), "C:\\b\\".into()]),
@@ -939,7 +1024,10 @@ mod tests {
         // 盘根去尾后不得落成 "C:"（Win32 里那是「该盘当前目录」）
         assert_eq!(normalize_roots(&["D:\\".into()]), vec!["D:\\"]);
         // 空白项丢弃
-        assert_eq!(normalize_roots(&["C:\\a".into(), "  ".into()]), vec!["C:\\a"]);
+        assert_eq!(
+            normalize_roots(&["C:\\a".into(), "  ".into()]),
+            vec!["C:\\a"]
+        );
     }
 
     /// 端到端（真实 FS + 真实内核监视器）：外部新增 → 秒级进索引 → 外部删除 → 秒级出索引。
@@ -952,21 +1040,25 @@ mod tests {
         std::fs::write(root.join("base.txt"), "b").unwrap();
 
         // 预写配置（roots 指向测试目录），再构造短间隔 Indexer
-        let cfg_dir = std::env::temp_dir().join(format!("rdir_indexer_cfg_w_{}", std::process::id()));
+        let cfg_dir =
+            std::env::temp_dir().join(format!("rdir_indexer_cfg_w_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cfg_dir);
         std::fs::create_dir_all(&cfg_dir).unwrap();
-        save_config(&cfg_dir, &IndexConfigFile {
-            roots: vec![root.to_string_lossy().into_owned()],
-            exclusions: vec![],
-            name_exclusions: vec![],
-            index_hidden: true,
-            file_mode: "all".into(),
-            exclude_exts: vec![],
-            include_exts: vec![],
-            rescan_interval_secs: 0, // 关例行：本测试只验事件驱动路径
-            watch_enabled: true,
-            config_version: CONFIG_VERSION,
-        })
+        save_config(
+            &cfg_dir,
+            &IndexConfigFile {
+                roots: vec![root.to_string_lossy().into_owned()],
+                exclusions: vec![],
+                name_exclusions: vec![],
+                index_hidden: true,
+                file_mode: "all".into(),
+                exclude_exts: vec![],
+                include_exts: vec![],
+                rescan_interval_secs: 0, // 关例行：本测试只验事件驱动路径
+                watch_enabled: true,
+                config_version: CONFIG_VERSION,
+            },
+        )
         .unwrap();
         let idx = Indexer::new(cfg_dir.clone(), true, 50, 200);
 
@@ -979,7 +1071,10 @@ mod tests {
         // 监视器在就绪后的下一轮循环挂上（≤ poll_ms），轮询等待
         let deadline = Instant::now() + Duration::from_secs(10);
         while !idx.status().watch {
-            assert!(Instant::now() < deadline, "监视器未挂上（测试目录在本地 APFS 上）");
+            assert!(
+                Instant::now() < deadline,
+                "监视器未挂上（测试目录在本地 APFS 上）"
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
 
@@ -987,7 +1082,9 @@ mod tests {
         std::fs::write(root.join("外部新增.txt"), "x").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("外部新增", false, false, false, None, None, false).unwrap();
+            let hits = idx
+                .query("外部新增", false, false, false, None, None, false)
+                .unwrap();
             if hits.len() == 1 {
                 break;
             }
@@ -1001,7 +1098,9 @@ mod tests {
         std::fs::write(sub.join("深层.txt"), "y").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("深层", false, false, false, None, None, false).unwrap();
+            let hits = idx
+                .query("深层", false, false, false, None, None, false)
+                .unwrap();
             if hits.len() == 1 {
                 break;
             }
@@ -1013,7 +1112,9 @@ mod tests {
         std::fs::remove_file(root.join("外部新增.txt")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let hits = idx.query("外部新增", false, false, false, None, None, false).unwrap();
+            let hits = idx
+                .query("外部新增", false, false, false, None, None, false)
+                .unwrap();
             if hits.is_empty() {
                 break;
             }

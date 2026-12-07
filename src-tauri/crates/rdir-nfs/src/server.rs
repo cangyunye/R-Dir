@@ -29,7 +29,9 @@ where
     let writer = tokio::spawn(async move {
         let mut out = output;
         while let Some(frame) = rx.recv().await {
-            let Ok(mut line) = serde_json::to_string(&frame) else { continue };
+            let Ok(mut line) = serde_json::to_string(&frame) else {
+                continue;
+            };
             line.push('\n');
             if out.write_all(line.as_bytes()).await.is_err() {
                 break;
@@ -57,7 +59,9 @@ where
         }
         // 请求行：{"id":7,"op":"list_dir","args":{...}}（id 与 tagged Op 分两次解析，各自忽略未知字段）
         let req = (|| -> Result<(u64, Op), String> {
-            let id = serde_json::from_str::<ReqId>(&line).map_err(|e| e.to_string())?.id;
+            let id = serde_json::from_str::<ReqId>(&line)
+                .map_err(|e| e.to_string())?
+                .id;
             let op = serde_json::from_str::<Op>(&line).map_err(|e| e.to_string())?;
             Ok((id, op))
         })();
@@ -95,7 +99,10 @@ where
             let _ = t.await;
         }
     };
-    if tokio::time::timeout(std::time::Duration::from_secs(5), drain).await.is_err() {
+    if tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+        .await
+        .is_err()
+    {
         eprintln!("rdir-nfs：退出宽限期超时，放弃等待在途操作");
     }
     drop(tx);
@@ -155,9 +162,14 @@ async fn dispatch(
         }
         Op::StatPath { path } => serde_json::Value::String(client::stat_path(pool, &path).await?),
         Op::Download { path, temp_dir } => {
-            let local = client::download(pool, &path, std::path::Path::new(&temp_dir), |done, total| {
-                cb(XferEvent::Bytes { done, total });
-            })
+            let local = client::download(
+                pool,
+                &path,
+                std::path::Path::new(&temp_dir),
+                |done, total| {
+                    cb(XferEvent::Bytes { done, total });
+                },
+            )
             .await?;
             serde_json::Value::String(local)
         }
@@ -165,11 +177,19 @@ async fn dispatch(
             let plan = client::download_plan(pool, &path, flag).await?;
             serde_json::to_value(plan).map_err(|e| e.to_string())?
         }
-        Op::DownloadTo { local_dir, path, overwrite } => {
+        Op::DownloadTo {
+            local_dir,
+            path,
+            overwrite,
+        } => {
             let local = client::download_to(pool, &local_dir, &path, overwrite, cb).await?;
             serde_json::Value::String(local)
         }
-        Op::UploadPath { local, remote_dir, name } => {
+        Op::UploadPath {
+            local,
+            remote_dir,
+            name,
+        } => {
             let url = client::upload_path(pool, &local, &remote_dir, &name, cb).await?;
             serde_json::Value::String(url)
         }
@@ -207,10 +227,15 @@ mod tests {
     fn op_wire_shape() {
         let line = serde_json::to_string(&ReqLine {
             id: 7,
-            op: &Op::ListDir { path: "nfs://h/a".into() },
+            op: &Op::ListDir {
+                path: "nfs://h/a".into(),
+            },
         })
         .unwrap();
-        assert_eq!(line, r#"{"id":7,"op":"list_dir","args":{"path":"nfs://h/a"}}"#);
+        assert_eq!(
+            line,
+            r#"{"id":7,"op":"list_dir","args":{"path":"nfs://h/a"}}"#
+        );
         // 反序列化（server 侧两段解析：id 与 Op 各自忽略未知字段）
         let id = serde_json::from_str::<ReqId>(&line).unwrap().id;
         let op = serde_json::from_str::<Op>(&line).unwrap();
@@ -221,11 +246,28 @@ mod tests {
     #[test]
     fn frame_roundtrip() {
         let frames = vec![
-            Frame::Ok { id: 1, value: serde_json::json!([{"name":"a","isDir":true}]) },
-            Frame::Err { id: 2, error: "CANCELLED".into() },
-            Frame::Ev { id: 3, event: ProtoXferEvent::Bytes { done: 1, total: 2 } },
-            Frame::Ev { id: 4, event: ProtoXferEvent::Start { label: "子/文件.txt".into() } },
-            Frame::Log { level: "warn".into(), message: "x".into() },
+            Frame::Ok {
+                id: 1,
+                value: serde_json::json!([{"name":"a","isDir":true}]),
+            },
+            Frame::Err {
+                id: 2,
+                error: "CANCELLED".into(),
+            },
+            Frame::Ev {
+                id: 3,
+                event: ProtoXferEvent::Bytes { done: 1, total: 2 },
+            },
+            Frame::Ev {
+                id: 4,
+                event: ProtoXferEvent::Start {
+                    label: "子/文件.txt".into(),
+                },
+            },
+            Frame::Log {
+                level: "warn".into(),
+                message: "x".into(),
+            },
         ];
         for f in frames {
             let line = serde_json::to_string(&f).unwrap();
@@ -233,12 +275,21 @@ mod tests {
             let line2 = serde_json::to_string(&back).unwrap();
             assert_eq!(line, line2, "帧序列化应稳定：{line}");
         }
-        assert!(serde_json::to_string(&Frame::Ok { id: 1, value: serde_json::json!(null) }).unwrap().contains(r#""frame":"ok""#));
+        assert!(serde_json::to_string(&Frame::Ok {
+            id: 1,
+            value: serde_json::json!(null)
+        })
+        .unwrap()
+        .contains(r#""frame":"ok""#));
     }
 
     #[test]
     fn cancel_wire_shape() {
-        let line = serde_json::to_string(&Cancel { op: CancelOp::Cancel, id: 9 }).unwrap();
+        let line = serde_json::to_string(&Cancel {
+            op: CancelOp::Cancel,
+            id: 9,
+        })
+        .unwrap();
         assert_eq!(line, r#"{"op":"cancel","id":9}"#);
     }
 

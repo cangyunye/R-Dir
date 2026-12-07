@@ -193,29 +193,118 @@ mod tests {
 
         // 默认不区分大小写：camel / CAMEL 均命中 CamelCase.rs
         for pat in ["camel", "CAMEL"] {
-            let hits = find_files(pat, root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
-            assert!(hits.iter().any(|e| e.rel_path == "CamelCase.rs"), "{pat} 应命中");
+            let hits = find_files(
+                pat,
+                root.to_str().unwrap(),
+                false,
+                None,
+                false,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                hits.iter().any(|e| e.rel_path == "CamelCase.rs"),
+                "{pat} 应命中"
+            );
         }
 
         // 区分大小写：CAMEL 不命中 CamelCase.rs，PLAIN 不命中 plain.txt，plain 命中
-        let hits = find_files("CAMEL", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
+        let hits = find_files(
+            "CAMEL",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "CamelCase.rs"));
-        let hits = find_files("PLAIN", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
+        let hits = find_files(
+            "PLAIN",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "plain.txt"));
-        let hits = find_files("plain", root.to_str().unwrap(), false, None, false, true, None, None).unwrap();
+        let hits = find_files(
+            "plain",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "plain.txt"));
 
         // 正则 + 递归命中子目录；max_depth=0 只命中根目录直接子项
-        let hits = find_files(r"^main\.rs$", root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
+        let hits = find_files(
+            r"^main\.rs$",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
-        let hits = find_files("main", root.to_str().unwrap(), false, Some(0), false, false, None, None).unwrap();
+        let hits = find_files(
+            "main",
+            root.to_str().unwrap(),
+            false,
+            Some(0),
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!hits.iter().any(|e| e.rel_path.contains("main.rs")));
 
         // show_hidden：默认跳过 .hidden.md，开启后命中
-        let hits = find_files("hidden", root.to_str().unwrap(), false, None, false, false, None, None).unwrap();
-        assert!(!hits.iter().any(|e| e.rel_path == ".hidden.md"), "应跳过隐藏");
-        let hits = find_files("hidden", root.to_str().unwrap(), true, None, false, false, None, None).unwrap();
-        assert!(hits.iter().any(|e| e.rel_path == ".hidden.md"), "应包含隐藏");
+        let hits = find_files(
+            "hidden",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            !hits.iter().any(|e| e.rel_path == ".hidden.md"),
+            "应跳过隐藏"
+        );
+        let hits = find_files(
+            "hidden",
+            root.to_str().unwrap(),
+            true,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            hits.iter().any(|e| e.rel_path == ".hidden.md"),
+            "应包含隐藏"
+        );
 
         std::fs::remove_dir_all(&root).ok();
     }
@@ -230,19 +319,59 @@ mod tests {
         std::fs::write(sub.join("main.rs"), "").unwrap();
 
         // 通配符整名匹配：*.rs 命中 a.rs 与 src/main.rs，不命中 b.txt
-        let hits = find_files("*.rs", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
+        let hits = find_files(
+            "*.rs",
+            root.to_str().unwrap(),
+            false,
+            None,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "a.rs"));
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
         assert!(!hits.iter().any(|e| e.rel_path == "b.txt"));
 
         // 通配符同样受大小写开关控制：*.RS 在不区分时命中 a.rs
-        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
+        let hits = find_files(
+            "*.RS",
+            root.to_str().unwrap(),
+            false,
+            None,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "a.rs"));
-        let hits = find_files("*.RS", root.to_str().unwrap(), false, None, true, true, None, None).unwrap();
+        let hits = find_files(
+            "*.RS",
+            root.to_str().unwrap(),
+            false,
+            None,
+            true,
+            true,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(!hits.iter().any(|e| e.rel_path == "a.rs"));
 
         // 通配符里 * 等价 .*：main* 命中 src/main.rs
-        let hits = find_files("main*", root.to_str().unwrap(), false, None, true, false, None, None).unwrap();
+        let hits = find_files(
+            "main*",
+            root.to_str().unwrap(),
+            false,
+            None,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
 
         std::fs::remove_dir_all(&root).ok();
@@ -267,20 +396,53 @@ mod tests {
         std::fs::create_dir_all(root.join("photo.png.dir")).unwrap();
 
         // 文件夹：只要目录
-        let hits = find_files("photo", root.to_str().unwrap(), false, None, false, false, Some(true), None).unwrap();
+        let hits = find_files(
+            "photo",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            Some(true),
+            None,
+        )
+        .unwrap();
         assert!(hits.iter().all(|e| e.is_dir), "文件夹过滤应只出目录");
         assert!(hits.iter().any(|e| e.rel_path == "photo.png.dir"));
 
         // 文件：只要非目录
-        let hits = find_files("photo", root.to_str().unwrap(), false, None, false, false, Some(false), None).unwrap();
+        let hits = find_files(
+            "photo",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            Some(false),
+            None,
+        )
+        .unwrap();
         assert!(!hits.iter().any(|e| e.is_dir), "文件过滤应排除目录");
         assert!(hits.iter().any(|e| e.rel_path == "photo.png"));
 
         // 图片：扩展名白名单（大小写不敏感），mp4/txt 不命中，目录永不出
         let exts = Some(vec!["png".into(), "jpg".into()]);
-        let hits = find_files("p", root.to_str().unwrap(), false, None, false, false, Some(false), exts).unwrap();
+        let hits = find_files(
+            "p",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            Some(false),
+            exts,
+        )
+        .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "photo.png"));
-        assert!(hits.iter().any(|e| e.rel_path == "gallery/pic.PNG"), "大写扩展名应命中");
+        assert!(
+            hits.iter().any(|e| e.rel_path == "gallery/pic.PNG"),
+            "大写扩展名应命中"
+        );
         assert!(!hits.iter().any(|e| e.rel_path == "clip.mp4"));
         assert!(hits.iter().all(|e| !e.is_dir), "扩展名过滤不应出目录");
 

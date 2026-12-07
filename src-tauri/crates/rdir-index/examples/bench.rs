@@ -18,10 +18,16 @@ fn main() {
 
     let t0 = Instant::now();
     let (st, errs) = EngineState::build_full(&roots, &excl, fp);
-    println!("全量构建：{} 条目，{} 项跳过，{:?}", st.len(), errs, t0.elapsed());
+    println!(
+        "全量构建：{} 条目，{} 项跳过，{:?}",
+        st.len(),
+        errs,
+        t0.elapsed()
+    );
 
     let arena_mb = st.arena_len() as f64 / 1024.0 / 1024.0;
-    let meta_mb = (st.meta.len() * std::mem::size_of::<rdir_index::EntryMeta>()) as f64 / 1024.0 / 1024.0;
+    let meta_mb =
+        (st.meta.len() * std::mem::size_of::<rdir_index::EntryMeta>()) as f64 / 1024.0 / 1024.0;
     let grams_mb: usize = st.grams.map.values().map(|v| v.len() * 4 + 24).sum();
     println!(
         "内存粗估：arena {:.1} MB + meta {:.1} MB + 倒排 {:.1} MB ≈ {:.1} MB",
@@ -33,8 +39,15 @@ fn main() {
 
     for q in queries {
         let t1 = Instant::now();
-        let hits = st.query(q, MatchMode::Contains, false, None, None, false).unwrap();
-        println!("查询 {:?}: {} 命中（截 500），{:?}", q, hits.len(), t1.elapsed());
+        let hits = st
+            .query(q, MatchMode::Contains, false, None, None, false)
+            .unwrap();
+        println!(
+            "查询 {:?}: {} 命中（截 500），{:?}",
+            q,
+            hits.len(),
+            t1.elapsed()
+        );
     }
 
     let t2 = Instant::now();

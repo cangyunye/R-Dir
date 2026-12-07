@@ -86,7 +86,10 @@ const SNAPSHOT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub fn load_snapshot(path: &Path) -> Option<EngineState> {
     if let Ok(md) = fs::metadata(path) {
         if md.len() > SNAPSHOT_MAX_BYTES {
-            eprintln!("indexer 快照异常偏大（{md_len} 字节 > 上限），弃用重建", md_len = md.len());
+            eprintln!(
+                "indexer 快照异常偏大（{md_len} 字节 > 上限），弃用重建",
+                md_len = md.len()
+            );
             return None;
         }
     }
@@ -110,8 +113,20 @@ mod tests {
     fn roundtrip() {
         let st = EngineState::build(
             vec![
-                RawEntry { path: "/x/alpha.txt".into(), is_dir: false, size: 3, mtime: 111, dir_mtime: 0 },
-                RawEntry { path: "/x/beta".into(), is_dir: true, size: 0, mtime: 222, dir_mtime: 222 },
+                RawEntry {
+                    path: "/x/alpha.txt".into(),
+                    is_dir: false,
+                    size: 3,
+                    mtime: 111,
+                    dir_mtime: 0,
+                },
+                RawEntry {
+                    path: "/x/beta".into(),
+                    is_dir: true,
+                    size: 0,
+                    mtime: 222,
+                    dir_mtime: 222,
+                },
             ],
             99,
             vec![333],
@@ -126,7 +141,9 @@ mod tests {
         assert_eq!(loaded.len(), st.len());
         assert_eq!(loaded.roots_fp, 99);
         assert_eq!(loaded.root_mtimes, vec![333]);
-        let hits = loaded.query("alpha", MatchMode::Contains, false, None, None, false).unwrap();
+        let hits = loaded
+            .query("alpha", MatchMode::Contains, false, None, None, false)
+            .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "/x/alpha.txt");
         assert_eq!(hits[0].size, 3);
@@ -174,7 +191,13 @@ mod tests {
     #[test]
     fn load_matches_save_encoding() {
         let st = EngineState::build(
-            vec![RawEntry { path: "/x/a.txt".into(), is_dir: false, size: 1, mtime: 1, dir_mtime: 0 }],
+            vec![RawEntry {
+                path: "/x/a.txt".into(),
+                is_dir: false,
+                size: 1,
+                mtime: 1,
+                dir_mtime: 0,
+            }],
             7,
             vec![9],
         );

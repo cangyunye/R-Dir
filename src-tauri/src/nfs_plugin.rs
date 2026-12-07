@@ -10,8 +10,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 use sha2::{Digest, Sha256};
+use tauri::Manager;
 
 pub const NFS_PLUGIN_ID: &str = "nfs";
 
@@ -76,15 +76,25 @@ fn plugin_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// 当前构建的目标三元组（与 CI 打包命名对齐）
 pub fn current_target() -> &'static str {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    { "aarch64-apple-darwin" }
+    {
+        "aarch64-apple-darwin"
+    }
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    { "x86_64-apple-darwin" }
+    {
+        "x86_64-apple-darwin"
+    }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    { "x86_64-pc-windows-msvc" }
+    {
+        "x86_64-pc-windows-msvc"
+    }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    { "x86_64-unknown-linux-gnu" }
+    {
+        "x86_64-unknown-linux-gnu"
+    }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    { "aarch64-unknown-linux-gnu" }
+    {
+        "aarch64-unknown-linux-gnu"
+    }
     #[cfg(not(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(target_os = "macos", target_arch = "x86_64"),
@@ -92,7 +102,9 @@ pub fn current_target() -> &'static str {
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64"),
     )))]
-    { "unknown" }
+    {
+        "unknown"
+    }
 }
 
 /// 版本号比较：a < b → true（仅支持数字三段式，开发版本口径足够）
@@ -220,12 +232,15 @@ pub fn install_from_bytes(
         .map_err(|_| "插件包缺少 manifest.json")?
         .read_to_string(&mut manifest_raw)
         .map_err(|e| format!("manifest.json 读取失败：{e}"))?;
-    let manifest: PluginManifest = serde_json::from_str(&manifest_raw)
-        .map_err(|e| format!("manifest.json 解析失败：{e}"))?;
+    let manifest: PluginManifest =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("manifest.json 解析失败：{e}"))?;
 
     // 2) 契约校验
     if manifest.id != NFS_PLUGIN_ID {
-        return Err(format!("插件 id 不匹配：期望 {NFS_PLUGIN_ID}，得到 {}", manifest.id));
+        return Err(format!(
+            "插件 id 不匹配：期望 {NFS_PLUGIN_ID}，得到 {}",
+            manifest.id
+        ));
     }
     if manifest.protocol_version != crate::nfs_backend::NFS_PROTOCOL_VERSION {
         return Err(format!(
@@ -459,7 +474,10 @@ pub fn nfs_plugin_status(
 /// 本地导入 .rdplugin（文件对话框给路径；与主题包导入同一交互形态）。
 /// async + spawn_blocking：文件读取/zip 解压/sha256 都是阻塞段，同步命令会占主线程冻结 UI
 #[tauri::command]
-pub async fn nfs_plugin_import(app: tauri::AppHandle, file: String) -> Result<NfsPluginStatus, String> {
+pub async fn nfs_plugin_import(
+    app: tauri::AppHandle,
+    file: String,
+) -> Result<NfsPluginStatus, String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
         let bytes = std::fs::read(&file).map_err(|e| format!("读取插件包失败：{e}"))?;
         install_from_bytes(&app, &bytes)?;
@@ -508,7 +526,9 @@ mod tests {
     #[test]
     fn target_triple_matches_ci_naming() {
         let t = current_target();
-        assert!(t.contains("apple") || t.contains("windows") || t.contains("linux") || t == "unknown");
+        assert!(
+            t.contains("apple") || t.contains("windows") || t.contains("linux") || t == "unknown"
+        );
     }
 
     #[test]
@@ -564,7 +584,10 @@ mod tests {
         let cursor = std::io::Cursor::new(zip);
         let mut ar = zip::ZipArchive::new(cursor).unwrap();
         let mut manifest_raw = String::new();
-        ar.by_name("manifest.json").unwrap().read_to_string(&mut manifest_raw).unwrap();
+        ar.by_name("manifest.json")
+            .unwrap()
+            .read_to_string(&mut manifest_raw)
+            .unwrap();
         let m: PluginManifest = serde_json::from_str(&manifest_raw).unwrap();
         assert_ne!(m.target, current_target(), "异平台包不应匹配当前平台");
         // id 不匹配
@@ -572,7 +595,10 @@ mod tests {
         let cursor = std::io::Cursor::new(zip);
         let mut ar = zip::ZipArchive::new(cursor).unwrap();
         let mut manifest_raw = String::new();
-        ar.by_name("manifest.json").unwrap().read_to_string(&mut manifest_raw).unwrap();
+        ar.by_name("manifest.json")
+            .unwrap()
+            .read_to_string(&mut manifest_raw)
+            .unwrap();
         let m: PluginManifest = serde_json::from_str(&manifest_raw).unwrap();
         assert_ne!(m.id, NFS_PLUGIN_ID);
         // 协议版本不匹配
@@ -580,7 +606,10 @@ mod tests {
         let cursor = std::io::Cursor::new(zip);
         let mut ar = zip::ZipArchive::new(cursor).unwrap();
         let mut manifest_raw = String::new();
-        ar.by_name("manifest.json").unwrap().read_to_string(&mut manifest_raw).unwrap();
+        ar.by_name("manifest.json")
+            .unwrap()
+            .read_to_string(&mut manifest_raw)
+            .unwrap();
         let m: PluginManifest = serde_json::from_str(&manifest_raw).unwrap();
         assert_ne!(m.protocol_version, crate::nfs_backend::NFS_PROTOCOL_VERSION);
     }
@@ -592,7 +621,10 @@ mod tests {
         let cursor = std::io::Cursor::new(zip);
         let mut ar = zip::ZipArchive::new(cursor).unwrap();
         let mut manifest_raw = String::new();
-        ar.by_name("manifest.json").unwrap().read_to_string(&mut manifest_raw).unwrap();
+        ar.by_name("manifest.json")
+            .unwrap()
+            .read_to_string(&mut manifest_raw)
+            .unwrap();
         let m: PluginManifest = serde_json::from_str(&manifest_raw).unwrap();
         assert_eq!(m.id, "nfs");
         assert_eq!(m.protocol_version, crate::nfs_backend::NFS_PROTOCOL_VERSION);

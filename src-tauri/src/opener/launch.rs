@@ -34,7 +34,14 @@ pub fn launch_custom(exec: &str, path: &str) -> Result<(), String> {
             .file_name()
             .map(|n| n.to_string_lossy().trim_end_matches(".app").to_string())
             .unwrap_or_else(|| exec.to_string());
-        launch(&Command::new("open").arg("-a").arg(&name).arg("--").arg(path), None)
+        launch(
+            &Command::new("open")
+                .arg("-a")
+                .arg(&name)
+                .arg("--")
+                .arg(path),
+            None,
+        )
     } else {
         launch(&Command::new(exec).arg(path), Some(work_dir_of(path)))
     }
@@ -139,7 +146,10 @@ pub enum TerminalKind {
 impl TerminalKind {
     /// 控制台子系统程序：Windows 上要 CREATE_NEW_CONSOLE 才有窗口
     pub fn is_console_shell(self) -> bool {
-        matches!(self, TerminalKind::Cmd | TerminalKind::PowerShell | TerminalKind::PosixShell)
+        matches!(
+            self,
+            TerminalKind::Cmd | TerminalKind::PowerShell | TerminalKind::PosixShell
+        )
     }
 }
 
@@ -187,7 +197,9 @@ pub fn launch_vscode(path: &str) -> Result<(), String> {
             None,
         );
     }
-    let exec = v.exec.ok_or("未找到 Visual Studio Code（可安装后重试，或把 code 加入 PATH）")?;
+    let exec = v
+        .exec
+        .ok_or("未找到 Visual Studio Code（可安装后重试，或把 code 加入 PATH）")?;
     launch(&Command::new(&exec).arg(path), None)
 }
 
@@ -224,10 +236,7 @@ fn win_git_tool(tool_id: &str, dir: &str) -> Result<(), String> {
         // git-bash.exe 的「Git Bash Here」即 --cd= 参数；cwd 双保险
         "gitbash" => {
             let exe = detect::find_git_bash().ok_or("未找到 Git Bash")?;
-            launch(
-                &Command::new(&exe).arg(format!("--cd={dir}")),
-                Some(dir),
-            )
+            launch(&Command::new(&exe).arg(format!("--cd={dir}")), Some(dir))
         }
         // `git gui`：git.exe 是控制台程序，用 CREATE_NO_WINDOW 承载不弹黑框
         "gitgui" => {
@@ -266,7 +275,10 @@ pub fn exec_in_terminal(command: &str, dir: &str) -> Result<(), String> {
 fn mac_terminal(shell_id: &str, dir: &str) -> Result<(), String> {
     match shell_id {
         // Terminal / iTerm2：open -a 会以该目录为起始目录打开新窗口
-        "terminal" => launch(&Command::new("open").arg("-a").arg("Terminal").arg(dir), None),
+        "terminal" => launch(
+            &Command::new("open").arg("-a").arg("Terminal").arg(dir),
+            None,
+        ),
         "iterm" => launch(&Command::new("open").arg("-a").arg("iTerm").arg(dir), None),
         // 指定 shell（fish / nushell / zsh）：用 AppleScript 在 Terminal 中执行
         // 首次运行会请求"自动化"授权；失败给出明确提示
@@ -394,7 +406,11 @@ fn launch_ex(cmd: &Command, cwd: Option<&str>, new_console: bool) -> Result<(), 
         // GUI 子进程隐藏控制台（CREATE_NO_WINDOW）；终端子进程新开控制台（CREATE_NEW_CONSOLE）
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        c.creation_flags(if new_console { CREATE_NEW_CONSOLE } else { CREATE_NO_WINDOW });
+        c.creation_flags(if new_console {
+            CREATE_NEW_CONSOLE
+        } else {
+            CREATE_NO_WINDOW
+        });
     }
     #[cfg(not(target_os = "windows"))]
     let _ = new_console;
@@ -440,7 +456,9 @@ pub fn launch_exec_at_own_dir(path: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ensure_local_path, expand_placeholders, has_placeholder, terminal_kind, TerminalKind};
+    use super::{
+        ensure_local_path, expand_placeholders, has_placeholder, terminal_kind, TerminalKind,
+    };
 
     #[test]
     fn remote_scheme_paths_are_rejected() {
@@ -455,7 +473,10 @@ mod tests {
     fn placeholders_expand_dir_path_name() {
         let path = r"C:\Work\My Repo\readme.md";
         let dir = r"C:\Work\My Repo";
-        assert_eq!(expand_placeholders("--cd={dir}", path, dir), format!("--cd={dir}"));
+        assert_eq!(
+            expand_placeholders("--cd={dir}", path, dir),
+            format!("--cd={dir}")
+        );
         assert_eq!(expand_placeholders("$pwd", path, dir), dir);
         assert_eq!(expand_placeholders("${pwd}", path, dir), dir);
         assert_eq!(expand_placeholders("{pwd}", path, dir), dir);
@@ -475,13 +496,28 @@ mod tests {
 
     #[test]
     fn terminal_kind_by_file_name_case_insensitive() {
-        assert_eq!(terminal_kind(r"C:\Program Files\Git\git-bash.exe"), Some(TerminalKind::GitBash));
-        assert_eq!(terminal_kind(r"C:\Program Files\Git\bin\bash.exe"), Some(TerminalKind::PosixShell));
-        assert_eq!(terminal_kind(r"C:\Windows\System32\cmd.EXE"), Some(TerminalKind::Cmd));
+        assert_eq!(
+            terminal_kind(r"C:\Program Files\Git\git-bash.exe"),
+            Some(TerminalKind::GitBash)
+        );
+        assert_eq!(
+            terminal_kind(r"C:\Program Files\Git\bin\bash.exe"),
+            Some(TerminalKind::PosixShell)
+        );
+        assert_eq!(
+            terminal_kind(r"C:\Windows\System32\cmd.EXE"),
+            Some(TerminalKind::Cmd)
+        );
         assert_eq!(terminal_kind("pwsh.exe"), Some(TerminalKind::PowerShell));
         assert_eq!(terminal_kind("wt.exe"), Some(TerminalKind::Wt));
-        assert_eq!(terminal_kind("/usr/local/bin/alacritty"), Some(TerminalKind::Other));
-        assert_eq!(terminal_kind(r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe"), None);
+        assert_eq!(
+            terminal_kind("/usr/local/bin/alacritty"),
+            Some(TerminalKind::Other)
+        );
+        assert_eq!(
+            terminal_kind(r"C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe"),
+            None
+        );
         assert_eq!(terminal_kind("/Applications/Visual Studio Code.app"), None);
     }
 

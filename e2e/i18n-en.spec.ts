@@ -81,4 +81,26 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`).first()).toBeVisible();
     await expect(page.getByTitle("App menu")).toBeVisible();
   });
+  test("XML 预览：工具栏 / 状态栏 / 底部操作条为英文（v0.57）", async ({ page }) => {
+    await page.getByTestId("preview-app-toggle").click();
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill("/mock/xml");
+    await addr.press("Enter");
+    await expect(page.locator('[data-path="/mock/xml/AndroidManifest.xml"]')).toBeVisible();
+    await page.locator('[data-path="/mock/xml/AndroidManifest.xml"]').click();
+
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toContainText("manifest");
+    await expect(xml.getByRole("button", { name: "Tree", exact: true })).toBeVisible();
+    await expect(xml.getByRole("button", { name: "Source", exact: true })).toBeVisible();
+    // 360px 预览栏默认收起搜索：先点搜索图标，第二行输入框出现
+    await xml.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(xml.getByPlaceholder("Search tags, attributes or text")).toBeVisible();
+    await expect(xml.getByRole("button", { name: "Nodes only" })).toBeVisible();
+    await expect(xml).toContainText("4 nodes");
+    await expect(xml).toContainText("Depth 3 · UTF-8");
+    await expect(page.getByRole("button", { name: "Open externally" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Browse/ })).toBeVisible();
+  });
 });

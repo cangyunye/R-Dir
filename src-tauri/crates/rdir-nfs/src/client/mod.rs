@@ -335,7 +335,9 @@ pub async fn upload_path(
         ensure_remote_dir(&mut g, &remote_in_mount).await?;
         upload_dir_boxed(&mut g, src, &remote_in_mount, src, cb).await?;
     } else {
-        if !cb(XferEvent::Start { label: name.to_string() }) {
+        if !cb(XferEvent::Start {
+            label: name.to_string(),
+        }) {
             return Err(ERR_CANCELLED.into());
         }
         let mut fcb = |done, total| cb(XferEvent::Bytes { done, total });
@@ -479,7 +481,11 @@ pub async fn mkdir(pool: &mut SessionPool, remote_dir: &str, name: &str) -> Resu
 }
 
 /// 远程新建空文件
-pub async fn create_file(pool: &mut SessionPool, remote_dir: &str, name: &str) -> Result<String, String> {
+pub async fn create_file(
+    pool: &mut SessionPool,
+    remote_dir: &str,
+    name: &str,
+) -> Result<String, String> {
     let (authority, rdir) = parse_nfs_path(remote_dir)?;
     let (host, port) = parse_authority(&authority)?;
     let loc = locate_or_connect(pool, &host, port, &rdir).await?;
@@ -510,7 +516,11 @@ pub async fn delete_entries(pool: &mut SessionPool, paths: &[String]) -> Result<
 }
 
 /// 远程重命名/移动
-pub async fn rename_entry(pool: &mut SessionPool, old_path: &str, new_name: &str) -> Result<String, String> {
+pub async fn rename_entry(
+    pool: &mut SessionPool,
+    old_path: &str,
+    new_name: &str,
+) -> Result<String, String> {
     let (authority, old_full) = parse_nfs_path(old_path)?;
     let (host, port) = parse_authority(&authority)?;
     let parent = Path::new(&old_full)
@@ -560,7 +570,9 @@ impl Default for NfsClient {
 
 impl NfsClient {
     pub fn new() -> Self {
-        Self { pool: Mutex::new(SessionPool::default()) }
+        Self {
+            pool: Mutex::new(SessionPool::default()),
+        }
     }
 
     pub async fn list_dir(&self, path: &str) -> Result<Vec<NfsEntry>, String> {
@@ -654,7 +666,10 @@ mod tests {
     #[test]
     fn parse_authorities() {
         assert_eq!(parse_authority("h1").unwrap(), ("h1".into(), None));
-        assert_eq!(parse_authority("h1:2049").unwrap(), ("h1".into(), Some(2049)));
+        assert_eq!(
+            parse_authority("h1:2049").unwrap(),
+            ("h1".into(), Some(2049))
+        );
         assert!(parse_authority("h1:0").is_err());
         assert!(parse_authority(":2049").is_err());
         assert!(parse_authority("h1:abc").is_err());
@@ -702,7 +717,10 @@ mod tests {
     #[test]
     fn nfs_live_roundtrip_list_transfer_ops() {
         if !nfs_server_available() {
-            eprintln!("[skip] NFS 测试服务器（{}:2049）不可达，跳过集成用例", test_host());
+            eprintln!(
+                "[skip] NFS 测试服务器（{}:2049）不可达，跳过集成用例",
+                test_host()
+            );
             return;
         }
         let host = test_host();
@@ -717,9 +735,13 @@ mod tests {
             }
 
             // 1) 根视图：nfs://host 列出导出（showmount -e 语义）
-            let exports = list_dir(&mut pool, &format!("nfs://{host}")).await.expect("列导出");
+            let exports = list_dir(&mut pool, &format!("nfs://{host}"))
+                .await
+                .expect("列导出");
             assert!(
-                exports.iter().any(|e| e.path == "/srv/rdir-nfs" || e.name.contains("rdir-nfs")),
+                exports
+                    .iter()
+                    .any(|e| e.path == "/srv/rdir-nfs" || e.name.contains("rdir-nfs")),
                 "导出列表应含 /srv/rdir-nfs：{:?}",
                 exports.iter().map(|e| e.path.clone()).collect::<Vec<_>>()
             );
@@ -749,7 +771,9 @@ mod tests {
             let deep = format!("{base}/nested/deep/file.txt");
             assert_eq!(stat_path(&mut pool, &deep).await.expect("stat"), "file");
             assert_eq!(
-                stat_path(&mut pool, &format!("{base}/文档")).await.expect("stat cjk"),
+                stat_path(&mut pool, &format!("{base}/文档"))
+                    .await
+                    .expect("stat cjk"),
                 "dir"
             );
 
@@ -768,9 +792,15 @@ mod tests {
             // 5) 上传（内容回读对账）+ 覆盖上传
             let up_src = dir.join("upload.bin");
             std::fs::write(&up_src, vec![7u8; 300_000]).unwrap();
-            let up_url = upload_path(&mut pool, up_src.to_str().unwrap(), &base, "upload.bin", &mut |_| true)
-                .await
-                .expect("上传");
+            let up_url = upload_path(
+                &mut pool,
+                up_src.to_str().unwrap(),
+                &base,
+                "upload.bin",
+                &mut |_| true,
+            )
+            .await
+            .expect("上传");
             assert_eq!(up_url, format!("{base}/upload.bin"));
             let back = download_to(
                 &mut pool,
@@ -790,20 +820,28 @@ mod tests {
             assert_eq!(nf, format!("{base}/it-dir/a.txt"));
             let rn = rename_entry(&mut pool, &nf, "b.txt").await.expect("rename");
             assert_eq!(rn, format!("{base}/it-dir/b.txt"));
-            delete_entries(&mut pool, &[nd.clone()]).await.expect("递归删除");
+            delete_entries(&mut pool, &[nd.clone()])
+                .await
+                .expect("递归删除");
             assert!(
                 stat_path(&mut pool, &nd).await.is_err(),
                 "删除后 stat 应失败"
             );
 
             // 7) 取消上传：报「已取消」且远端无半成品
-            let r = upload_path(&mut pool, up_src.to_str().unwrap(), &base, "cancelled.bin", &mut |_| false).await;
+            let r = upload_path(
+                &mut pool,
+                up_src.to_str().unwrap(),
+                &base,
+                "cancelled.bin",
+                &mut |_| false,
+            )
+            .await;
             assert!(r.is_err(), "取消应报错");
-            assert!(
-                is_cancelled(&r.unwrap_err()),
-                "取消错误码应为 CANCELLED"
-            );
-            assert!(stat_path(&mut pool, &format!("{base}/cancelled.bin")).await.is_err());
+            assert!(is_cancelled(&r.unwrap_err()), "取消错误码应为 CANCELLED");
+            assert!(stat_path(&mut pool, &format!("{base}/cancelled.bin"))
+                .await
+                .is_err());
 
             // 清理
             let _ = delete_entries(&mut pool, &[format!("{base}/upload.bin")]).await;

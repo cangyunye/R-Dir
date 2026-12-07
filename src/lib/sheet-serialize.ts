@@ -167,7 +167,7 @@ export function serializeSheet(table: SheetTable, fmt: SheetCopyFormat): string 
       return lines.join("\n");
     }
     case "html": {
-      // HTML 表格(table_view_demo 口径):转义 &<>"';数字 td 右对齐样式留给宿主 CSS
+      // HTML 表格(docs/design/table_view_demo.html 口径):转义 &<>"';数字 td 右对齐样式留给宿主 CSS
       const esc = (s: string) =>
         s
           .replace(/&/g, "&amp;")

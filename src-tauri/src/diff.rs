@@ -234,7 +234,10 @@ pub fn compare_entries<F: FnMut(&DiffProgress)>(
 
     for (_, (name, le, re)) in map {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(DiffOutcome { entries: out, cancelled: true });
+            return Ok(DiffOutcome {
+                entries: out,
+                cancelled: true,
+            });
         }
         let (entry, hash_pair) = classify(name, le, re, opts);
         done += 1;
@@ -261,7 +264,10 @@ pub fn compare_entries<F: FnMut(&DiffProgress)>(
         let hash_total = pending.len();
         for (i, (idx, a, b)) in pending.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Ok(DiffOutcome { entries: out, cancelled: true });
+                return Ok(DiffOutcome {
+                    entries: out,
+                    cancelled: true,
+                });
             }
             let (status, reason) = hash_verdict(a, b, opts, cancel);
             if let Some(entry) = out.get_mut(*idx) {
@@ -293,7 +299,10 @@ pub fn compare_entries<F: FnMut(&DiffProgress)>(
         done_all: true,
         cancelled: false,
     });
-    Ok(DiffOutcome { entries: out, cancelled: false })
+    Ok(DiffOutcome {
+        entries: out,
+        cancelled: false,
+    })
 }
 
 /// 判定单条目的状态；三层中「同名同大小的文件」延迟到 hash 阶段再定论。
@@ -325,7 +334,10 @@ fn classify(
             } else if opts.level <= 1 {
                 ("same".into(), None)
             } else if a.size != b.size {
-                if opts.level >= 3 && a.size <= EOL_REFINE_MAX_BYTES && b.size <= EOL_REFINE_MAX_BYTES {
+                if opts.level >= 3
+                    && a.size <= EOL_REFINE_MAX_BYTES
+                    && b.size <= EOL_REFINE_MAX_BYTES
+                {
                     // 暂定 size；hash 阶段可能细化为 eol（仅换行符不同）
                     hash_pair = Some((a.clone(), b.clone()));
                 }
@@ -360,7 +372,10 @@ fn hash_verdict(
     opts: &DiffOptions,
     cancel: &AtomicBool,
 ) -> (String, Option<String>) {
-    let (lh, rh) = match (fnv1a_file(Path::new(&a.path), cancel), fnv1a_file(Path::new(&b.path), cancel)) {
+    let (lh, rh) = match (
+        fnv1a_file(Path::new(&a.path), cancel),
+        fnv1a_file(Path::new(&b.path), cancel),
+    ) {
         (_, HashOutcome::Cancelled) | (HashOutcome::Cancelled, _) => {
             return ("same".into(), None);
         }
@@ -420,9 +435,16 @@ mod tests {
             level,
             ..Default::default()
         };
-        compare("t", &left.to_string_lossy(), &right.to_string_lossy(), &opts, &cancel, |_| {})
-            .unwrap()
-            .entries
+        compare(
+            "t",
+            &left.to_string_lossy(),
+            &right.to_string_lossy(),
+            &opts,
+            &cancel,
+            |_| {},
+        )
+        .unwrap()
+        .entries
     }
 
     #[test]
@@ -474,7 +496,10 @@ mod tests {
         fs::write(b.join("f.bin"), b"BBBB").unwrap();
 
         let l2 = diff_dirs(&a.to_string_lossy(), &b.to_string_lossy(), 2).unwrap();
-        assert_eq!(l2.iter().find(|e| e.name == "f.bin").unwrap().status, "same");
+        assert_eq!(
+            l2.iter().find(|e| e.name == "f.bin").unwrap().status,
+            "same"
+        );
 
         let l3 = diff_dirs(&a.to_string_lossy(), &b.to_string_lossy(), 3).unwrap();
         let e = l3.iter().find(|e| e.name == "f.bin").unwrap();
@@ -504,7 +529,11 @@ mod tests {
         // level 2 不读内容：f.txt 仍为 size
         let d2 = compare_with(&a, &b, 2);
         assert_eq!(
-            d2.iter().find(|e| e.name == "f.txt").unwrap().reason.as_deref(),
+            d2.iter()
+                .find(|e| e.name == "f.txt")
+                .unwrap()
+                .reason
+                .as_deref(),
             Some("size")
         );
         let _ = fs::remove_dir_all(&base);
@@ -562,8 +591,15 @@ mod tests {
             mtime_tolerance_ms: i64::MAX, // 任意时差都视为相同
             ..Default::default()
         };
-        let out = compare("t", &a.to_string_lossy(), &b.to_string_lossy(), &opts, &cancel, |_| {})
-            .unwrap();
+        let out = compare(
+            "t",
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            &opts,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
         let e = out.entries.iter().find(|e| e.name == "f.txt").unwrap();
         assert_eq!(e.status, "same");
         let _ = fs::remove_dir_all(&base);
@@ -585,8 +621,15 @@ mod tests {
             case_sensitive: true,
             ..Default::default()
         };
-        let out = compare("t", &a.to_string_lossy(), &b.to_string_lossy(), &sensitive, &cancel, |_| {})
-            .unwrap();
+        let out = compare(
+            "t",
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            &sensitive,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
         assert_eq!(out.entries.len(), 2, "大小写敏感 → 两条独立条目");
 
         let insensitive = DiffOptions {
@@ -594,8 +637,15 @@ mod tests {
             case_sensitive: false,
             ..Default::default()
         };
-        let out = compare("t", &a.to_string_lossy(), &b.to_string_lossy(), &insensitive, &cancel, |_| {})
-            .unwrap();
+        let out = compare(
+            "t",
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            &insensitive,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
         assert_eq!(out.entries.len(), 1, "不敏感 → 合并为一条");
         assert_eq!(out.entries[0].status, "same");
         let _ = fs::remove_dir_all(&base);
@@ -618,8 +668,15 @@ mod tests {
             level: 3,
             ..Default::default()
         };
-        let out = compare("t", &a.to_string_lossy(), &b.to_string_lossy(), &opts, &cancel, |_| {})
-            .unwrap();
+        let out = compare(
+            "t",
+            &a.to_string_lossy(),
+            &b.to_string_lossy(),
+            &opts,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
         assert!(out.cancelled, "应报告已取消");
         let _ = fs::remove_dir_all(&base);
     }
@@ -688,8 +745,14 @@ mod tests {
     #[test]
     fn entries_only_sides_reported() {
         let d = run_entries(vec![fe("a.txt", false, 1)], vec![fe("b.txt", false, 2)], 1);
-        assert_eq!(d.iter().find(|e| e.name == "a.txt").unwrap().status, "left-only");
-        assert_eq!(d.iter().find(|e| e.name == "b.txt").unwrap().status, "right-only");
+        assert_eq!(
+            d.iter().find(|e| e.name == "a.txt").unwrap().status,
+            "left-only"
+        );
+        assert_eq!(
+            d.iter().find(|e| e.name == "b.txt").unwrap().status,
+            "right-only"
+        );
     }
 
     #[test]
@@ -704,7 +767,11 @@ mod tests {
     fn entries_level2_same_size_is_same_without_hash() {
         // 同名同大小但路径不存在于本地：层 2 不进入 hash 阶段（hash 仅层 3，且调用方
         // 须保证两侧本地），因此不会因读不到 /fake/... 而误判为内容差异
-        let d = run_entries(vec![fe("f.bin", false, 10)], vec![fe("f.bin", false, 10)], 2);
+        let d = run_entries(
+            vec![fe("f.bin", false, 10)],
+            vec![fe("f.bin", false, 10)],
+            2,
+        );
         assert_eq!(d.iter().find(|x| x.name == "f.bin").unwrap().status, "same");
     }
 

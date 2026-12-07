@@ -39,7 +39,10 @@ pub fn portable_data_root() -> Option<PathBuf> {
 /// 配置目录（session.json / prefs.json / servers.json / themes/ / plugins/ 等）。
 /// 便携模式 → `data/config`（确保存在）；安装版 → Tauri app_config_dir。
 pub fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Some(root) = std::env::current_exe().ok().and_then(|exe| portable_root_for(&exe)) {
+    if let Some(root) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| portable_root_for(&exe))
+    {
         let dir = root.join("config");
         std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建便携配置目录：{e}"))?;
         return Ok(dir);
@@ -52,7 +55,10 @@ pub fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// 应用数据目录（缓存性质：thumbs/、icon-positions.json）。
 /// 便携模式 → `data/data`（确保存在）；安装版 → Tauri app_data_dir。
 pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Some(root) = std::env::current_exe().ok().and_then(|exe| portable_root_for(&exe)) {
+    if let Some(root) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| portable_root_for(&exe))
+    {
         let dir = root.join("data");
         std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建便携数据目录：{e}"))?;
         return Ok(dir);

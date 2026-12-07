@@ -247,11 +247,13 @@ fn apply_dir(
         if target.is_dir() {
             // 合并：保留目标已有内容
         } else {
-            force_remove_file(target).map_err(|e| busy_or(format!("覆盖 {} 失败", target.display()), e))?;
+            force_remove_file(target)
+                .map_err(|e| busy_or(format!("覆盖 {} 失败", target.display()), e))?;
         }
     }
     fs::create_dir_all(target).map_err(|e| format!("创建目录 {} 失败：{}", target.display(), e))?;
-    for entry in fs::read_dir(src).map_err(|e| format!("读取 {} 失败：{}", src.display(), e))? {
+    for entry in fs::read_dir(src).map_err(|e| format!("读取 {} 失败：{}", src.display(), e))?
+    {
         let e = entry.map_err(|e| e.to_string())?;
         apply_transfer(&e.path(), &target.join(e.file_name()), plan, mode, cb)?;
     }
@@ -269,7 +271,8 @@ fn apply_file(
     cb: &mut dyn FnMut(CbEvent) -> bool,
 ) -> Result<(), String> {
     if target.exists() && target.is_dir() {
-        fs::remove_dir_all(target).map_err(|e| busy_or(format!("覆盖目录 {} 失败", target.display()), e))?;
+        fs::remove_dir_all(target)
+            .map_err(|e| busy_or(format!("覆盖目录 {} 失败", target.display()), e))?;
     }
     if mode == Mode::Move {
         // rename 本身即可替换已存在目标（Unix 原子；Windows 走 MOVEFILE_REPLACE_EXISTING），
@@ -279,7 +282,8 @@ fn apply_file(
         }
         copy_file_progress(src, target, cb)
             .map_err(|e| busy_or(format!("移动 {} 失败", src.display()), e))?;
-        force_remove_file(src).map_err(|e| busy_or(format!("移动 {} 清理失败", src.display()), e))?;
+        force_remove_file(src)
+            .map_err(|e| busy_or(format!("移动 {} 清理失败", src.display()), e))?;
     } else {
         copy_file_progress(src, target, cb)
             .map_err(|e| busy_or(format!("复制 {} 失败", src.display()), e))?;
@@ -315,7 +319,11 @@ pub(crate) fn split_ext(name: &str) -> (String, String) {
 
 /// 复制条目（目录递归）到目标目录，同名**覆盖**（目录整体替换、类型冲突亦覆盖）。
 /// 返回每个条目的实际创建路径（供撤销栈记录）。
-pub fn copy_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<Vec<String>, String> {
+pub fn copy_entries(
+    paths: &[String],
+    dest: &str,
+    mut cb: ProgressCb,
+) -> Result<Vec<String>, String> {
     let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
@@ -336,7 +344,11 @@ pub fn copy_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<
 
 /// 移动条目：同卷 rename，跨卷回退为复制 + 删除。
 /// 返回每对 (源路径, 目标路径)，供撤销栈反向移动。
-pub fn move_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<Vec<(String, String)>, String> {
+pub fn move_entries(
+    paths: &[String],
+    dest: &str,
+    mut cb: ProgressCb,
+) -> Result<Vec<(String, String)>, String> {
     let dest = PathBuf::from(normalize_dest(dest));
     if !dest.is_dir() {
         return Err(format!("目标不是目录：{}", dest.display()));
@@ -348,7 +360,8 @@ pub fn move_entries(paths: &[String], dest: &str, mut cb: ProgressCb) -> Result<
         let target = dest.join(name);
         // 跨卷 rename 会失败，回退 copy+delete；同卷直接覆盖
         if fs::rename(src, &target).is_err() {
-            copy_recursive(src, &target, &mut cb).map_err(|e| busy_or(format!("移动 {p} 失败"), e))?;
+            copy_recursive(src, &target, &mut cb)
+                .map_err(|e| busy_or(format!("移动 {p} 失败"), e))?;
             remove_recursive(src).map_err(|e| busy_or(format!("移动 {p} 清理失败"), e))?;
         }
         moved.push((p.clone(), target.to_string_lossy().to_string()));
@@ -396,9 +409,15 @@ fn map_trash_error(msg: String) -> String {
         // 无关，只能永久删除或先把文件移到可写卷。NSError 文案随系统语言本地化，故中英文都匹配。
         format!("删除失败：该磁盘可能为只读（如外置系统盘的系统卷，无法写入其废纸篓），无法移入回收站；可改用永久删除，或先把文件移到可写磁盘。
 详情：{}", msg)
-    } else if msg.contains("拒绝访问") || msg.contains("Permission denied") || msg.contains("access") {
-        format!("删除失败：权限不足，请以管理员身份运行 R-Dir，或将文件拖到回收站后手动清空。
-详情：{}", msg)
+    } else if msg.contains("拒绝访问")
+        || msg.contains("Permission denied")
+        || msg.contains("access")
+    {
+        format!(
+            "删除失败：权限不足，请以管理员身份运行 R-Dir，或将文件拖到回收站后手动清空。
+详情：{}",
+            msg
+        )
     } else if msg.contains("being used") || msg.contains("占用") {
         // 码化：前端 isInUseError 命中后弹占用详情对话框（fslock 列占用者），不再只给一句提示
         format!(
@@ -493,9 +512,7 @@ pub fn restore_from_trash(paths: &[String]) -> Result<Vec<String>, String> {
 /// 覆盖常见场景（主卷、未重名冲突）；外置卷（/Volumes/X/.Trashes）与重名冲突条目会报「找不到」。
 #[cfg(target_os = "macos")]
 pub fn restore_from_trash(paths: &[String]) -> Result<Vec<String>, String> {
-    let trash_dir = dirs::home_dir()
-        .ok_or("无法定位用户目录")?
-        .join(".Trash");
+    let trash_dir = dirs::home_dir().ok_or("无法定位用户目录")?.join(".Trash");
     let mut restored = Vec::new();
     for p in paths {
         let orig = Path::new(p);
@@ -559,7 +576,11 @@ pub fn create_file(parent: &str, name: &str) -> Result<String, String> {
     Ok(target.to_string_lossy().to_string())
 }
 
-fn copy_recursive(src: &Path, dst: &Path, cb: &mut dyn FnMut(CbEvent) -> bool) -> std::io::Result<()> {
+fn copy_recursive(
+    src: &Path,
+    dst: &Path,
+    cb: &mut dyn FnMut(CbEvent) -> bool,
+) -> std::io::Result<()> {
     if src.is_dir() {
         // 覆盖语义：目标已存在时先删除再复制；目标若是文件也一并清除（类型冲突同步用）
         if dst.exists() {
@@ -588,7 +609,11 @@ fn copy_recursive(src: &Path, dst: &Path, cb: &mut dyn FnMut(CbEvent) -> bool) -
 /// Ok(true) = 已由快速路径完成；Ok(false) = 平台/文件系统不支持，走回退循环；
 /// Err = 快速路径中途失败（半成品已就地清理）。
 #[allow(unused_variables)]
-fn copy_file_fast(src: &Path, dst: &Path, cb: &mut dyn FnMut(CbEvent) -> bool) -> std::io::Result<bool> {
+fn copy_file_fast(
+    src: &Path,
+    dst: &Path,
+    cb: &mut dyn FnMut(CbEvent) -> bool,
+) -> std::io::Result<bool> {
     #[cfg(windows)]
     return copy_file_fast_windows(src, dst, cb);
     #[cfg(target_os = "macos")]
@@ -625,7 +650,17 @@ fn copy_file_fast_windows(
             lpExistingFileName: *const u16,
             lpNewFileName: *const u16,
             lpProgressRoutine: Option<
-                unsafe extern "system" fn(i64, i64, i64, i64, DWORD, DWORD, *mut c_void, *mut c_void, LPVOID) -> DWORD,
+                unsafe extern "system" fn(
+                    i64,
+                    i64,
+                    i64,
+                    i64,
+                    DWORD,
+                    DWORD,
+                    *mut c_void,
+                    *mut c_void,
+                    LPVOID,
+                ) -> DWORD,
             >,
             lpData: LPVOID,
             lpCancel: *mut i32,
@@ -647,7 +682,10 @@ fn copy_file_fast_windows(
         data: LPVOID,
     ) -> DWORD {
         let ctx = unsafe { &mut *(data as *mut Ctx) };
-        if (ctx.0)(CbEvent::Bytes(transferred.max(0) as u64, total.max(0) as u64)) {
+        if (ctx.0)(CbEvent::Bytes(
+            transferred.max(0) as u64,
+            total.max(0) as u64,
+        )) {
             PROGRESS_CONTINUE
         } else {
             PROGRESS_CANCEL
@@ -655,7 +693,10 @@ fn copy_file_fast_windows(
     }
 
     let to_wide = |p: &Path| -> Vec<u16> {
-        p.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     };
     let srcw = to_wide(src);
     let dstw = to_wide(dst);
@@ -676,7 +717,9 @@ fn copy_file_fast_windows(
     } else {
         let e = std::io::Error::last_os_error();
         let _ = force_remove_file(dst); // 清理半成品（取消时系统通常已删，兜底）
-        if e.raw_os_error() == Some(ERROR_REQUEST_ABORTED) || e.raw_os_error() == Some(ERROR_OPERATION_ABORTED) {
+        if e.raw_os_error() == Some(ERROR_REQUEST_ABORTED)
+            || e.raw_os_error() == Some(ERROR_OPERATION_ABORTED)
+        {
             Err(cancelled())
         } else {
             Err(e)
@@ -708,12 +751,8 @@ fn copy_file_fast_macos(
         match e.raw_os_error() {
             // EXDEV 跨卷 / ENOTSUP·ENOSYS 文件系统不支持 / EPERM / EINVAL → 回退；
             // EEXIST = 目标残留且删不掉，回退循环会用 File::create 再试一次
-            Some(libc::EXDEV)
-            | Some(libc::ENOTSUP)
-            | Some(libc::ENOSYS)
-            | Some(libc::EPERM)
-            | Some(libc::EINVAL)
-            | Some(libc::EEXIST) => Ok(false),
+            Some(libc::EXDEV) | Some(libc::ENOTSUP) | Some(libc::ENOSYS) | Some(libc::EPERM)
+            | Some(libc::EINVAL) | Some(libc::EEXIST) => Ok(false),
             _ => Err(e),
         }
     }
@@ -913,7 +952,11 @@ fn busy_or(prefix: String, e: std::io::Error) -> String {
 /// 事务化：数据先落同目录临时文件，全部成功后一次性 rename 覆盖目标。
 /// 失败/取消只清理临时文件，已存在的目标保持原样——此前任一失败路径都会把
 /// 旧目标删掉或截断（外部粘贴选「覆盖」后目标文件消失的根因）。
-fn copy_file_progress(src: &Path, dst: &Path, cb: &mut dyn FnMut(CbEvent) -> bool) -> std::io::Result<()> {
+fn copy_file_progress(
+    src: &Path,
+    dst: &Path,
+    cb: &mut dyn FnMut(CbEvent) -> bool,
+) -> std::io::Result<()> {
     let name = src
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -1007,7 +1050,10 @@ mod tests {
         // 目录本身不冲突；只报内部同名文件
         assert_eq!(conflicts.len(), 1, "应只报 1 条冲突: {conflicts:?}");
         // 用 PathBuf 比较：scan_conflicts 以 "/" 拼接，Windows 下与 join 的 "\\" 不同
-        assert_eq!(std::path::PathBuf::from(&conflicts[0].dest), dst.join("x.txt"));
+        assert_eq!(
+            std::path::PathBuf::from(&conflicts[0].dest),
+            dst.join("x.txt")
+        );
         assert_eq!(conflicts[0].dest_kind, "file");
         assert_eq!(conflicts[0].suggest, "x_1.txt");
     }
@@ -1149,8 +1195,16 @@ mod tests {
         let a = tmp_sibling(dst);
         let b = tmp_sibling(dst);
         assert_ne!(a, b, "同名目标每次应拿到不同的临时路径（残留不可再撞名）");
-        assert_eq!(a.parent(), dst.parent(), "临时文件必须与目标同目录（同卷原子 rename）");
-        assert!(a.file_name().unwrap().to_string_lossy().starts_with(".rdir-tmp-"));
+        assert_eq!(
+            a.parent(),
+            dst.parent(),
+            "临时文件必须与目标同目录（同卷原子 rename）"
+        );
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".rdir-tmp-"));
     }
 
     /// 目标被标成只读后再覆盖：Windows 下 MoveFileEx(REPLACE_EXISTING) 对只读目标报拒绝访问，
@@ -1238,7 +1292,11 @@ mod tests {
 
         fs::set_permissions(&src, fs::Permissions::from_mode(0o000)).unwrap();
         assert!(run().is_err(), "源不可读时应失败");
-        assert!(leftover_tmps(&dest).is_empty(), "失败后不应残留临时文件：{:?}", leftover_tmps(&dest));
+        assert!(
+            leftover_tmps(&dest).is_empty(),
+            "失败后不应残留临时文件：{:?}",
+            leftover_tmps(&dest)
+        );
         assert_eq!(fs::read_to_string(&target).unwrap(), "old");
 
         fs::set_permissions(&src, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1282,7 +1340,12 @@ mod tests {
         let created = copy_entries_plan(
             &[src.to_string_lossy().to_string()],
             &dest.to_string_lossy().to_string(),
-            &plan(&[(&conflict, Resolution::Rename { name: "a_1.txt".into() })]),
+            &plan(&[(
+                &conflict,
+                Resolution::Rename {
+                    name: "a_1.txt".into(),
+                },
+            )]),
             &mut noop(),
         )
         .unwrap();
@@ -1369,7 +1432,12 @@ mod tests {
         let moved = move_entries_plan(
             &[src.to_string_lossy().to_string()],
             &dest.to_string_lossy().to_string(),
-            &plan(&[(&conflict, Resolution::Rename { name: "a_1.txt".into() })]),
+            &plan(&[(
+                &conflict,
+                Resolution::Rename {
+                    name: "a_1.txt".into(),
+                },
+            )]),
             &mut noop(),
         )
         .unwrap();
@@ -1393,7 +1461,12 @@ mod tests {
         let r = copy_entries_plan(
             &[src.to_string_lossy().to_string()],
             &dest.to_string_lossy().to_string(),
-            &plan(&[(&conflict, Resolution::Rename { name: "taken.txt".into() })]),
+            &plan(&[(
+                &conflict,
+                Resolution::Rename {
+                    name: "taken.txt".into(),
+                },
+            )]),
             &mut noop(),
         );
         assert!(r.is_err(), "改名撞已有文件应报错");
@@ -1441,10 +1514,16 @@ mod tests {
         fs::write(base.join("已占用.txt"), "x").unwrap();
 
         let dir_err = create_dir(&p, "已占用").unwrap_err();
-        assert!(dir_err.starts_with("EXISTS|"), "目录撞名应产出 EXISTS 码：{dir_err}");
+        assert!(
+            dir_err.starts_with("EXISTS|"),
+            "目录撞名应产出 EXISTS 码：{dir_err}"
+        );
 
         let file_err = create_file(&p, "已占用.txt").unwrap_err();
-        assert!(file_err.starts_with("EXISTS|"), "文件撞名应产出 EXISTS 码：{file_err}");
+        assert!(
+            file_err.starts_with("EXISTS|"),
+            "文件撞名应产出 EXISTS 码：{file_err}"
+        );
 
         // 非撞名错误不带 EXISTS 码（如非法名）
         let bad = create_dir(&p, "a/b").unwrap_err();
@@ -1553,7 +1632,10 @@ mod tests {
 
         let mut ev = Events::default();
         copy_entries(
-            &[dir.to_string_lossy().to_string(), base.join("top.bin").to_string_lossy().to_string()],
+            &[
+                dir.to_string_lossy().to_string(),
+                base.join("top.bin").to_string_lossy().to_string(),
+            ],
             &base.join("out").to_string_lossy().to_string(),
             &mut |e| track(&mut ev, e),
         )
@@ -1624,7 +1706,11 @@ mod tests {
         assert!(names.contains(&"A") && names.contains(&"B"));
         // 建议名 = "name (2)" 且不冲突
         for d in &dups {
-            assert!(d.suggest.ends_with(" (2)"), "建议名应为 name (2): {}", d.suggest);
+            assert!(
+                d.suggest.ends_with(" (2)"),
+                "建议名应为 name (2): {}",
+                d.suggest
+            );
             assert!(!dest.join(&d.suggest).exists());
         }
     }
@@ -1643,7 +1729,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dups.len(), 1);
-        assert_eq!(dups[0].suggest, "A (3)", "被占用时顺延: {}", dups[0].suggest);
+        assert_eq!(
+            dups[0].suggest, "A (3)",
+            "被占用时顺延: {}",
+            dups[0].suggest
+        );
     }
 
     #[test]

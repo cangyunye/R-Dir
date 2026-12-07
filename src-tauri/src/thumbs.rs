@@ -13,10 +13,12 @@
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-
 /// image crate 可解码的扩展名（gif 取第一帧）
 fn image_ext(ext: &str) -> bool {
-    matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif")
+    matches!(
+        ext,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif"
+    )
 }
 
 /// 走系统 QuickLook 的扩展名（macOS）：系统能预览的都能出缩略图
@@ -26,10 +28,25 @@ fn ql_ext(ext: &str) -> bool {
     matches!(
         ext,
         "pdf"
-            | "mp4" | "mkv" | "mov" | "avi" | "webm" | "flv" | "m4v" | "wmv" | "ts"
-            | "doc" | "docx" | "odt" | "rtf"
-            | "xls" | "xlsx" | "ods"
-            | "ppt" | "pptx" | "odp"
+            | "mp4"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "flv"
+            | "m4v"
+            | "wmv"
+            | "ts"
+            | "doc"
+            | "docx"
+            | "odt"
+            | "rtf"
+            | "xls"
+            | "xlsx"
+            | "ods"
+            | "ppt"
+            | "pptx"
+            | "odp"
     )
 }
 
@@ -181,7 +198,6 @@ mod ql {
     };
     use objc2_uniform_type_identifiers::UTType;
 
-
     /// 生成缩略图 PNG；系统无法预览（损坏/无预览器）返回 None。
     pub fn ql_thumb_png(path: &str, size: u32) -> Option<Vec<u8>> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(path));
@@ -218,10 +234,7 @@ mod ql {
         });
         unsafe {
             generator.saveBestRepresentationForRequest_toFileAtURL_asContentType_completionHandler(
-                &request,
-                &out_url,
-                &png_type,
-                &block,
+                &request, &out_url, &png_type, &block,
             );
         }
         let bytes = rx.recv_timeout(Duration::from_secs(8)).ok().flatten();
