@@ -284,7 +284,14 @@ fn run_git_streaming(
                         tail_text.lines().rev().take(6).collect::<Vec<_>>();
                     tail_lines.reverse();
                     let tail: String = tail_lines.join("\n");
-                    return Err(format!("{ERR_GIT_ERR}|{}", if tail.is_empty() { format!("git 退出码 {code}") } else { tail }));
+                    return Err(format!(
+                        "{ERR_GIT_ERR}|{}",
+                        if tail.is_empty() {
+                            format!("git 退出码 {code}")
+                        } else {
+                            tail
+                        }
+                    ));
                 }
                 return Ok(text);
             }
@@ -468,7 +475,9 @@ fn validate_commit_message(message: &str) -> Result<String, String> {
         return Err(format!("{ERR_GIT_ERR}|提交信息不能为空"));
     }
     if msg.chars().count() > MAX_COMMIT_MSG_CHARS {
-        return Err(format!("{ERR_GIT_ERR}|提交信息过长（上限 {MAX_COMMIT_MSG_CHARS} 字）"));
+        return Err(format!(
+            "{ERR_GIT_ERR}|提交信息过长（上限 {MAX_COMMIT_MSG_CHARS} 字）"
+        ));
     }
     Ok(msg.to_string())
 }
@@ -515,8 +524,14 @@ fn relative_to_dir(dir: &str, path: &str) -> String {
 /// 用于 log --follow（--follow 不支持 icase 魔法）空结果时的重试。
 fn tracked_name_icase(git: &str, dir: &Path, rel: &str) -> Option<String> {
     let ps = format!(":(icase,literal){rel}");
-    let (code, out, _err) =
-        run_git_bytes(git, dir, &["ls-files", "-z", "--", &ps], TIMEOUT_STATUS, false).ok()?;
+    let (code, out, _err) = run_git_bytes(
+        git,
+        dir,
+        &["ls-files", "-z", "--", &ps],
+        TIMEOUT_STATUS,
+        false,
+    )
+    .ok()?;
     if code != 0 {
         return None;
     }
@@ -545,7 +560,11 @@ fn parse_log_line(line: &str) -> Option<GitCommit> {
     }
     // HEAD 判定：装饰列表里恰有 "HEAD" 或 "HEAD -> xxx"（不含 origin/HEAD 等远程指针）
     let is_head = deco.split(',').any(|r| {
-        let r = r.trim().trim_start_matches('(').trim_end_matches(')').trim();
+        let r = r
+            .trim()
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+            .trim();
         r == "HEAD" || r.starts_with("HEAD ->")
     });
     Some(GitCommit {
@@ -567,7 +586,10 @@ fn changes_from_z(out: &str) -> Vec<GitChange> {
     let mut toks = out.split('\0').filter(|t| !t.is_empty());
     let mut v = Vec::new();
     while let Some(code) = toks.next() {
-        let letter: String = code.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let letter: String = code
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
         if !matches!(letter.as_str(), "A" | "M" | "D" | "R" | "C" | "T" | "U") {
             break;
         }
@@ -649,7 +671,12 @@ pub fn status_brief_core(enabled: bool, dir: &str) -> Result<Option<GitBrief>, S
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
     let repo_root = root.trim().to_string();
-    let (code, out, err) = run_git(&git, dir, &["status", "--porcelain=v1", "-b"], TIMEOUT_STATUS)?;
+    let (code, out, err) = run_git(
+        &git,
+        dir,
+        &["status", "--porcelain=v1", "-b"],
+        TIMEOUT_STATUS,
+    )?;
     if code != 0 {
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
@@ -964,11 +991,11 @@ pub fn file_fetch_restore_core(enabled: bool, dir: &str, file: &str) -> Result<(
         return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
     }
     validate_path_arg(file)?;
-    let brief = status_brief_core(enabled, dir)?
-        .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
-    let upstream = brief.upstream.ok_or_else(|| {
-        format!("{ERR_GIT_ERR}|当前分支没有上游分支，无法拉取远端最新版")
-    })?;
+    let brief =
+        status_brief_core(enabled, dir)?.ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
+    let upstream = brief
+        .upstream
+        .ok_or_else(|| format!("{ERR_GIT_ERR}|当前分支没有上游分支，无法拉取远端最新版"))?;
     let remote = upstream
         .split_once('/')
         .map(|(r, _)| r)
@@ -1195,11 +1222,9 @@ pub async fn git_pull(
 ) -> Result<String, String> {
     let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
     let sink = crate::events::EventSink::from(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        pull_streaming_core(enabled, &dir, &id, &sink)
-    })
-    .await
-    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+    tauri::async_runtime::spawn_blocking(move || pull_streaming_core(enabled, &dir, &id, &sink))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
 }
 
 fn pull_streaming_core(
@@ -1223,15 +1248,22 @@ fn pull_streaming_core(
             line: "$ git pull --no-edit".to_string(),
         },
     );
-    let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
-        sink.emit(
-            "git-output",
-            &GitOutputLine {
-                id: id.to_string(),
-                line: String::from_utf8_lossy(line).into_owned(),
-            },
-        );
-    })?;
+    let text = run_git_streaming(
+        &git,
+        d,
+        &args,
+        TIMEOUT_NETWORK,
+        true,
+        &mut |line: &[u8]| {
+            sink.emit(
+                "git-output",
+                &GitOutputLine {
+                    id: id.to_string(),
+                    line: String::from_utf8_lossy(line).into_owned(),
+                },
+            );
+        },
+    )?;
     // 原始字节在流式 runner 内已合并；进度多在 stderr（run_git_bytes 同约定）
     Ok(err_tail(&decode_git_output(&text)))
 }
@@ -1246,11 +1278,9 @@ pub async fn git_push(
 ) -> Result<String, String> {
     let enabled = crate::plugins::plugin_enabled(&state.plugins, "git");
     let sink = crate::events::EventSink::from(&app);
-    tauri::async_runtime::spawn_blocking(move || {
-        push_streaming_core(enabled, &dir, &id, &sink)
-    })
-    .await
-    .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
+    tauri::async_runtime::spawn_blocking(move || push_streaming_core(enabled, &dir, &id, &sink))
+        .await
+        .map_err(|e| format!("{ERR_GIT_ERR}|{e}"))?
 }
 
 fn push_streaming_core(
@@ -1273,15 +1303,22 @@ fn push_streaming_core(
             line: "$ git push".to_string(),
         },
     );
-    let text = run_git_streaming(&git, d, &args, TIMEOUT_NETWORK, true, &mut |line: &[u8]| {
-        sink.emit(
-            "git-output",
-            &GitOutputLine {
-                id: id.to_string(),
-                line: String::from_utf8_lossy(line).into_owned(),
-            },
-        );
-    })?;
+    let text = run_git_streaming(
+        &git,
+        d,
+        &args,
+        TIMEOUT_NETWORK,
+        true,
+        &mut |line: &[u8]| {
+            sink.emit(
+                "git-output",
+                &GitOutputLine {
+                    id: id.to_string(),
+                    line: String::from_utf8_lossy(line).into_owned(),
+                },
+            );
+        },
+    )?;
     Ok(err_tail(&decode_git_output(&text)))
 }
 
@@ -1462,9 +1499,11 @@ mod tests {
     #[test]
     fn log_line_deco_head_detection() {
         let mk = |deco: &str| {
-            parse_log_line(&format!("h1\th1\ta\t2026-01-01T00:00:00+00:00\t{deco}\tp\ts"))
-                .unwrap()
-                .is_head
+            parse_log_line(&format!(
+                "h1\th1\ta\t2026-01-01T00:00:00+00:00\t{deco}\tp\ts"
+            ))
+            .unwrap()
+            .is_head
         };
         // 实测 %d 形态：带前导空格的括号列表
         assert!(mk(" (HEAD -> main)"));
@@ -1595,6 +1634,9 @@ mod tests {
     #[test]
     fn literal_pathspec_prefixes() {
         assert_eq!(literal_pathspec(r"F:\a b\*.txt"), r":(literal)F:\a b\*.txt");
-        assert_eq!(literal_pathspec("src/[weird].rs"), ":(literal)src/[weird].rs");
+        assert_eq!(
+            literal_pathspec("src/[weird].rs"),
+            ":(literal)src/[weird].rs"
+        );
     }
 }

@@ -108,8 +108,7 @@ fn read_pack(path: &Path) -> Result<ThemePack, String> {
         return Err(format!("主题包超过 {} KB", MAX_THEME_BYTES / 1024));
     }
     let raw = std::fs::read_to_string(path).map_err(|e| format!("读取主题包失败：{e}"))?;
-    let pack: ThemePack =
-        serde_json::from_str(&raw).map_err(|e| format!("解析主题包失败：{e}"))?;
+    let pack: ThemePack = serde_json::from_str(&raw).map_err(|e| format!("解析主题包失败：{e}"))?;
     validate(&pack)?;
     Ok(pack)
 }
@@ -338,11 +337,7 @@ mod tests {
     #[test]
     fn rejects_bad_base_and_empty_name() {
         let dir = tmp_dir("validate");
-        let src = write_pack(
-            &dir,
-            "x.json",
-            r#"{"id":"x","name":"","base":"light"}"#,
-        );
+        let src = write_pack(&dir, "x.json", r#"{"id":"x","name":"","base":"light"}"#);
         assert!(install_into(&dir, &src).unwrap_err().contains("缺少名称"));
         let src = write_pack(&dir, "y.json", r#"{"id":"y","name":"Y","base":"mid"}"#);
         assert!(install_into(&dir, &src).unwrap_err().contains("base"));
@@ -393,7 +388,9 @@ mod tests {
 
         // 同 id 再存：覆盖而非报错（与 install 的"不覆盖"语义相反）
         let mut again = draft("my-blue", "改名了");
-        again.tokens.insert("--primary".into(), "oklch(0.5 0.1 30)".into());
+        again
+            .tokens
+            .insert("--primary".into(), "oklch(0.5 0.1 30)".into());
         save_into(&dir, again).unwrap();
         let list = list_in(&dir);
         assert_eq!(list.packs.len(), 1);
@@ -401,8 +398,12 @@ mod tests {
         assert_eq!(list.packs[0].tokens["--primary"], "oklch(0.5 0.1 30)");
 
         // 校验照常生效
-        assert!(save_into(&dir, draft("Bad Id", "x")).unwrap_err().contains("id"));
-        assert!(save_into(&dir, draft("ok", "   ")).unwrap_err().contains("名称"));
+        assert!(save_into(&dir, draft("Bad Id", "x"))
+            .unwrap_err()
+            .contains("id"));
+        assert!(save_into(&dir, draft("ok", "   "))
+            .unwrap_err()
+            .contains("名称"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -418,7 +419,9 @@ mod tests {
         assert!(!dir.join("my-blue.rdtheme.json.tmp").exists());
 
         let missing = dir.join("nope").join("x.json");
-        assert!(export_to(&missing, draft("x", "X")).unwrap_err().contains("目录不存在"));
+        assert!(export_to(&missing, draft("x", "X"))
+            .unwrap_err()
+            .contains("目录不存在"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

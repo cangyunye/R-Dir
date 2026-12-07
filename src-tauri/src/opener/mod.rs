@@ -8,7 +8,6 @@
 pub mod detect;
 pub mod launch;
 
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -289,10 +288,7 @@ pub fn list_git_tools() -> Vec<detect::GitToolItem> {
 
 /// 用 VSCode 打开路径（文件/目录均可）
 #[tauri::command]
-pub fn open_vscode(
-    path: String,
-    state: tauri::State<'_, crate::AppState>,
-) -> Result<(), String> {
+pub fn open_vscode(path: String, state: tauri::State<'_, crate::AppState>) -> Result<(), String> {
     if !crate::plugins::plugin_enabled(&state.plugins, "opener") {
         return Err("“打开方式”插件已禁用（设置 → 插件中可重新启用）".into());
     }
@@ -365,7 +361,11 @@ fn quick_move(cfg: &mut OpenersConfig, id: &str, up: bool) {
     let Some(pos) = cfg.quick_tools.iter().position(|q| q.id == id) else {
         return;
     };
-    let target = if up { pos.checked_sub(1) } else { Some(pos + 1) };
+    let target = if up {
+        pos.checked_sub(1)
+    } else {
+        Some(pos + 1)
+    };
     let Some(target) = target else { return };
     if target >= cfg.quick_tools.len() {
         return;
@@ -398,10 +398,7 @@ pub fn add_quick_tool(
 }
 
 #[tauri::command]
-pub fn remove_quick_tool(
-    app: tauri::AppHandle,
-    id: String,
-) -> Result<Vec<QuickToolItem>, String> {
+pub fn remove_quick_tool(app: tauri::AppHandle, id: String) -> Result<Vec<QuickToolItem>, String> {
     let mut cfg = load_config(&app);
     quick_remove(&mut cfg, &id);
     save_config(&app, &cfg)?;
@@ -510,8 +507,8 @@ fn uuid_v4() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_windows_executable, normalize_exts, quick_add, quick_move, quick_remove,
-        quick_set_args, OpenersConfig,
+        is_windows_executable, normalize_exts, quick_add, quick_move, quick_remove, quick_set_args,
+        OpenersConfig,
     };
 
     fn v(items: &[&str]) -> Vec<String> {
@@ -530,7 +527,13 @@ mod tests {
     #[test]
     fn quick_set_args_trims_and_rejects_unknown() {
         let mut cfg = OpenersConfig::default();
-        quick_add(&mut cfg, Some("gb".into()), "Git Bash".into(), r"C:\Git\git-bash.exe".into()).unwrap();
+        quick_add(
+            &mut cfg,
+            Some("gb".into()),
+            "Git Bash".into(),
+            r"C:\Git\git-bash.exe".into(),
+        )
+        .unwrap();
         quick_set_args(&mut cfg, "gb", "  --cd={dir}  ").unwrap();
         assert_eq!(cfg.quick_tools[0].args, "--cd={dir}");
         quick_set_args(&mut cfg, "gb", "").unwrap();
@@ -540,12 +543,18 @@ mod tests {
 
     #[test]
     fn normalize_lowercases_strips_dot_and_trims() {
-        assert_eq!(normalize_exts(&v(&[" .JSON ", "Yaml"])), v(&["json", "yaml"]));
+        assert_eq!(
+            normalize_exts(&v(&[" .JSON ", "Yaml"])),
+            v(&["json", "yaml"])
+        );
     }
 
     #[test]
     fn normalize_dedups_keeping_order() {
-        assert_eq!(normalize_exts(&v(&["json", ".JSON", "json", "yaml"])), v(&["json", "yaml"]));
+        assert_eq!(
+            normalize_exts(&v(&["json", ".JSON", "json", "yaml"])),
+            v(&["json", "yaml"])
+        );
     }
 
     #[test]
@@ -640,7 +649,13 @@ mod tests {
         quick_move(&mut cfg, "b", false);
         assert_eq!(cfg.quick_tools.len(), 3);
         quick_remove(&mut cfg, "c");
-        assert_eq!(cfg.quick_tools.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(
+            cfg.quick_tools
+                .iter()
+                .map(|q| q.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
         quick_remove(&mut cfg, "missing");
         assert_eq!(cfg.quick_tools.len(), 2);
     }

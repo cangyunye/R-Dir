@@ -147,7 +147,9 @@ mod tests {
         assert!(w.contains("/a") && w.contains("/b"));
         drop(w);
 
-        let many: Vec<String> = (0..(MAX_WATCH_DIRS + 10)).map(|i| format!("/d{i}")).collect();
+        let many: Vec<String> = (0..(MAX_WATCH_DIRS + 10))
+            .map(|i| format!("/d{i}"))
+            .collect();
         fs_watch_set(many);
         let w = WATCH_DIRS.lock().unwrap();
         assert_eq!(w.len(), MAX_WATCH_DIRS);

@@ -192,13 +192,7 @@ pub fn walk_all(roots: &[String], exclusions: &Exclusions) -> (Vec<RawEntry>, Ve
         let rp = Path::new(root);
         root_mtimes.push(
             std::fs::symlink_metadata(rp)
-                .map(|md| {
-                    if md.is_dir() {
-                        mtime_ms(&md)
-                    } else {
-                        0
-                    }
-                })
+                .map(|md| if md.is_dir() { mtime_ms(&md) } else { 0 })
                 .unwrap_or(0),
         );
         let batches2 = batches.clone();
@@ -217,72 +211,74 @@ pub fn walk_all(roots: &[String], exclusions: &Exclusions) -> (Vec<RawEntry>, Ve
                 };
                 let errs = errs2.clone();
                 let excl = excl2.clone();
-                Box::new(move |result: Result<DirEntry, ignore::Error>| -> WalkState {
-                    match result {
-                        Ok(dent) => {
-                            // 根自身不收录
-                            if dent.depth() == 0 {
-                                return WalkState::Continue;
-                            }
-                            let path = dent.path();
-                            let ft = match dent.file_type() {
-                                Some(ft) => ft,
-                                None => return WalkState::Continue,
-                            };
-                            let is_dir = ft.is_dir(); // follow_links(false)：目录符号链接不算目录
-                            if excl.is_excluded(path) {
-                                // 命中的目录整棵剪枝，文件直接跳过
-                                return if is_dir {
-                                    WalkState::Skip
-                                } else {
-                                    WalkState::Continue
-                                };
-                            }
-                            // 名字级排除只剪目录（同名文件不误伤）
-                            if is_dir && excl.name_excluded(path) {
-                                return WalkState::Skip;
-                            }
-                            // 隐藏过滤（索引期；目录整棵剪枝，文件直接跳过）
-                            if !excl.hidden && Exclusions::is_hidden_path(path) {
-                                return if is_dir {
-                                    WalkState::Skip
-                                } else {
-                                    WalkState::Continue
-                                };
-                            }
-                            // 文件类型过滤（目录不受影响）
-                            if !is_dir && !excl.is_file_allowed(path) {
-                                return WalkState::Continue;
-                            }
-                            let md = match dent.metadata() {
-                                Ok(md) => md,
-                                Err(_) => {
-                                    errs.fetch_add(1, Ordering::Relaxed);
+                Box::new(
+                    move |result: Result<DirEntry, ignore::Error>| -> WalkState {
+                        match result {
+                            Ok(dent) => {
+                                // 根自身不收录
+                                if dent.depth() == 0 {
                                     return WalkState::Continue;
                                 }
-                            };
-                            col.buf.push(RawEntry {
-                                path: path.to_string_lossy().into_owned(),
-                                is_dir,
-                                size: if is_dir { 0 } else { md.len() },
-                                mtime: mtime_ms(&md),
-                                dir_mtime: if is_dir { mtime_ms(&md) } else { 0 },
-                            });
-                            // 节流：周期性微休眠，把磁盘让给前台
-                            since_throttle += 1;
-                            if since_throttle >= THROTTLE_EVERY {
-                                since_throttle = 0;
-                                std::thread::sleep(THROTTLE_SLEEP);
+                                let path = dent.path();
+                                let ft = match dent.file_type() {
+                                    Some(ft) => ft,
+                                    None => return WalkState::Continue,
+                                };
+                                let is_dir = ft.is_dir(); // follow_links(false)：目录符号链接不算目录
+                                if excl.is_excluded(path) {
+                                    // 命中的目录整棵剪枝，文件直接跳过
+                                    return if is_dir {
+                                        WalkState::Skip
+                                    } else {
+                                        WalkState::Continue
+                                    };
+                                }
+                                // 名字级排除只剪目录（同名文件不误伤）
+                                if is_dir && excl.name_excluded(path) {
+                                    return WalkState::Skip;
+                                }
+                                // 隐藏过滤（索引期；目录整棵剪枝，文件直接跳过）
+                                if !excl.hidden && Exclusions::is_hidden_path(path) {
+                                    return if is_dir {
+                                        WalkState::Skip
+                                    } else {
+                                        WalkState::Continue
+                                    };
+                                }
+                                // 文件类型过滤（目录不受影响）
+                                if !is_dir && !excl.is_file_allowed(path) {
+                                    return WalkState::Continue;
+                                }
+                                let md = match dent.metadata() {
+                                    Ok(md) => md,
+                                    Err(_) => {
+                                        errs.fetch_add(1, Ordering::Relaxed);
+                                        return WalkState::Continue;
+                                    }
+                                };
+                                col.buf.push(RawEntry {
+                                    path: path.to_string_lossy().into_owned(),
+                                    is_dir,
+                                    size: if is_dir { 0 } else { md.len() },
+                                    mtime: mtime_ms(&md),
+                                    dir_mtime: if is_dir { mtime_ms(&md) } else { 0 },
+                                });
+                                // 节流：周期性微休眠，把磁盘让给前台
+                                since_throttle += 1;
+                                if since_throttle >= THROTTLE_EVERY {
+                                    since_throttle = 0;
+                                    std::thread::sleep(THROTTLE_SLEEP);
+                                }
+                                WalkState::Continue
                             }
-                            WalkState::Continue
+                            Err(_) => {
+                                // 权限/消失等：静默跳过并计数（UI 可展示「n 项不可读」）
+                                errs.fetch_add(1, Ordering::Relaxed);
+                                WalkState::Continue
+                            }
                         }
-                        Err(_) => {
-                            // 权限/消失等：静默跳过并计数（UI 可展示「n 项不可读」）
-                            errs.fetch_add(1, Ordering::Relaxed);
-                            WalkState::Continue
-                        }
-                    }
-                })
+                    },
+                )
             });
     }
 
@@ -365,7 +361,9 @@ mod tests {
         assert_eq!(errs, 0);
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         // 同名目录整棵剪枝（含子树）；包含 dist 的路径只能是同名文件自身
-        assert!(paths.iter().all(|p| !p.contains("dist") || p.ends_with("dist")));
+        assert!(paths
+            .iter()
+            .all(|p| !p.contains("dist") || p.ends_with("dist")));
         assert!(paths.iter().any(|p| p.ends_with("dist")), "同名文件不误伤");
         assert!(paths.iter().any(|p| p.ends_with("keep.txt")));
         std::fs::remove_dir_all(&root).ok();
@@ -395,7 +393,9 @@ mod tests {
         let (kept, _, errs) = walk_all(&[root.to_str().unwrap().to_string()], &no_hidden);
         assert_eq!(errs, 0);
         let paths: Vec<&str> = kept.iter().map(|e| e.path.as_str()).collect();
-        assert!(paths.iter().all(|p| !p.contains(".hid") && !p.contains(".dotfile")));
+        assert!(paths
+            .iter()
+            .all(|p| !p.contains(".hid") && !p.contains(".dotfile")));
         assert!(paths.iter().any(|p| p.ends_with("plain.txt")));
         // 隐藏名根目录：子项不受根自身名字影响
         let hidden_root = root.join(".cacheroot");

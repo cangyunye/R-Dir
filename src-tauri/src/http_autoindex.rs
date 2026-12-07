@@ -72,7 +72,10 @@ pub fn list_http_dir(url: &str) -> Result<Vec<FileEntry>, String> {
     {
         return Err("该 URL 是一个文件（Content-Disposition: attachment），不是目录索引".into());
     }
-    let ctype = resp.header("Content-Type").unwrap_or("").to_ascii_lowercase();
+    let ctype = resp
+        .header("Content-Type")
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let is_json = ctype.contains("application/json") || ctype.contains("+json");
     let is_html = ctype.contains("text/html") || ctype.is_empty();
 
@@ -134,10 +137,7 @@ fn looks_like_autoindex(s: &str) -> bool {
 pub fn parse_autoindex_html(html: &str, base_url: &str) -> Result<Vec<FileEntry>, String> {
     let link_re = Regex::new(r#"<a href="([^"]+)">([^<]*)</a>"#).unwrap();
     // nginx 行尾的 日期时间 + 大小（目录为 -）
-    let meta_re = Regex::new(
-        r"(?i)(\d{2}-[a-z]{3}-\d{4}\s+\d{2}:\d{2})\s+(\S+)\s*$",
-    )
-    .unwrap();
+    let meta_re = Regex::new(r"(?i)(\d{2}-[a-z]{3}-\d{4}\s+\d{2}:\d{2})\s+(\S+)\s*$").unwrap();
 
     let mut entries = Vec::new();
     let mut last_idx = 0usize;
@@ -183,7 +183,11 @@ pub fn parse_autoindex_html(html: &str, base_url: &str) -> Result<Vec<FileEntry>
             size,
             modified,
             created: None,
-            permissions: if is_dir { "drwxr-xr-x".into() } else { "-rw-r--r--".into() },
+            permissions: if is_dir {
+                "drwxr-xr-x".into()
+            } else {
+                "-rw-r--r--".into()
+            },
         });
     }
     let _ = last_idx;
@@ -260,13 +264,13 @@ pub fn parse_json_index(body: &str, base_url: &str) -> Result<Vec<FileEntry>, St
                 .and_then(|v| v.as_bool())
                 .unwrap_or_else(|| name.ends_with('/')),
         };
-        let size = obj
-            .get("size")
-            .and_then(|v| v.as_u64())
-            .unwrap_or_else(|| {
-                // 兼容 size 为字符串 "7982"
-                obj.get("size").and_then(|v| v.as_str()).and_then(|s| s.parse().ok()).unwrap_or(0)
-            });
+        let size = obj.get("size").and_then(|v| v.as_u64()).unwrap_or_else(|| {
+            // 兼容 size 为字符串 "7982"
+            obj.get("size")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0)
+        });
         let modified = obj
             .get("modified")
             .or_else(|| obj.get("mtime"))
@@ -288,7 +292,11 @@ pub fn parse_json_index(body: &str, base_url: &str) -> Result<Vec<FileEntry>, St
             size,
             modified,
             created: None,
-            permissions: if is_dir { "drwxr-xr-x".into() } else { "-rw-r--r--".into() },
+            permissions: if is_dir {
+                "drwxr-xr-x".into()
+            } else {
+                "-rw-r--r--".into()
+            },
         });
     }
     if entries.is_empty() {
@@ -328,7 +336,11 @@ fn parse_iso_time(s: &str) -> Option<i64> {
     let hm: Vec<&str> = time_part.split(':').collect();
     let hour: i64 = hm.first()?.parse().ok()?;
     let minute: i64 = hm.get(1).map(|v| v.parse().ok()).unwrap_or(Some(0))?;
-    let second: i64 = hm.get(2).and_then(|v| v.split('.').next()).map(|v| v.parse().ok()).unwrap_or(Some(0))?;
+    let second: i64 = hm
+        .get(2)
+        .and_then(|v| v.split('.').next())
+        .map(|v| v.parse().ok())
+        .unwrap_or(Some(0))?;
 
     // days_from_civil（Howard Hinnant 算法）
     let y = if month <= 2 { year - 1 } else { year };
@@ -346,7 +358,11 @@ fn join_url(base: &str, href: &str) -> String {
     if href.starts_with("http://") || href.starts_with("https://") {
         return href.to_string();
     }
-    let base = if base.ends_with('/') { base.to_string() } else { format!("{base}/") };
+    let base = if base.ends_with('/') {
+        base.to_string()
+    } else {
+        format!("{base}/")
+    };
     format!("{base}{}", href.trim_start_matches('/'))
 }
 
@@ -383,8 +399,18 @@ fn parse_nginx_time(s: &str) -> Option<i64> {
     }
     let day: i64 = d[0].parse().ok()?;
     let month = match d[1].to_ascii_lowercase().as_str() {
-        "jan" => 1, "feb" => 2, "mar" => 3, "apr" => 4, "may" => 5, "jun" => 6,
-        "jul" => 7, "aug" => 8, "sep" => 9, "oct" => 10, "nov" => 11, "dec" => 12,
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
         _ => return None,
     };
     let year: i64 = d[2].parse().ok()?;
@@ -466,12 +492,17 @@ pub(crate) async fn http_download_to_core(
         return Err("HTTP autoindex 插件已禁用（设置 → 插件中可重新启用）".into());
     }
     let cancel = Arc::new(AtomicBool::new(false));
-    download_cancels().lock().unwrap().insert(url.clone(), cancel.clone());
+    download_cancels()
+        .lock()
+        .unwrap()
+        .insert(url.clone(), cancel.clone());
     let cleanup_url = url.clone();
     let sink = sink.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || download_impl(&sink, &local_dir, &url, &cancel))
-        .await
-        .map_err(|e| format!("下载任务失败：{e}"))?;
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        download_impl(&sink, &local_dir, &url, &cancel)
+    })
+    .await
+    .map_err(|e| format!("下载任务失败：{e}"))?;
     download_cancels().lock().unwrap().remove(&cleanup_url);
     res
 }
@@ -505,9 +536,7 @@ fn download_with_progress(
     let part = std::path::PathBuf::from(format!("{}.part", dest.display()));
 
     // 已有 .part → 从已下载字节续传；否则从头下载
-    let done0: u64 = std::fs::metadata(&part)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let done0: u64 = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
 
     let (mut resp, mut resumed) = {
         if done0 > 0 {
@@ -521,10 +550,7 @@ fn download_with_progress(
                 Err(ureq::Error::Status(416, _)) => {
                     let _ = std::fs::remove_file(&part);
                     (
-                        download_agent()
-                            .get(url)
-                            .call()
-                            .map_err(|e| http_err(&e))?,
+                        download_agent().get(url).call().map_err(|e| http_err(&e))?,
                         false,
                     )
                 }
@@ -532,10 +558,7 @@ fn download_with_progress(
             }
         } else {
             (
-                download_agent()
-                    .get(url)
-                    .call()
-                    .map_err(|e| http_err(&e))?,
+                download_agent().get(url).call().map_err(|e| http_err(&e))?,
                 false,
             )
         }
@@ -563,10 +586,7 @@ fn download_with_progress(
             if start != done0 {
                 resumed = false;
                 let _ = std::fs::remove_file(&part);
-                resp = download_agent()
-                    .get(url)
-                    .call()
-                    .map_err(|e| http_err(&e))?;
+                resp = download_agent().get(url).call().map_err(|e| http_err(&e))?;
                 if resp.status() != 200 {
                     return Err(format!("HTTP {}（{}）", resp.status(), url));
                 }
@@ -579,7 +599,11 @@ fn download_with_progress(
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     // 进度总量：续传时 = 已下载 + 剩余；从头 = Content-Length
-    let total: u64 = if resumed { done0 + remaining } else { remaining };
+    let total: u64 = if resumed {
+        done0 + remaining
+    } else {
+        remaining
+    };
 
     let mut reader = resp.into_reader();
     let mut f = if resumed && done0 > 0 {
@@ -594,7 +618,9 @@ fn download_with_progress(
     let mut done: u64 = done0;
     let mut throttle = progress::Throttle::new();
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("读取失败：{e}"))?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("读取失败：{e}"))?;
         if n == 0 {
             break;
         }
@@ -604,9 +630,13 @@ fn download_with_progress(
             if done == 0 {
                 let _ = std::fs::remove_file(&part);
             }
-            return Err(format!("下载已暂停（已保存 {} 字节，重新下载将自动续传）", done));
+            return Err(format!(
+                "下载已暂停（已保存 {} 字节，重新下载将自动续传）",
+                done
+            ));
         }
-        f.write_all(&buf[..n]).map_err(|e| format!("写入失败：{e}"))?;
+        f.write_all(&buf[..n])
+            .map_err(|e| format!("写入失败：{e}"))?;
         done += n as u64;
         if total > 0 && (done >= total || throttle.ready()) {
             let mut p = progress::TransferProgress::start("download", &name, 1);
@@ -764,7 +794,10 @@ mod tests {
         assert_eq!(v.len(), 3);
         assert!(v[0].is_dir);
         // 中文名 → 路径段百分号编码
-        assert_eq!(v[0].path, "http://localhost:8082/%E4%B8%AD%E6%96%87%E7%9B%AE%E5%BD%95/");
+        assert_eq!(
+            v[0].path,
+            "http://localhost:8082/%E4%B8%AD%E6%96%87%E7%9B%AE%E5%BD%95/"
+        );
         assert_eq!(v[0].modified.unwrap(), 1789812000000); // 2026-09-19T10:00:00Z
         assert!(!v[1].is_dir);
         assert_eq!(v[1].size, 7982);
@@ -786,16 +819,27 @@ mod tests {
     /// ISO 时间解析（含 Z / 空格分隔 / 无秒）
     #[test]
     fn iso_time() {
-        assert_eq!(parse_iso_time("2026-09-19T10:00:00Z").unwrap(), 1789812000000);
-        assert_eq!(parse_iso_time("2026-09-19 10:00:00").unwrap(), 1789812000000);
-        assert_eq!(parse_iso_time("2026-09-19T10:00:00+08:00").unwrap(), 1789812000000);
+        assert_eq!(
+            parse_iso_time("2026-09-19T10:00:00Z").unwrap(),
+            1789812000000
+        );
+        assert_eq!(
+            parse_iso_time("2026-09-19 10:00:00").unwrap(),
+            1789812000000
+        );
+        assert_eq!(
+            parse_iso_time("2026-09-19T10:00:00+08:00").unwrap(),
+            1789812000000
+        );
         assert_eq!(parse_iso_time("2026-09-19T10:00").unwrap(), 1789812000000);
     }
 
     /// 判定函数
     #[test]
     fn sniffers() {
-        assert!(looks_like_autoindex("<h1>Index of /</h1><a href=\"a/\">a/</a>"));
+        assert!(looks_like_autoindex(
+            "<h1>Index of /</h1><a href=\"a/\">a/</a>"
+        ));
         assert!(looks_like_autoindex("Index of / <pre><a href=\"../\">"));
         assert!(!looks_like_autoindex("<html><body>hello</body></html>"));
         assert!(looks_like_json("  {\"entries\":[]}"));
@@ -815,7 +859,13 @@ mod tests {
         let files = v.iter().filter(|e| !e.is_dir).count();
         println!("entries={} dirs={} files={}", v.len(), dirs, files);
         for e in v.iter().take(6) {
-            println!("  [{}] {} size={} mod={:?}", if e.is_dir {"D"} else {"F"}, e.name, e.size, e.modified);
+            println!(
+                "  [{}] {} size={} mod={:?}",
+                if e.is_dir { "D" } else { "F" },
+                e.name,
+                e.size,
+                e.modified
+            );
         }
         assert!(dirs >= 1);
         // 子目录解析
@@ -893,7 +943,8 @@ mod tests {
 
         // A) 完整下载
         let cancel = Arc::new(AtomicBool::new(false));
-        let dest = download_with_progress(dir.to_str().unwrap(), url, &cancel, &mut |_| {}).expect("full download");
+        let dest = download_with_progress(dir.to_str().unwrap(), url, &cancel, &mut |_| {})
+            .expect("full download");
         let meta = std::fs::metadata(&dest).expect("meta");
         assert_eq!(meta.len(), 40 * 1024 * 1024, "完整下载大小");
         let part = format!("{}.part", dest);
@@ -920,7 +971,8 @@ mod tests {
             assert_eq!(got, 10 * 1024 * 1024);
         }
         let cancel2 = Arc::new(AtomicBool::new(false));
-        let dest2 = download_with_progress(dir.to_str().unwrap(), url, &cancel2, &mut |_| {}).expect("resume download");
+        let dest2 = download_with_progress(dir.to_str().unwrap(), url, &cancel2, &mut |_| {})
+            .expect("resume download");
         let meta2 = std::fs::metadata(&dest2).expect("meta2");
         assert_eq!(meta2.len(), 40 * 1024 * 1024, "续传后大小");
         assert!(

@@ -223,16 +223,51 @@ fn render_index(root: &Path, rel: &str, allow_parent: bool, token: &str) -> Resu
                 .and_then(|m| m.modified())
                 .ok()
                 .map(|t| {
-                    let d = t
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs();
+                    let d = t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
                     chrono_like(d)
                 })
                 .unwrap_or_default();
             let ext = std::path::Path::new(&name)
-                .extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            let viewable = matches!(ext.as_str(), "txt"|"md"|"json"|"log"|"csv"|"html"|"htm"|"xml"|"yml"|"yaml"|"toml"|"ini"|"conf"|"sh"|"py"|"js"|"ts"|"css"|"sql"|"go"|"rs"|"c"|"h"|"cpp"|"hpp"|"java"|"vue"|"tsx"|"jsx"|"env"|"gitignore"|"dockerfile"|"makefile");
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let viewable = matches!(
+                ext.as_str(),
+                "txt"
+                    | "md"
+                    | "json"
+                    | "log"
+                    | "csv"
+                    | "html"
+                    | "htm"
+                    | "xml"
+                    | "yml"
+                    | "yaml"
+                    | "toml"
+                    | "ini"
+                    | "conf"
+                    | "sh"
+                    | "py"
+                    | "js"
+                    | "ts"
+                    | "css"
+                    | "sql"
+                    | "go"
+                    | "rs"
+                    | "c"
+                    | "h"
+                    | "cpp"
+                    | "hpp"
+                    | "java"
+                    | "vue"
+                    | "tsx"
+                    | "jsx"
+                    | "env"
+                    | "gitignore"
+                    | "dockerfile"
+                    | "makefile"
+            );
             let view_limit = 2 * 1024 * 1024u64; // 2MB
             let link = if viewable && size <= view_limit {
                 format!("/{}/view?path={}", token, url_encode(&rel_child))
@@ -260,7 +295,11 @@ fn render_index(root: &Path, rel: &str, allow_parent: bool, token: &str) -> Resu
                 None => "".to_string(),
             }
         };
-        format!("<p><a href=\"/{}/?path={}\">⬆ 上级目录</a></p>\n", token, url_encode(&parent))
+        format!(
+            "<p><a href=\"/{}/?path={}\">⬆ 上级目录</a></p>\n",
+            token,
+            url_encode(&parent)
+        )
     } else {
         String::new()
     };
@@ -444,8 +483,11 @@ async fn download(
     );
     headers.insert(
         header::CONTENT_DISPOSITION,
-        header::HeaderValue::from_str(&format!("attachment; filename=\"{}\"", fname.replace('"', "")))
-            .unwrap_or_else(|_| header::HeaderValue::from_static("attachment")),
+        header::HeaderValue::from_str(&format!(
+            "attachment; filename=\"{}\"",
+            fname.replace('"', "")
+        ))
+        .unwrap_or_else(|_| header::HeaderValue::from_static("attachment")),
     );
     if partial {
         headers.insert(
@@ -456,13 +498,19 @@ async fn download(
             header::CONTENT_LENGTH,
             header::HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
         );
-        headers.insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
+        headers.insert(
+            header::ACCEPT_RANGES,
+            header::HeaderValue::from_static("bytes"),
+        );
     } else {
         headers.insert(
             header::CONTENT_LENGTH,
             header::HeaderValue::from_str(&total.to_string()).unwrap(),
         );
-        headers.insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
+        headers.insert(
+            header::ACCEPT_RANGES,
+            header::HeaderValue::from_static("bytes"),
+        );
     }
     resp
 }
@@ -494,7 +542,10 @@ async fn view(
     }
     // 限制预览大小 2MB，避免内存爆炸
     if meta.len() > 2 * 1024 * 1024 {
-        return err_response((StatusCode::PAYLOAD_TOO_LARGE, "文件过大，无法预览（>2MB）".into()));
+        return err_response((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "文件过大，无法预览（>2MB）".into(),
+        ));
     }
     let bytes = match tokio::fs::read(&file_path).await {
         Ok(b) => b,
@@ -528,9 +579,7 @@ fn parse_range(range: Option<&str>, total: u64) -> Result<(u64, u64), String> {
     };
     let r = r.trim();
     let spec = r.strip_prefix("bytes=").ok_or("仅支持 bytes 单位")?;
-    let (s, e) = spec
-        .split_once('-')
-        .ok_or("Range 格式错误")?;
+    let (s, e) = spec.split_once('-').ok_or("Range 格式错误")?;
     let start: u64 = if s.is_empty() {
         // 后缀：bytes=-N 最后 N 字节
         let n: u64 = e.trim().parse().map_err(|_| "Range 数值错误")?;
@@ -628,11 +677,42 @@ mod tests {
         // 这里只验证逻辑分支——实际 viewable 判断在 render_index 内联
         // 用一个简单的 helper 验证扩展名分类
         fn is_viewable(ext: &str) -> bool {
-            matches!(ext.to_lowercase().as_str(),
-                "txt"|"md"|"json"|"log"|"csv"|"html"|"htm"|"xml"|"yml"|"yaml"|
-                "toml"|"ini"|"conf"|"sh"|"py"|"js"|"ts"|"css"|"sql"|"go"|"rs"|
-                "c"|"h"|"cpp"|"hpp"|"java"|"vue"|"tsx"|"jsx"|"env"|"gitignore"|
-                "dockerfile"|"makefile")
+            matches!(
+                ext.to_lowercase().as_str(),
+                "txt"
+                    | "md"
+                    | "json"
+                    | "log"
+                    | "csv"
+                    | "html"
+                    | "htm"
+                    | "xml"
+                    | "yml"
+                    | "yaml"
+                    | "toml"
+                    | "ini"
+                    | "conf"
+                    | "sh"
+                    | "py"
+                    | "js"
+                    | "ts"
+                    | "css"
+                    | "sql"
+                    | "go"
+                    | "rs"
+                    | "c"
+                    | "h"
+                    | "cpp"
+                    | "hpp"
+                    | "java"
+                    | "vue"
+                    | "tsx"
+                    | "jsx"
+                    | "env"
+                    | "gitignore"
+                    | "dockerfile"
+                    | "makefile"
+            )
         }
         for e in viewable_ext {
             assert!(is_viewable(e), "{e} should be viewable");
@@ -657,9 +737,15 @@ mod tests {
         let html = render_index(&tmp, "", false, "tok").unwrap();
         // 大 txt 走 dl
         assert!(html.contains("/dl?path=big.txt"), "big.txt should use /dl");
-        assert!(!html.contains("/view?path=big.txt"), "big.txt should not use /view");
+        assert!(
+            !html.contains("/view?path=big.txt"),
+            "big.txt should not use /view"
+        );
         // 小 txt 走 view
-        assert!(html.contains("/view?path=small.txt"), "small.txt should use /view");
+        assert!(
+            html.contains("/view?path=small.txt"),
+            "small.txt should use /view"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -675,11 +761,20 @@ mod tests {
 
         let html = render_index(&tmp, "", false, "testtoken123").unwrap();
         // txt 应该走 view
-        assert!(html.contains("/view?path=readme.txt"), "txt should use /view link");
+        assert!(
+            html.contains("/view?path=readme.txt"),
+            "txt should use /view link"
+        );
         // mp4 应该走 dl
-        assert!(html.contains("/dl?path=video.mp4"), "mp4 should use /dl link");
+        assert!(
+            html.contains("/dl?path=video.mp4"),
+            "mp4 should use /dl link"
+        );
         // 子目录应该走 index（带尾斜杠）
-        assert!(html.contains("/testtoken123/?path=subdir"), "subdir should use index route");
+        assert!(
+            html.contains("/testtoken123/?path=subdir"),
+            "subdir should use index route"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -704,7 +799,10 @@ mod tests {
         let sess = crate::share::session::ShareSession {
             id: "t1".into(),
             token: token.clone(),
-            roots: vec![crate::share::session::ShareRoot { id: "root".into(), path: tmp.clone() }],
+            roots: vec![crate::share::session::ShareRoot {
+                id: "root".into(),
+                path: tmp.clone(),
+            }],
             perm: crate::share::session::SharePerm::Read,
             allow_parent: false,
             max_conns: 3,
@@ -717,7 +815,9 @@ mod tests {
         mgr.sessions.lock().unwrap().insert("t1".into(), sess);
 
         let router = build_router(Arc::clone(&mgr));
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             let _ = axum::serve(
@@ -728,12 +828,13 @@ mod tests {
         });
 
         // 1) 首页列出文件
-        let resp = ureq::get(&format!("http://{addr}/{token}"))
-            .call()
-            .unwrap();
+        let resp = ureq::get(&format!("http://{addr}/{token}")).call().unwrap();
         assert_eq!(resp.status(), 200, "首页应 200");
         let body = resp.into_string().unwrap();
-        assert!(body.contains("hello.txt") && body.contains("big.bin"), "首页应列出两个文件");
+        assert!(
+            body.contains("hello.txt") && body.contains("big.bin"),
+            "首页应列出两个文件"
+        );
 
         // 2) 错误 token 拒绝
         let bad = ureq::get(&format!("http://{addr}/deadbeef")).call();
@@ -745,7 +846,10 @@ mod tests {
             .unwrap();
         assert_eq!(dl.status(), 200);
         let mut full: Vec<u8> = Vec::new();
-        dl.into_reader().take(1_000_000).read_to_end(&mut full).unwrap();
+        dl.into_reader()
+            .take(1_000_000)
+            .read_to_end(&mut full)
+            .unwrap();
         assert_eq!(full, big_data, "全量下载内容一致");
 
         // 4) Range 断点续传

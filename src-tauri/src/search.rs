@@ -346,16 +346,10 @@ mod tests {
         let mut out = Vec::new();
         let mut total = 0usize;
         walk(
-            &root,
-            &root,
-            true,          // recursive
-            true,          // include_hidden（回收站不靠点前缀，开隐藏也要剪）
-            None,          // 不限深度
-            &re,
-            None,
-            &mut out,
-            &mut total,
-            1,
+            &root, &root, true, // recursive
+            true, // include_hidden（回收站不靠点前缀，开隐藏也要剪）
+            None, // 不限深度
+            &re, None, &mut out, &mut total, 1,
         );
         assert_eq!(total, 1, "回收站内的命中应被剪枝");
         assert!(out.iter().all(|m| !m.rel_path.contains("RECYCLE")));
@@ -371,47 +365,140 @@ mod tests {
         std::fs::write(root.join("a.txt"), "hello world\nfoo bar\n").unwrap();
         std::fs::write(root.join(".hidden.txt"), "hello hidden\n").unwrap();
         // PNG 头（NUL 散布在奇偶位）+ 关键词：二进制跳过才不命中；[0,1,2,3] 这类极短字节会被 UTF-16 启发收下，测不出跳过
-        let png_head: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
+        let png_head: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52,
+        ];
         std::fs::write(root.join("b.bin"), [png_head, b"hello"].concat()).unwrap();
         std::fs::write(sub.join("c.md"), "deep hello here\n").unwrap();
         std::fs::write(sub.join("big.log"), "x".repeat(5 * 1024 * 1024)).unwrap();
 
         // 非递归：只命中 a.txt 的一行
-        let hits = search_content("hello", root.to_str().unwrap(), false, false, false, false, None, &[]).unwrap();
-        assert!(hits.iter().any(|m| m.rel_path == "a.txt" && m.line_number == 1));
-        assert!(!hits.iter().any(|m| m.rel_path == "sub/c.md"), "非递归不应进入子目录");
-        assert!(!hits.iter().any(|m| m.rel_path == ".hidden.txt"), "应跳过隐藏文件");
+        let hits = search_content(
+            "hello",
+            root.to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(hits
+            .iter()
+            .any(|m| m.rel_path == "a.txt" && m.line_number == 1));
+        assert!(
+            !hits.iter().any(|m| m.rel_path == "sub/c.md"),
+            "非递归不应进入子目录"
+        );
+        assert!(
+            !hits.iter().any(|m| m.rel_path == ".hidden.txt"),
+            "应跳过隐藏文件"
+        );
         assert!(!hits.iter().any(|m| m.rel_path == "b.bin"), "应跳过二进制");
-        assert!(!hits.iter().any(|m| m.rel_path == "big.log"), "应跳过超大文件");
+        assert!(
+            !hits.iter().any(|m| m.rel_path == "big.log"),
+            "应跳过超大文件"
+        );
 
         // 递归：命中 c.md
-        let hits = search_content("hello", root.to_str().unwrap(), true, false, false, false, None, &[]).unwrap();
+        let hits = search_content(
+            "hello",
+            root.to_str().unwrap(),
+            true,
+            false,
+            false,
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
         assert!(hits.iter().any(|m| m.rel_path == "sub/c.md"));
 
         // 大小写不敏感命中 Hello；敏感时不命中
-        assert!(search_content("HELLO", root.to_str().unwrap(), false, false, false, false, None, &[])
-            .unwrap()
-            .iter()
-            .any(|m| m.rel_path == "a.txt"));
-        assert!(!search_content("HELLO", root.to_str().unwrap(), false, true, false, false, None, &[])
-            .unwrap()
-            .iter()
-            .any(|m| m.rel_path == "a.txt"));
+        assert!(search_content(
+            "HELLO",
+            root.to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            None,
+            &[]
+        )
+        .unwrap()
+        .iter()
+        .any(|m| m.rel_path == "a.txt"));
+        assert!(!search_content(
+            "HELLO",
+            root.to_str().unwrap(),
+            false,
+            true,
+            false,
+            false,
+            None,
+            &[]
+        )
+        .unwrap()
+        .iter()
+        .any(|m| m.rel_path == "a.txt"));
 
         // include_hidden：命中 .hidden.txt
-        let hits = search_content("hidden", root.to_str().unwrap(), false, false, true, false, None, &[]).unwrap();
-        assert!(hits.iter().any(|m| m.rel_path == ".hidden.txt"), "应包含隐藏文件");
+        let hits = search_content(
+            "hidden",
+            root.to_str().unwrap(),
+            false,
+            false,
+            true,
+            false,
+            None,
+            &[],
+        )
+        .unwrap();
+        assert!(
+            hits.iter().any(|m| m.rel_path == ".hidden.txt"),
+            "应包含隐藏文件"
+        );
 
         // use_regex：正则 hel+o 命中 hello；字面量模式下 hel+o 无命中
-        assert!(search_content(r"hel+o", root.to_str().unwrap(), false, false, false, true, None, &[])
-            .unwrap()
-            .iter()
-            .any(|m| m.rel_path == "a.txt"));
-        assert!(search_content(r"hel+o", root.to_str().unwrap(), false, false, false, false, None, &[])
-            .unwrap()
-            .is_empty());
+        assert!(search_content(
+            r"hel+o",
+            root.to_str().unwrap(),
+            false,
+            false,
+            false,
+            true,
+            None,
+            &[]
+        )
+        .unwrap()
+        .iter()
+        .any(|m| m.rel_path == "a.txt"));
+        assert!(search_content(
+            r"hel+o",
+            root.to_str().unwrap(),
+            false,
+            false,
+            false,
+            false,
+            None,
+            &[]
+        )
+        .unwrap()
+        .is_empty());
         // 正则语法错误返回 Err（UI 显示错误提示）
-        assert!(search_content("(unclosed", root.to_str().unwrap(), false, false, false, true, None, &[]).is_err());
+        assert!(search_content(
+            "(unclosed",
+            root.to_str().unwrap(),
+            false,
+            false,
+            false,
+            true,
+            None,
+            &[]
+        )
+        .is_err());
 
         std::fs::remove_dir_all(&root).ok();
     }
@@ -430,11 +517,12 @@ mod tests {
         std::fs::write(deep.join("c.txt"), "hello\n").unwrap();
         let dir = root.to_str().unwrap();
         let paths = |d: Option<usize>| -> Vec<String> {
-            let mut v: Vec<String> = search_content("hello", dir, true, false, false, false, d, &[])
-                .unwrap()
-                .into_iter()
-                .map(|m| m.rel_path)
-                .collect();
+            let mut v: Vec<String> =
+                search_content("hello", dir, true, false, false, false, d, &[])
+                    .unwrap()
+                    .into_iter()
+                    .map(|m| m.rel_path)
+                    .collect();
             v.sort();
             v
         };
@@ -458,10 +546,26 @@ mod tests {
             le.extend_from_slice(&u.to_le_bytes());
         }
         std::fs::write(root.join("utf16le.txt"), &le).unwrap();
-        std::fs::write(root.join("bom.txt"), [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat()).unwrap();
-        std::fs::write(root.join("big5.txt"), encoding_rs::BIG5.encode("繁體測試 hello\n").0).unwrap();
-        std::fs::write(root.join("latin1.txt"), encoding_rs::WINDOWS_1252.encode("café hello\n").0).unwrap();
-        std::fs::write(root.join("doc.pdf"), b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n1 0 obj hello\n\xFF\xFF\n").unwrap();
+        std::fs::write(
+            root.join("bom.txt"),
+            [b"\xEF\xBB\xBF".as_slice(), text.as_bytes()].concat(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("big5.txt"),
+            encoding_rs::BIG5.encode("繁體測試 hello\n").0,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("latin1.txt"),
+            encoding_rs::WINDOWS_1252.encode("café hello\n").0,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("doc.pdf"),
+            b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n1 0 obj hello\n\xFF\xFF\n",
+        )
+        .unwrap();
 
         let dir = root.to_str().unwrap();
         let hits = |q: &str, re: bool| -> Vec<(String, usize)> {
@@ -474,13 +578,24 @@ mod tests {
             v
         };
         let at = |name: &str, n: usize| (name.to_string(), n);
-        assert_eq!(hits("中文", false), vec![at("bom.txt", 2), at("gbk.txt", 2), at("utf16le.txt", 2)]);
+        assert_eq!(
+            hits("中文", false),
+            vec![at("bom.txt", 2), at("gbk.txt", 2), at("utf16le.txt", 2)]
+        );
         assert_eq!(
             hits("hello", false),
-            vec![at("big5.txt", 1), at("bom.txt", 1), at("gbk.txt", 1), at("utf16le.txt", 1)]
+            vec![
+                at("big5.txt", 1),
+                at("bom.txt", 1),
+                at("gbk.txt", 1),
+                at("utf16le.txt", 1)
+            ]
         );
         // UTF-8 BOM 已去除：行首锚定命中第 1 行
-        assert_eq!(hits("^第一行", true), vec![at("bom.txt", 1), at("gbk.txt", 1), at("utf16le.txt", 1)]);
+        assert_eq!(
+            hits("^第一行", true),
+            vec![at("bom.txt", 1), at("gbk.txt", 1), at("utf16le.txt", 1)]
+        );
         assert!(hits("繁體", false).is_empty());
 
         std::fs::remove_dir_all(&root).ok();
@@ -509,11 +624,12 @@ mod tests {
         let dir = root.to_str().unwrap();
         let paths = |excl: &[&str]| -> Vec<String> {
             let pats: Vec<String> = excl.iter().map(|s| s.to_string()).collect();
-            let mut v: Vec<String> = search_content("hello", dir, true, false, false, false, None, &pats)
-                .unwrap()
-                .into_iter()
-                .map(|m| m.rel_path)
-                .collect();
+            let mut v: Vec<String> =
+                search_content("hello", dir, true, false, false, false, None, &pats)
+                    .unwrap()
+                    .into_iter()
+                    .map(|m| m.rel_path)
+                    .collect();
             v.sort();
             v
         };
@@ -527,28 +643,67 @@ mod tests {
         // 无 `/` 的目录名 → 任意层级同名剪枝
         assert_eq!(
             paths(&["dist"]),
-            vec!["a.txt", "b.log", "keep/logs/run.log", "node_modules/pkg/dep.js", "sub/Node_Modules/x.js"]
+            vec![
+                "a.txt",
+                "b.log",
+                "keep/logs/run.log",
+                "node_modules/pkg/dep.js",
+                "sub/Node_Modules/x.js"
+            ]
         );
         // 扩展名模式：*.log 排除所有层级
-        assert_eq!(paths(&["*.log"]), vec!["a.txt", "dist/out.js", "node_modules/pkg/dep.js", "sub/Node_Modules/x.js"]);
+        assert_eq!(
+            paths(&["*.log"]),
+            vec![
+                "a.txt",
+                "dist/out.js",
+                "node_modules/pkg/dep.js",
+                "sub/Node_Modules/x.js"
+            ]
+        );
         // `keep/**` 本体兜底：整棵 keep 剪掉
         assert_eq!(
             paths(&["keep/**"]),
-            vec!["a.txt", "b.log", "dist/out.js", "node_modules/pkg/dep.js", "sub/Node_Modules/x.js"]
+            vec![
+                "a.txt",
+                "b.log",
+                "dist/out.js",
+                "node_modules/pkg/dep.js",
+                "sub/Node_Modules/x.js"
+            ]
         );
         // 相对根的精确路径
         assert_eq!(
             paths(&["dist/out.js"]),
-            vec!["a.txt", "b.log", "keep/logs/run.log", "node_modules/pkg/dep.js", "sub/Node_Modules/x.js"]
+            vec![
+                "a.txt",
+                "b.log",
+                "keep/logs/run.log",
+                "node_modules/pkg/dep.js",
+                "sub/Node_Modules/x.js"
+            ]
         );
         // 逗号 + 换行混排、空段；`node_modules/**` 带 `/` 属根相对语义，深层 Node_Modules 不受影响
-        assert_eq!(paths(&["node_modules/**, dist/**\n *.log ,"]), vec!["a.txt", "sub/Node_Modules/x.js"]);
+        assert_eq!(
+            paths(&["node_modules/**, dist/**\n *.log ,"]),
+            vec!["a.txt", "sub/Node_Modules/x.js"]
+        );
         // 大小写敏感时 Node_Modules 不被 node_modules 命中
         let pats: Vec<String> = vec!["**/node_modules/**".into()];
         let hits = search_content("hello", dir, true, true, false, false, None, &pats).unwrap();
         assert!(hits.iter().any(|m| m.rel_path == "sub/Node_Modules/x.js"));
         // 非递归也生效（当前层文件按相对路径匹配）
-        let hits = search_content("hello", dir, false, false, false, false, None, &["*.log".to_string()]).unwrap();
+        let hits = search_content(
+            "hello",
+            dir,
+            false,
+            false,
+            false,
+            false,
+            None,
+            &["*.log".to_string()],
+        )
+        .unwrap();
         assert!(hits.iter().all(|m| m.rel_path != "b.log"));
 
         std::fs::remove_dir_all(&root).ok();

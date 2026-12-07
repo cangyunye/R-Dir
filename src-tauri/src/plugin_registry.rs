@@ -110,9 +110,7 @@ fn check_entry(config_dir: &std::path::Path, entry: &RegistryEntry) -> PluginUpd
 
     // 本地安装态：当前仅 nfs 通道有安装形态
     if entry.kind == "nfs" && entry.id == "nfs" {
-        let dir = config_dir
-            .join("plugins")
-            .join(crate::nfs_plugin::DIR_NAME);
+        let dir = config_dir.join("plugins").join(crate::nfs_plugin::DIR_NAME);
         if let Some(info) = crate::nfs_plugin::installed_info_in(&dir) {
             st.installed = true;
             st.current = Some(info.version.clone());
@@ -121,15 +119,19 @@ fn check_entry(config_dir: &std::path::Path, entry: &RegistryEntry) -> PluginUpd
 
     // 远端最新版本：repo releases/latest → 平台 manifest
     let target = crate::nfs_plugin::current_target();
-    let api = format!("https://api.github.com/repos/{}/releases/latest", entry.repo);
+    let api = format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        entry.repo
+    );
     let agent = crate::nfs_plugin::http_agent();
-    let release: serde_json::Value = match crate::nfs_plugin::http_get_json(&agent, &api, "最新版本信息") {
-        Ok(v) => v,
-        Err(e) => {
-            st.note = Some(format!("检查失败：{e}"));
-            return st;
-        }
-    };
+    let release: serde_json::Value =
+        match crate::nfs_plugin::http_get_json(&agent, &api, "最新版本信息") {
+            Ok(v) => v,
+            Err(e) => {
+                st.note = Some(format!("检查失败：{e}"));
+                return st;
+            }
+        };
     let manifest_asset = format!("rdir-{id}-manifest-{target}.json", id = entry.id);
     let assets = release.get("assets").and_then(|v| v.as_array());
     let manifest_url = assets.and_then(|a| {
@@ -171,17 +173,16 @@ fn check_entry(config_dir: &std::path::Path, entry: &RegistryEntry) -> PluginUpd
 /// 逐条串行（条目少；未认证 releases/latest 限流 60 次/小时，不做并发轰炸）。
 pub fn check_updates_in(config_dir: &std::path::Path) -> Result<Vec<PluginUpdateStatus>, String> {
     let entries = fetch_registry_blocking();
-    Ok(entries
-        .iter()
-        .map(|e| check_entry(config_dir, e))
-        .collect())
+    Ok(entries.iter().map(|e| check_entry(config_dir, e)).collect())
 }
 
 // ==================== Tauri 命令 ====================
 
 /// 插件更新检查（设置 → 插件「检查更新」）
 #[tauri::command]
-pub async fn plugins_check_updates(app: tauri::AppHandle) -> Result<Vec<PluginUpdateStatus>, String> {
+pub async fn plugins_check_updates(
+    app: tauri::AppHandle,
+) -> Result<Vec<PluginUpdateStatus>, String> {
     let config_dir = crate::paths::config_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || check_updates_in(&config_dir))
         .await
@@ -221,7 +222,10 @@ mod tests {
 
     #[test]
     fn registry_rejects_unknown_shape() {
-        assert!(serde_json::from_str::<RegistryFile>(r#"`"`).is_err());
-        assert!(serde_json::from_str::<RegistryFile>(r#"[]"#).is_err());
+        assert!(serde_json::from_str::<RegistryFile>(
+            r#"`"`).is_err());
+        assert!(serde_json::from_str::<RegistryFile>(r#"[]"#
+        )
+        .is_err());
     }
 }

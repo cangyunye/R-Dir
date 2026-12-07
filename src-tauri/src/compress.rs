@@ -6,8 +6,8 @@
 //! - 同名冲突自动改名（name (2).zip）
 //! - 进度：仅起止两次事件（系统命令不回传按文件粒度的进度）
 
-use std::path::{Path, PathBuf};
 use crate::progress::{emit, TransferProgress};
+use std::path::{Path, PathBuf};
 
 /// 同名冲突自动改名：name.zip → name (2).zip → name (3).zip …
 /// （v0.32 起解压落点复用同一规则）
@@ -45,7 +45,12 @@ pub async fn compress_items(
     format: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        compress_items_blocking(&crate::events::EventSink::from(app), paths, target_dir, format)
+        compress_items_blocking(
+            &crate::events::EventSink::from(app),
+            paths,
+            target_dir,
+            format,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -61,7 +66,9 @@ pub(crate) fn compress_items_blocking(
         return Err("没有可压缩的条目".into());
     }
     if !matches!(format.as_str(), "zip" | "tar" | "tgz") {
-        return Err(format!("不支持的压缩格式：{format}（支持 zip / tar / tgz）"));
+        return Err(format!(
+            "不支持的压缩格式：{format}（支持 zip / tar / tgz）"
+        ));
     }
     let dir = Path::new(&target_dir);
     if !dir.is_dir() {
@@ -79,7 +86,11 @@ pub(crate) fn compress_items_blocking(
             .filter(|s| !s.is_empty() && s != "/" && s != "\\")
             .unwrap_or_else(|| "archive".into())
     };
-    let ext = if format == "tgz" { "tar.gz" } else { format.as_str() };
+    let ext = if format == "tgz" {
+        "tar.gz"
+    } else {
+        format.as_str()
+    };
     let out = unique_dest(&dir.join(format!("{base}.{ext}")));
     let label = out
         .file_name()
@@ -119,7 +130,12 @@ fn no_window(cmd: &mut std::process::Command) {
 
 /// 调系统命令压缩：以目标目录为工作目录、条目用相对路径（v0.22.0 归档相对化）
 #[cfg(target_os = "windows")]
-fn compress_with_system(paths: &[String], out: &Path, format: &str, cwd: &Path) -> Result<(), String> {
+fn compress_with_system(
+    paths: &[String],
+    out: &Path,
+    format: &str,
+    cwd: &Path,
+) -> Result<(), String> {
     use std::process::Command;
     let out_str = out.to_string_lossy().to_string();
     let items: Vec<String> = paths.iter().map(|p| relativize(p, cwd)).collect();
@@ -168,7 +184,12 @@ fn compress_with_system(paths: &[String], out: &Path, format: &str, cwd: &Path) 
 }
 
 #[cfg(not(target_os = "windows"))]
-fn compress_with_system(paths: &[String], out: &Path, format: &str, cwd: &Path) -> Result<(), String> {
+fn compress_with_system(
+    paths: &[String],
+    out: &Path,
+    format: &str,
+    cwd: &Path,
+) -> Result<(), String> {
     use std::process::Command;
     let out_str = out.to_string_lossy().to_string();
     let items: Vec<String> = paths.iter().map(|p| relativize(p, cwd)).collect();
@@ -182,7 +203,9 @@ fn compress_with_system(paths: &[String], out: &Path, format: &str, cwd: &Path) 
             {
                 if items.len() == 1 && !Path::new(cwd).join(&items[0]).is_dir() {
                     let mut cmd = Command::new("ditto");
-                    cmd.arg("-c").arg("-k").arg("--sequesterRsrc")
+                    cmd.arg("-c")
+                        .arg("-k")
+                        .arg("--sequesterRsrc")
                         .arg(&items[0])
                         .arg(&out_str)
                         .current_dir(cwd);
@@ -262,10 +285,16 @@ mod tests {
     #[test]
     fn relativize_strips_target_dir_keeps_outside() {
         let dir = setup("rel");
-        assert_eq!(relativize(&dir.join("a.txt").to_string_lossy(), &dir), "a.txt");
+        assert_eq!(
+            relativize(&dir.join("a.txt").to_string_lossy(), &dir),
+            "a.txt"
+        );
         assert_eq!(relativize(&dir.join("sub").to_string_lossy(), &dir), "sub");
         let outside = std::env::temp_dir().join("elsewhere.txt");
-        assert_eq!(relativize(&outside.to_string_lossy(), &dir), outside.to_string_lossy());
+        assert_eq!(
+            relativize(&outside.to_string_lossy(), &dir),
+            outside.to_string_lossy()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -274,7 +303,11 @@ mod tests {
     fn system_compress_produces_nonempty_archive() {
         let dir = setup("sys");
         let src = dir.join("a.txt").to_string_lossy().to_string();
-        for (name, format) in [("out.zip", "zip"), ("out.tar", "tar"), ("out.tar.gz", "tgz")] {
+        for (name, format) in [
+            ("out.zip", "zip"),
+            ("out.tar", "tar"),
+            ("out.tar.gz", "tgz"),
+        ] {
             let out = dir.join(name);
             compress_with_system(std::slice::from_ref(&src), &out, format, &dir)
                 .unwrap_or_else(|e| panic!("{name} 压缩失败：{e}"));
@@ -304,11 +337,15 @@ mod tests {
         let list = Command::new("tar").arg("-tf").arg(&out).output().unwrap();
         let stdout = String::from_utf8_lossy(&list.stdout).into_owned();
         assert!(
-            stdout.lines().any(|l| l == "SUPPORT.md" || l == "SUPPORT.md/"),
+            stdout
+                .lines()
+                .any(|l| l == "SUPPORT.md" || l == "SUPPORT.md/"),
             "单文件 zip 根部应为 SUPPORT.md：{stdout}"
         );
         assert!(
-            !stdout.lines().any(|l| l.starts_with("ziproot/") || l.starts_with("._")),
+            !stdout
+                .lines()
+                .any(|l| l.starts_with("ziproot/") || l.starts_with("._")),
             "单文件 zip 不应包含父目录包装：{stdout}"
         );
 
@@ -353,8 +390,14 @@ mod tests {
             !stdout.contains("rdir-compress-reltar") && !stdout.starts_with('/'),
             "tar 条目不应包含绝对层级：{stdout}"
         );
-        assert!(stdout.lines().any(|l| l == "a.txt"), "缺少相对条目 a.txt：{stdout}");
-        assert!(stdout.lines().any(|l| l.starts_with("sub")), "缺少相对条目 sub：{stdout}");
+        assert!(
+            stdout.lines().any(|l| l == "a.txt"),
+            "缺少相对条目 a.txt：{stdout}"
+        );
+        assert!(
+            stdout.lines().any(|l| l.starts_with("sub")),
+            "缺少相对条目 sub：{stdout}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -245,9 +245,9 @@ fn scan_dir(dir: &std::path::Path, out: &mut Vec<ExecEntry>, seen: &mut HashSet<
         }
         #[cfg(windows)]
         let is_file = match e.file_type() {
-            Ok(ft) if ft.is_symlink() => {
-                std::fs::metadata(e.path()).map(|m| m.is_file()).unwrap_or(false)
-            }
+            Ok(ft) if ft.is_symlink() => std::fs::metadata(e.path())
+                .map(|m| m.is_file())
+                .unwrap_or(false),
             Ok(ft) => ft.is_file(),
             Err(_) => false,
         } && pathext_match_list(&name, &exts);
@@ -588,11 +588,7 @@ mod tests {
             items: Vec::new(),
             sentinels: Vec::new(),
         };
-        std::fs::write(
-            file.as_ref().unwrap(),
-            serde_json::to_string(&bad).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(file.as_ref().unwrap(), serde_json::to_string(&bad).unwrap()).unwrap();
         let mut rejected = ExecCache::default();
         assert!(!load_index(&mut rejected, &file), "签名不匹配应拒绝");
         assert!(rejected.items.is_empty());

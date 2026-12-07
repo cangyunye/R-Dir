@@ -267,7 +267,11 @@ mod tests {
         assert_eq!(sanitize_host("example.com"), "example.com");
         assert_eq!(sanitize_host("192.168.1.10"), "192.168.1.10");
         assert_eq!(sanitize_host("my-host_01"), "my-host_01");
-        assert_eq!(sanitize_host("服务器.内网"), "服务器.内网", "Unicode 字母数字保留");
+        assert_eq!(
+            sanitize_host("服务器.内网"),
+            "服务器.内网",
+            "Unicode 字母数字保留"
+        );
         assert_eq!(sanitize_host("[::1]"), "___1_", "IPv6 方括号与冒号");
         assert_eq!(sanitize_host("fe80::1%eth0"), "fe80__1_eth0", "zone 的 %");
         assert_eq!(sanitize_host("host name"), "host_name");
@@ -288,7 +292,10 @@ mod tests {
     #[test]
     fn local_safe_name_preserves_common_names() {
         assert_eq!(local_safe_name("报告 (终).docx"), "报告 (终).docx");
-        assert_eq!(local_safe_name("a b [1] #2 @x + y.txt"), "a b [1] #2 @x + y.txt");
+        assert_eq!(
+            local_safe_name("a b [1] #2 @x + y.txt"),
+            "a b [1] #2 @x + y.txt"
+        );
         assert_eq!(local_safe_name("a/b"), "a_b");
         assert_eq!(local_safe_name("a\0b"), "a_b");
         for bad in ["", ".", ".."] {
@@ -299,7 +306,11 @@ mod tests {
             assert_eq!(local_safe_name("trail. "), "trail");
             assert_eq!(local_safe_name("CON.txt"), "_CON.txt");
         } else {
-            assert_eq!(local_safe_name("a:b?.txt"), "a:b?.txt", "Unix 上合法字符不改");
+            assert_eq!(
+                local_safe_name("a:b?.txt"),
+                "a:b?.txt",
+                "Unix 上合法字符不改"
+            );
             assert_eq!(local_safe_name("trail. "), "trail. ");
             assert_eq!(local_safe_name("CON.txt"), "CON.txt");
         }

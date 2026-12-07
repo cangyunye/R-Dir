@@ -2,13 +2,18 @@
 //! 此前 session/favorites/prefs/plugins/iconpos/cmd-index/openers 七处
 //! 各自复制了一份「写临时文件 + rename」样板（及三处 read+parse）。
 
-use std::path::Path;
 use serde::de::DeserializeOwned;
+use std::path::Path;
 
 /// 原子写文本文件：先写同目录临时文件（`with_extension("json.tmp")`），成功后
 /// rename 覆盖目标——写一半崩溃不会损坏旧数据。write_msg / rename_msg 为失败时
 /// 的用户可见文案前缀（各调用方沿用原文案，如「写入会话失败」/「保存会话失败」）。
-pub fn write_atomic(path: &Path, body: &str, write_msg: &str, rename_msg: &str) -> Result<(), String> {
+pub fn write_atomic(
+    path: &Path,
+    body: &str,
+    write_msg: &str,
+    rename_msg: &str,
+) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, body).map_err(|e| format!("{write_msg}：{e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{rename_msg}：{e}"))?;
@@ -16,12 +21,18 @@ pub fn write_atomic(path: &Path, body: &str, write_msg: &str, rename_msg: &str) 
 }
 
 /// 读取 JSON 文件；文件不存在返回 None。read_msg / parse_msg 为失败文案前缀。
-pub fn read_json<T: DeserializeOwned>(path: &Path, read_msg: &str, parse_msg: &str) -> Result<Option<T>, String> {
+pub fn read_json<T: DeserializeOwned>(
+    path: &Path,
+    read_msg: &str,
+    parse_msg: &str,
+) -> Result<Option<T>, String> {
     if !path.exists() {
         return Ok(None);
     }
     let raw = std::fs::read_to_string(path).map_err(|e| format!("{read_msg}：{e}"))?;
-    serde_json::from_str(&raw).map(Some).map_err(|e| format!("{parse_msg}：{e}"))
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|e| format!("{parse_msg}：{e}"))
 }
 
 #[cfg(test)]
@@ -46,11 +57,18 @@ mod tests {
         assert!(!path.with_extension("json.tmp").exists());
 
         // 错误文案透传
-        let err = write_atomic(&dir.join("no/such/dir/x.json"), "{}", "写入X失败", "保存X失败").unwrap_err();
+        let err = write_atomic(
+            &dir.join("no/such/dir/x.json"),
+            "{}",
+            "写入X失败",
+            "保存X失败",
+        )
+        .unwrap_err();
         assert!(err.starts_with("写入X失败"), "{err}");
 
         // 缺文件 → None
-        let none: Option<serde_json::Value> = read_json(&dir.join("missing.json"), "读失败", "解析失败").unwrap();
+        let none: Option<serde_json::Value> =
+            read_json(&dir.join("missing.json"), "读失败", "解析失败").unwrap();
         assert_eq!(none, None);
 
         let _ = std::fs::remove_dir_all(&dir);

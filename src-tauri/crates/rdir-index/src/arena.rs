@@ -33,7 +33,9 @@ pub struct PathArena {
 
 impl PathArena {
     pub fn with_capacity(cap: usize) -> Self {
-        Self { buf: Vec::with_capacity(cap) }
+        Self {
+            buf: Vec::with_capacity(cap),
+        }
     }
 
     /// 追加一个路径，返回 `(offset, len)`。

@@ -100,7 +100,10 @@ mod tests {
 
     #[test]
     fn mime_covers_vite_products() {
-        assert_eq!(mime_of("assets/index-abc.js"), "text/javascript; charset=utf-8");
+        assert_eq!(
+            mime_of("assets/index-abc.js"),
+            "text/javascript; charset=utf-8"
+        );
         assert_eq!(mime_of("index.html"), "text/html; charset=utf-8");
         assert_eq!(mime_of("logo.svg"), "image/svg+xml");
         assert_eq!(mime_of("font.woff2"), "font/woff2");

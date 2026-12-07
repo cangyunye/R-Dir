@@ -54,20 +54,48 @@ pub enum XferEvent {
 pub enum Op {
     /// 握手：返回插件版本与协议版本（host 启动时校验协议匹配）
     Ping,
-    ListDir { path: String },
-    StatPath { path: String },
+    ListDir {
+        path: String,
+    },
+    StatPath {
+        path: String,
+    },
     /// 下载单文件到临时目录（打开场景，无取消）；进度经 Bytes 事件上报
-    Download { path: String, temp_dir: String },
+    Download {
+        path: String,
+        temp_dir: String,
+    },
     /// 遍历远程树统计文件数/字节（下载分母）；可取消
-    DownloadPlan { path: String },
+    DownloadPlan {
+        path: String,
+    },
     /// 下载远程路径（文件或目录）到本地目录；overwrite=false 顶层同名自动加 " (n)"
-    DownloadTo { local_dir: String, path: String, overwrite: bool },
+    DownloadTo {
+        local_dir: String,
+        path: String,
+        overwrite: bool,
+    },
     /// 上传本地路径（文件或目录）到远程目录，返回远程完整 URL
-    UploadPath { local: String, remote_dir: String, name: String },
-    Mkdir { remote_dir: String, name: String },
-    CreateFile { remote_dir: String, name: String },
-    DeleteEntries { paths: Vec<String> },
-    RenameEntry { old_path: String, new_name: String },
+    UploadPath {
+        local: String,
+        remote_dir: String,
+        name: String,
+    },
+    Mkdir {
+        remote_dir: String,
+        name: String,
+    },
+    CreateFile {
+        remote_dir: String,
+        name: String,
+    },
+    DeleteEntries {
+        paths: Vec<String>,
+    },
+    RenameEntry {
+        old_path: String,
+        new_name: String,
+    },
 }
 
 /// host → 插件的取消请求（无响应帧；被取消的操作以 err=CANCELLED 收尾）

@@ -74,7 +74,10 @@ mod imp {
                     }
                 }
             }
-            Ok(ClipboardFiles { paths: out, cut: false })
+            Ok(ClipboardFiles {
+                paths: out,
+                cut: false,
+            })
         }
     }
 
@@ -103,7 +106,12 @@ mod imp {
             .write_clipboard(paths)
             .map_err(|e| format!("写入系统剪贴板失败：{e}"))?;
         // 剪切语义：写 DropEffect（DWORD，小端）。缺了它资源管理器会把剪切当复制。
-        let bytes = (if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY }).to_le_bytes();
+        let bytes = (if cut {
+            DROPEFFECT_MOVE
+        } else {
+            DROPEFFECT_COPY
+        })
+        .to_le_bytes();
         for name in DROP_EFFECT_FORMATS {
             if let Some(fmt) = clipboard_win::register_format(name) {
                 let _ = raw::set_without_clear(fmt.get(), &bytes);
@@ -188,7 +196,11 @@ mod tests {
         let p = f.to_string_lossy().to_string();
         write_file_list(std::slice::from_ref(&p), false).unwrap();
         let got = read_file_list().unwrap();
-        assert!(got.paths.contains(&p), "读回应包含 {p}，实际 {:?}", got.paths);
+        assert!(
+            got.paths.contains(&p),
+            "读回应包含 {p}，实际 {:?}",
+            got.paths
+        );
         assert!(!got.cut);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -68,13 +68,15 @@ pub async fn share_create(
     }
     let mgr = Arc::clone(&state.manager);
     let token = mgr.gen_token();
-    let id = format!("sh{:016x}", SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64);
-    let expires_at = expires_hours.map(|h| {
-        SystemTime::now() + Duration::from_secs(h as u64 * 3600)
-    });
+    let id = format!(
+        "sh{:016x}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64
+    );
+    let expires_at =
+        expires_hours.map(|h| SystemTime::now() + Duration::from_secs(h as u64 * 3600));
     // 先建会话骨架（server_task 占位，serve 后填充）
     let mut sess = ShareSession {
         id: id.clone(),
@@ -122,7 +124,6 @@ pub async fn share_create(
     })
 }
 
-
 /// 会话列表（含访问者日志）
 #[tauri::command]
 pub fn share_list(state: tauri::State<'_, ShareState>) -> Vec<ShareSessionView> {
@@ -130,7 +131,11 @@ pub fn share_list(state: tauri::State<'_, ShareState>) -> Vec<ShareSessionView> 
     let mut v: Vec<ShareSessionView> = sessions
         .iter()
         .map(|(id, s)| {
-            let root = s.roots.first().map(|r| r.path.display().to_string()).unwrap_or_default();
+            let root = s
+                .roots
+                .first()
+                .map(|r| r.path.display().to_string())
+                .unwrap_or_default();
             let conns = s.conns.lock().unwrap().clone();
             ShareSessionView {
                 id: id.clone(),
@@ -154,7 +159,11 @@ pub fn share_list(state: tauri::State<'_, ShareState>) -> Vec<ShareSessionView> 
 
 /// 停止分享
 #[tauri::command]
-pub fn share_stop(app: tauri::AppHandle, state: tauri::State<'_, ShareState>, id: String) -> Result<(), String> {
+pub fn share_stop(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ShareState>,
+    id: String,
+) -> Result<(), String> {
     let ok = state.manager.stop(&id);
     EventSink::from(app).emit("share://changed", &());
     if ok {
@@ -166,7 +175,11 @@ pub fn share_stop(app: tauri::AppHandle, state: tauri::State<'_, ShareState>, id
 
 /// 关闭窗口/标签时按根目录停止分享
 #[tauri::command]
-pub fn share_stop_by_dir(app: tauri::AppHandle, state: tauri::State<'_, ShareState>, dir: String) -> usize {
+pub fn share_stop_by_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ShareState>,
+    dir: String,
+) -> usize {
     let n = state.manager.stop_by_root(std::path::Path::new(&dir));
     if n > 0 {
         EventSink::from(app).emit("share://changed", &());
@@ -176,13 +189,7 @@ pub fn share_stop_by_dir(app: tauri::AppHandle, state: tauri::State<'_, ShareSta
 
 /// 清理所有分享（客户端退出前调用）
 pub fn shutdown_all(mgr: &ShareManager) {
-    let ids: Vec<String> = mgr
-        .sessions
-        .lock()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect();
+    let ids: Vec<String> = mgr.sessions.lock().unwrap().keys().cloned().collect();
     for id in ids {
         mgr.stop(&id);
     }

@@ -130,7 +130,9 @@ pub struct InProcess {
 #[cfg(feature = "nfs")]
 impl InProcess {
     pub fn new() -> Self {
-        Self { client: rdir_nfs::client::NfsClient::new() }
+        Self {
+            client: rdir_nfs::client::NfsClient::new(),
+        }
     }
 }
 
@@ -181,7 +183,9 @@ impl NfsBackend for InProcess {
         overwrite: bool,
         cb: XferCb<'_>,
     ) -> Result<String, String> {
-        self.client.download_to(&local_dir, &path, overwrite, cb).await
+        self.client
+            .download_to(&local_dir, &path, overwrite, cb)
+            .await
     }
 
     async fn upload_path(
@@ -191,7 +195,9 @@ impl NfsBackend for InProcess {
         name: String,
         cb: XferCb<'_>,
     ) -> Result<String, String> {
-        self.client.upload_path(&local, &remote_dir, &name, cb).await
+        self.client
+            .upload_path(&local, &remote_dir, &name, cb)
+            .await
     }
 
     async fn mkdir(&self, remote_dir: String, name: String) -> Result<String, String> {
@@ -358,7 +364,10 @@ mod sidecar {
                 {
                     let mut map = pending.lock().await;
                     for (_, tx) in map.drain() {
-                        let _ = tx.send(Frame::Err { id: 0, error: "NFS 插件进程已退出".into() });
+                        let _ = tx.send(Frame::Err {
+                            id: 0,
+                            error: "NFS 插件进程已退出".into(),
+                        });
                     }
                 }
                 *host.running.lock().await = None;
@@ -388,7 +397,10 @@ mod sidecar {
         async fn send_cancel(&self, id: u64) {
             let running = self.running.lock().await;
             let Some(r) = running.as_ref() else { return };
-            let line = match serde_json::to_string(&Cancel { op: CancelOp::Cancel, id }) {
+            let line = match serde_json::to_string(&Cancel {
+                op: CancelOp::Cancel,
+                id,
+            }) {
                 Ok(l) => l,
                 Err(_) => return,
             };
@@ -426,8 +438,8 @@ mod sidecar {
                     }
                 });
             }
-            let line = serde_json::to_string(&ReqLine { id, op: &op })
-                .map_err(|e| e.to_string())?;
+            let line =
+                serde_json::to_string(&ReqLine { id, op: &op }).map_err(|e| e.to_string())?;
             let write_ok = {
                 let mut stdin = running.stdin.lock().await;
                 stdin.write_all(line.as_bytes()).await.is_ok()
@@ -482,7 +494,10 @@ mod sidecar {
             let v = self
                 .0
                 .call(
-                    Op::Download { path, temp_dir: temp },
+                    Op::Download {
+                        path,
+                        temp_dir: temp,
+                    },
                     None,
                     |ev| {
                         if let XferEvent::Bytes { done, total } = ev {
@@ -517,7 +532,11 @@ mod sidecar {
             let v = self
                 .0
                 .call(
-                    Op::DownloadTo { local_dir, path, overwrite },
+                    Op::DownloadTo {
+                        local_dir,
+                        path,
+                        overwrite,
+                    },
                     None,
                     move |ev| cb(ev),
                 )
@@ -534,13 +553,25 @@ mod sidecar {
         ) -> Result<String, String> {
             let v = self
                 .0
-                .call(Op::UploadPath { local, remote_dir, name }, None, move |ev| cb(ev))
+                .call(
+                    Op::UploadPath {
+                        local,
+                        remote_dir,
+                        name,
+                    },
+                    None,
+                    move |ev| cb(ev),
+                )
                 .await?;
             value_to_string(v)
         }
 
         async fn mkdir(&self, remote_dir: String, name: String) -> Result<String, String> {
-            value_to_string(self.0.call(Op::Mkdir { remote_dir, name }, None, |_| true).await?)
+            value_to_string(
+                self.0
+                    .call(Op::Mkdir { remote_dir, name }, None, |_| true)
+                    .await?,
+            )
         }
 
         async fn create_file(&self, remote_dir: String, name: String) -> Result<String, String> {
@@ -552,7 +583,9 @@ mod sidecar {
         }
 
         async fn delete_entries(&self, paths: Vec<String>) -> Result<(), String> {
-            self.0.call(Op::DeleteEntries { paths }, None, |_| true).await?;
+            self.0
+                .call(Op::DeleteEntries { paths }, None, |_| true)
+                .await?;
             Ok(())
         }
 
@@ -640,7 +673,9 @@ pub struct NfsHandle {
 
 impl Default for NfsHandle {
     fn default() -> Self {
-        Self { backend: std::sync::OnceLock::new() }
+        Self {
+            backend: std::sync::OnceLock::new(),
+        }
     }
 }
 
@@ -710,7 +745,9 @@ impl NfsHandle {
         overwrite: bool,
         cb: XferCb<'_>,
     ) -> Result<String, String> {
-        self.get()?.download_to(local_dir, path, overwrite, cb).await
+        self.get()?
+            .download_to(local_dir, path, overwrite, cb)
+            .await
     }
 
     pub async fn upload_path(

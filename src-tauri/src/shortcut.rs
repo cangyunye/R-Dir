@@ -70,7 +70,10 @@ fn create_one(target: &Path, dir: &Path, _suffix: &str) -> Result<PathBuf, Strin
         .status()
         .map_err(|e| format!("SHORTCUT_FAILED|启动 powershell 失败:{e}"))?;
     if !status.success() {
-        return Err(format!("SHORTCUT_FAILED|创建快捷方式失败：{}", link.display()));
+        return Err(format!(
+            "SHORTCUT_FAILED|创建快捷方式失败：{}",
+            link.display()
+        ));
     }
     Ok(link)
 }
@@ -94,7 +97,11 @@ fn create_one(target: &Path, dir: &Path, suffix: &str) -> Result<PathBuf, String
 
 /// 为每个目标创建一个快捷方式：`to_desktop=true` 落桌面，否则落在目标同级目录。
 /// 仅本地路径（sftp/nfs/http 由命令层拦截）；返回实际创建的快捷方式路径列表。
-pub fn create_shortcuts(paths: &[String], to_desktop: bool, suffix: &str) -> Result<ShortcutOutcome, String> {
+pub fn create_shortcuts(
+    paths: &[String],
+    to_desktop: bool,
+    suffix: &str,
+) -> Result<ShortcutOutcome, String> {
     let desktop = if to_desktop {
         Some(
             dirs::desktop_dir()
@@ -171,14 +178,20 @@ mod tests {
         // 重名避让
         let out2 = create_shortcuts(&[file.to_string_lossy().into()], false, "链接").unwrap();
         assert_eq!(
-            PathBuf::from(&out2.created[0]).file_name().unwrap().to_string_lossy(),
+            PathBuf::from(&out2.created[0])
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
             "doc.txt链接 2"
         );
 
         // 目录目标 → 符号链接目录
         let out3 = create_shortcuts(&[sub.to_string_lossy().into()], false, "链接").unwrap();
         assert_eq!(
-            PathBuf::from(&out3.created[0]).file_name().unwrap().to_string_lossy(),
+            PathBuf::from(&out3.created[0])
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
             "sub链接"
         );
 

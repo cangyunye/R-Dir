@@ -30,10 +30,7 @@ mod imp {
 
     /// 三处动词键（`*` 是字面键名 = 所有文件类型）
     const VERB_KEYS: [(&str, &str); 3] = [
-        (
-            r"Software\Classes\Directory\shell\OpenWithRDir",
-            "%V",
-        ),
+        (r"Software\Classes\Directory\shell\OpenWithRDir", "%V"),
         (
             r"Software\Classes\Directory\Background\shell\OpenWithRDir",
             "%V",

@@ -91,7 +91,9 @@ impl WebEmitter {
 #[cfg(feature = "web")]
 impl Emitter for WebEmitter {
     fn emit_json(&self, event: &str, payload: serde_json::Value) {
-        let _ = self.0.send(serde_json::json!({ "event": event, "payload": payload }));
+        let _ = self
+            .0
+            .send(serde_json::json!({ "event": event, "payload": payload }));
     }
 }
 

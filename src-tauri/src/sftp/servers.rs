@@ -81,7 +81,10 @@ pub fn load_file(path: &PathBuf) -> ServersFile {
         return f;
     }
     if let Ok(servers) = serde_json::from_str::<Vec<ServerConfigFile>>(&text) {
-        return ServersFile { servers, ..Default::default() };
+        return ServersFile {
+            servers,
+            ..Default::default()
+        };
     }
     ServersFile::default()
 }
@@ -156,7 +159,10 @@ mod tests {
     use super::*;
 
     fn pw_cfg(password: &str, save: bool) -> AuthConfig {
-        AuthConfig::Password { password: password.into(), save_password: save }
+        AuthConfig::Password {
+            password: password.into(),
+            save_password: save,
+        }
     }
 
     #[test]
@@ -164,8 +170,14 @@ mod tests {
         let mut auth = pw_cfg("secret", true);
         seal_auth_secrets(&mut auth, None).unwrap();
         match auth {
-            AuthConfig::Password { password, save_password } => {
-                assert_eq!(password, "secret", "未设置主密钥：明文原样保留，不再报 NEED_MASTER_KEY");
+            AuthConfig::Password {
+                password,
+                save_password,
+            } => {
+                assert_eq!(
+                    password, "secret",
+                    "未设置主密钥：明文原样保留，不再报 NEED_MASTER_KEY"
+                );
                 assert!(save_password);
             }
             _ => panic!(),
@@ -262,7 +274,10 @@ mod tests {
         file.servers[0] = srv("a", pw_cfg(&enc, true));
         assert!(!has_plaintext_secrets(&file), "密文可导出");
         file.servers[0] = srv("a", pw_cfg("", false));
-        assert!(!has_plaintext_secrets(&file), "未勾选记住的空密码不算明文泄漏");
+        assert!(
+            !has_plaintext_secrets(&file),
+            "未勾选记住的空密码不算明文泄漏"
+        );
     }
 
     /// v0.31.1：导出遇到明文密码不再直接拒绝，而是要主密码就地加密——
@@ -278,7 +293,10 @@ mod tests {
         assert!(has_plaintext_secrets(&file), "拒绝时不动清单");
         // 首次给主密码：写入校验值 + 明文加密，返回 true 让调用方落盘
         assert!(seal_for_export(&mut file, Some(b"mk")).unwrap());
-        assert_eq!(file.master_key_check.as_deref(), Some(master_key_check(b"mk").as_str()));
+        assert_eq!(
+            file.master_key_check.as_deref(),
+            Some(master_key_check(b"mk").as_str())
+        );
         assert!(!has_plaintext_secrets(&file));
         assert!(has_ciphertext(&file));
         match &file.servers[0].auth {
@@ -290,7 +308,9 @@ mod tests {
         // 已全是密文：不传主密码也放行、不改动
         assert!(!seal_for_export(&mut file, None).unwrap());
         // 已全是密文但传了错误主密码：按校验值拦截（导出者得知道这把密码）
-        assert!(seal_for_export(&mut file, Some(b"wrong")).unwrap_err().contains("主密码不正确"));
+        assert!(seal_for_export(&mut file, Some(b"wrong"))
+            .unwrap_err()
+            .contains("主密码不正确"));
         assert!(!seal_for_export(&mut file, Some(b"mk")).unwrap());
     }
 
@@ -322,13 +342,19 @@ mod tests {
         assert!(err.contains("NEED_MASTER_KEY"));
         // 错误主密码：先过校验值拦截
         let err = import_merge(&mut local, &export, Some(b"wrong"), None).unwrap_err();
-        assert!(err.contains("主密码不正确"), "masterKeyCheck 必须先拦截错误密码");
+        assert!(
+            err.contains("主密码不正确"),
+            "masterKeyCheck 必须先拦截错误密码"
+        );
         // 正确主密码：解密导入，跳过数 0
         let out = import_merge(&mut local, &export, Some(b"mk"), None).unwrap();
         assert_eq!((out.imported, out.skipped), (1, 0));
         match &local.servers[0].auth {
             AuthConfig::Password { password, .. } => {
-                assert_eq!(password, "secret", "本机未设主密钥 → 明文落盘（与首存策略一致）");
+                assert_eq!(
+                    password, "secret",
+                    "本机未设主密钥 → 明文落盘（与首存策略一致）"
+                );
             }
             _ => panic!(),
         }
@@ -341,13 +367,20 @@ mod tests {
             version: 1,
             exported_at: String::new(),
             master_key_check: Some(master_key_check(b"export-mk")),
-            servers: vec![srv("a", pw_cfg(&enc, true)), srv("b", pw_cfg("plain-b", true))],
+            servers: vec![
+                srv("a", pw_cfg(&enc, true)),
+                srv("b", pw_cfg("plain-b", true)),
+            ],
         };
         let mut local = ServersFile::default();
         local.servers.push(srv("a", pw_cfg("local-keep", true)));
         // 本机主密钥已解锁：解密后回填加密；id 冲突的 a 跳过
         let out = import_merge(&mut local, &export, Some(b"export-mk"), Some(b"local-mk")).unwrap();
-        assert_eq!((out.imported, out.skipped), (1, 1), "同 id 跳过，不覆盖本机配置");
+        assert_eq!(
+            (out.imported, out.skipped),
+            (1, 1),
+            "同 id 跳过，不覆盖本机配置"
+        );
         assert_eq!(local.servers.len(), 2);
         match &local.servers[0].auth {
             AuthConfig::Password { password, .. } => {
@@ -376,7 +409,10 @@ mod tests {
         let text = serde_json::to_string(&export).unwrap();
         let parsed = parse_export(&text).unwrap();
         assert_eq!(parsed.servers.len(), 1);
-        assert_eq!(parsed.master_key_check.as_deref(), export.master_key_check.as_deref());
+        assert_eq!(
+            parsed.master_key_check.as_deref(),
+            export.master_key_check.as_deref()
+        );
         // 裸数组兼容（无校验值 → 导入时按逐条解密对账）
         let bare = serde_json::to_string(&export.servers).unwrap();
         let parsed = parse_export(&bare).unwrap();
@@ -394,17 +430,21 @@ mod tests {
 /// 未设置 → 保持明文原样存盘（不再返回 NEED_MASTER_KEY）。
 pub fn seal_auth_secrets(auth: &mut AuthConfig, master: Option<&[u8]>) -> Result<(), String> {
     match auth {
-        AuthConfig::Password { password, save_password } => {
-            if *save_password
-                && !password.is_empty()
-                && !password.starts_with(ENC_PREFIX)
-            {
+        AuthConfig::Password {
+            password,
+            save_password,
+        } => {
+            if *save_password && !password.is_empty() && !password.starts_with(ENC_PREFIX) {
                 if let Some(mk) = master {
                     *password = encrypt_password(mk, password)?;
                 }
             }
         }
-        AuthConfig::PublicKey { passphrase, save_passphrase, .. } => {
+        AuthConfig::PublicKey {
+            passphrase,
+            save_passphrase,
+            ..
+        } => {
             if *save_passphrase {
                 if let Some(p) = passphrase.as_deref() {
                     if !p.is_empty() && !p.starts_with(ENC_PREFIX) {
@@ -432,13 +472,20 @@ pub fn encrypt_all_plaintext(file: &mut ServersFile, master: &[u8]) -> Result<us
 fn encrypt_entry_plaintext(auth: &mut AuthConfig, master: &[u8]) -> Result<usize, String> {
     let mut n = 0;
     match auth {
-        AuthConfig::Password { password, save_password } => {
+        AuthConfig::Password {
+            password,
+            save_password,
+        } => {
             if *save_password && !password.is_empty() && !password.starts_with(ENC_PREFIX) {
                 *password = encrypt_password(master, password)?;
                 n += 1;
             }
         }
-        AuthConfig::PublicKey { passphrase, save_passphrase, .. } => {
+        AuthConfig::PublicKey {
+            passphrase,
+            save_passphrase,
+            ..
+        } => {
             if *save_passphrase {
                 if let Some(p) = passphrase.as_mut() {
                     if !p.is_empty() && !p.starts_with(ENC_PREFIX) {
@@ -492,9 +539,10 @@ fn entry_has_ciphertext(auth: &AuthConfig) -> bool {
 /// 明文进导出文件会随文件外流，必须先设主密钥加密）
 pub fn has_plaintext_secrets(file: &ServersFile) -> bool {
     file.servers.iter().any(|srv| match &srv.auth {
-        AuthConfig::Password { password, save_password } => {
-            *save_password && !password.is_empty() && !password.starts_with(ENC_PREFIX)
-        }
+        AuthConfig::Password {
+            password,
+            save_password,
+        } => *save_password && !password.is_empty() && !password.starts_with(ENC_PREFIX),
         AuthConfig::PublicKey {
             passphrase,
             save_passphrase,
@@ -575,12 +623,17 @@ fn decrypt_entry_secrets(auth: &mut AuthConfig, master: Option<&[u8]>) -> Result
                 *password = decrypt_password(mk, password)?;
             }
         }
-        AuthConfig::PublicKey { passphrase: Some(p), .. } => {
+        AuthConfig::PublicKey {
+            passphrase: Some(p),
+            ..
+        } => {
             if p.starts_with(ENC_PREFIX) {
                 *p = decrypt_password(mk, p)?;
             }
         }
-        AuthConfig::PublicKey { passphrase: None, .. } => {}
+        AuthConfig::PublicKey {
+            passphrase: None, ..
+        } => {}
     }
     Ok(())
 }

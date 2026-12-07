@@ -281,7 +281,9 @@ mod tests {
     #[test]
     fn parse_statvfs_available_ok() {
         let mut b = Buf::new();
-        for v in [4096u64, 4096, 1_000_000, 999_000, 500_000, 0, 0, 0, 0, 0, 255] {
+        for v in [
+            4096u64, 4096, 1_000_000, 999_000, 500_000, 0, 0, 0, 0, 0, 255,
+        ] {
             b.u64(v);
         }
         assert_eq!(parse_statvfs_available(&b.data), Some(500_000 * 4096));

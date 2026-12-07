@@ -114,7 +114,6 @@ impl ShareManager {
         format!("{:016x}{:08x}{:08x}", now, *seq, rnd)
     }
 
-
     /// 停止会话（abort 服务器任务 + 移除注册）
     pub fn stop(&self, id: &str) -> bool {
         let mut m = self.sessions.lock().unwrap();
@@ -203,7 +202,10 @@ mod tests {
     fn stop_removes_session_and_reports_miss() {
         let m = ShareManager::default();
         let root = std::env::temp_dir().join("rdir-share-stop");
-        m.sessions.lock().unwrap().insert("s1".into(), test_session("s1", "t1", &root));
+        m.sessions
+            .lock()
+            .unwrap()
+            .insert("s1".into(), test_session("s1", "t1", &root));
 
         assert!(m.stop("s1"), "存在的会话应返回 true");
         assert!(!m.stop("s1"), "已移除的会话再 stop 返回 false");
@@ -240,10 +242,7 @@ mod tests {
 
     #[test]
     fn perm_serializes_lowercase() {
-        assert_eq!(
-            serde_json::to_string(&SharePerm::Read).unwrap(),
-            "\"read\""
-        );
+        assert_eq!(serde_json::to_string(&SharePerm::Read).unwrap(), "\"read\"");
         assert_eq!(
             serde_json::to_string(&SharePerm::Write).unwrap(),
             "\"write\""

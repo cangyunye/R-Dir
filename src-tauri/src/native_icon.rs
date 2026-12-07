@@ -22,7 +22,12 @@ use std::path::PathBuf;
 const CACHE_TTL_DAYS: u64 = 7;
 
 /// 阻塞核心(供 web 桥复用):返回 PNG bytes 直接落缓存,产出 data URL。
-pub fn native_icon_get_in(dir: PathBuf, ext: &str, path: Option<&str>, size: u32) -> Option<String> {
+pub fn native_icon_get_in(
+    dir: PathBuf,
+    ext: &str,
+    path: Option<&str>,
+    size: u32,
+) -> Option<String> {
     // 尺寸只认两档:sm=32(列表行)、lg=256(画廊/预览头大图)
     let size = if size >= 128 { 256u32 } else { 32u32 };
     let ext = ext.trim_start_matches('.').to_lowercase();
@@ -63,9 +68,11 @@ pub async fn native_icon_get(
     size: u32,
 ) -> Result<Option<String>, String> {
     let dir = crate::paths::data_dir(&app)?.join("icons");
-    tauri::async_runtime::spawn_blocking(move || native_icon_get_in(dir, &ext, path.as_deref(), size))
-        .await
-        .map_err(|e| format!("图标任务失败: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        native_icon_get_in(dir, &ext, path.as_deref(), size)
+    })
+    .await
+    .map_err(|e| format!("图标任务失败: {e}"))
 }
 
 fn is_path_based(path: Option<&str>) -> bool {
@@ -73,7 +80,10 @@ fn is_path_based(path: Option<&str>) -> bool {
 }
 
 fn encode_data_url(png: &[u8]) -> String {
-    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    )
 }
 
 /// 缓存文件名:64 位哈希(key)。碰撞只导致图标串用(同尺寸下概率极低),无数据风险。
@@ -149,7 +159,9 @@ fn extract_png(_ext: &str, _path: Option<&str>, _want: u32) -> Option<Vec<u8>> {
 fn sysicon_index(ext: &str, path: Option<&str>) -> Option<i32> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES};
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
+    };
 
     // 扩展名图标:传 "*.ext" + USEFILEATTRIBUTES,文件无需真实存在;
     // 文件图标(exe/msi):传真实路径,Shell 直接读 PE 资源。
@@ -181,7 +193,10 @@ fn sysicon_index(ext: &str, path: Option<&str>) -> Option<i32> {
 /// 从指定尺寸档的系统图像列表取图标;want≥128 时做 jumbo 假放大检测(<96px 实宽
 /// 改取 EXTRALARGE 48px 的真内容)。
 #[cfg(windows)]
-unsafe fn icon_at_size(index: i32, want: u32) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+unsafe fn icon_at_size(
+    index: i32,
+    want: u32,
+) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
     use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
     use windows::Win32::UI::Shell::{SHGetImageList, SHIL_EXTRALARGE, SHIL_JUMBO};
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
@@ -204,15 +219,16 @@ unsafe fn icon_at_size(index: i32, want: u32) -> Option<windows::Win32::UI::Wind
 
 /// HICON 实际位图尺寸(经 GetIconInfo);仅 mask 的单色图标 mask 高含两倍。
 #[cfg(windows)]
-unsafe fn icon_bitmap_size(hicon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<(i32, i32)> {
+unsafe fn icon_bitmap_size(
+    hicon: windows::Win32::UI::WindowsAndMessaging::HICON,
+) -> Option<(i32, i32)> {
     use windows::Win32::Graphics::Gdi::DeleteObject;
     use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 
     let mut info = ICONINFO::default();
     unsafe { GetIconInfo(hicon, &mut info) }.ok()?;
-    let size = unsafe { bitmap_size(info.hbmColor) }.or_else(|| {
-        unsafe { bitmap_size(info.hbmMask) }.map(|(w, h)| (w, h / 2))
-    });
+    let size = unsafe { bitmap_size(info.hbmColor) }
+        .or_else(|| unsafe { bitmap_size(info.hbmMask) }.map(|(w, h)| (w, h / 2)));
     unsafe { DeleteObject(info.hbmMask.into()).ok() };
     if !info.hbmColor.is_invalid() {
         unsafe { DeleteObject(info.hbmColor.into()).ok() };
@@ -222,7 +238,10 @@ unsafe fn icon_bitmap_size(hicon: windows::Win32::UI::WindowsAndMessaging::HICON
 
 /// HICON → RGBA → PNG(want 只降不升:48px 源不放大到 256,免糊)。
 #[cfg(windows)]
-unsafe fn hicon_to_png(hicon: windows::Win32::UI::WindowsAndMessaging::HICON, want: u32) -> Option<Vec<u8>> {
+unsafe fn hicon_to_png(
+    hicon: windows::Win32::UI::WindowsAndMessaging::HICON,
+    want: u32,
+) -> Option<Vec<u8>> {
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
         DIB_RGB_COLORS, HDC,
@@ -355,7 +374,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn cache_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("rdir-nativeicon-cache-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rdir-nativeicon-cache-{}", std::process::id()));
         let key = "test|32";
         write_cache(&dir, key, b"fakepng");
         assert_eq!(read_cache(&dir, key), Some(b"fakepng".to_vec()));
@@ -370,4 +390,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
-
