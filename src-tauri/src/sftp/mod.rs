@@ -76,10 +76,15 @@ pub fn to_server_config(
     auth: &servers::AuthConfig,
 ) -> ServerConfig {
     let (auth_method, save_secret) = match auth {
-        servers::AuthConfig::Password { password, save_password } => {
-            (AuthMethod::Password(password.clone()), *save_password)
-        }
-        servers::AuthConfig::PublicKey { key_path, passphrase, save_passphrase } => (
+        servers::AuthConfig::Password {
+            password,
+            save_password,
+        } => (AuthMethod::Password(password.clone()), *save_password),
+        servers::AuthConfig::PublicKey {
+            key_path,
+            passphrase,
+            save_passphrase,
+        } => (
             AuthMethod::PublicKey {
                 key_path: key_path.clone(),
                 passphrase: passphrase.clone(),
@@ -109,10 +114,7 @@ pub async fn connect_session(
 }
 
 /// 获取会话（未连接则报错）
-pub async fn get_session(
-    pool: &SessionPool,
-    key: &str,
-) -> Result<Arc<Mutex<SftpSession>>, String> {
+pub async fn get_session(pool: &SessionPool, key: &str) -> Result<Arc<Mutex<SftpSession>>, String> {
     pool.get(key)
         .ok_or_else(|| "未连接到该服务器，请在地址栏输入 sftp://user@host 进行连接".to_string())
 }
@@ -211,11 +213,12 @@ pub async fn download(
     }
     let mut g = sess.lock().await;
     // 单文件打开场景无取消：字节回调恒放行
-    let _bytes = g.download(&remote, &dest, &mut |done, total| {
-        cb(done, total);
-        true
-    })
-    .await?;
+    let _bytes = g
+        .download(&remote, &dest, &mut |done, total| {
+            cb(done, total);
+            true
+        })
+        .await?;
     Ok(dest.to_string_lossy().to_string())
 }
 
@@ -419,7 +422,8 @@ pub enum NameMode {
 
 /// 下载远程路径（文件或目录）到指定本地目录（粘贴/拖拽 远程→本地）。
 /// overwrite=false：顶层同名自动加 " (n)" 后缀（粘贴的既有行为）；
-/// overwrite=true：直接覆盖同名文件/并入同名目录（拖拽经用户覆盖确认后使用，v0.22.0）。
+/// overwrite=true：直接覆盖同名文件/并入同名目录（粘贴冲突裁决或拖拽经用户覆盖
+/// 确认后使用，v0.22.0；粘贴流程先经冲突弹窗裁决）。
 /// 目录递归：本地逐级 create_dir_all、远程逐级 list_dir；空目录也会在本地创建。
 /// 返回本地落点路径。
 pub async fn download_to(
@@ -429,15 +433,7 @@ pub async fn download_to(
     overwrite: bool,
     cb: XferCb<'_>,
 ) -> Result<String, String> {
-    download_to_named(
-        pool,
-        local_dir,
-        path,
-        overwrite,
-        NameMode::Sanitized,
-        cb,
-    )
-    .await
+    download_to_named(pool, local_dir, path, overwrite, NameMode::Sanitized, cb).await
 }
 
 /// [`download_to`] 的文件名策略版（v0.44.0 SFTP↔SFTP 中转用 Preserve 模式）
@@ -445,6 +441,25 @@ pub async fn download_to_named(
     pool: &SessionPool,
     local_dir: &str,
     path: &str,
+    overwrite: bool,
+    mode: NameMode,
+    cb: XferCb<'_>,
+) -> Result<String, String> {
+    download_to_as(pool, local_dir, path, None, overwrite, mode, cb).await
+}
+
+/// [`download_to_named`] 的显式落点名版：粘贴冲突裁决「改名」时由用户输入新名。
+/// 显式名按本地文件系统安全规则归一（保留空格/中文等合法字符），且不再自动
+/// 追加 " (n)" 后缀——撞名直接报 EXISTS 错误（前端已在传输前判重）。
+/// overwrite=true 时同时处理顶层与递归下钻的类型冲突（远程文件 vs 本地目录、
+/// 远程目录 vs 本地文件），先移除本地目标再落盘，避免 File::create /
+/// create_dir_all 在类型不符时失败。
+#[allow(clippy::too_many_arguments)]
+pub async fn download_to_as(
+    pool: &SessionPool,
+    local_dir: &str,
+    path: &str,
+    name_override: Option<&str>,
     overwrite: bool,
     mode: NameMode,
     cb: XferCb<'_>,
@@ -457,23 +472,38 @@ pub async fn download_to_named(
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "download".into());
-    let top = match mode {
-        NameMode::Sanitized => sanitize_name(&name),
-        NameMode::Preserve => crate::remote_temp::local_safe_name(&name),
+    let top = match name_override {
+        Some(custom) => crate::remote_temp::local_safe_name(custom),
+        None => match mode {
+            NameMode::Sanitized => sanitize_name(&name),
+            NameMode::Preserve => crate::remote_temp::local_safe_name(&name),
+        },
     };
     let mut dest = PathBuf::from(local_dir).join(&top);
-    // 顶层同名冲突：追加 " (1)"、" (2)"…（overwrite 时直接覆盖/并入）
-    let mut n = 1;
-    while dest.exists() && !overwrite {
-        dest = PathBuf::from(local_dir).join(format!("{} ({})", top, n));
-        n += 1;
+    // 顶层同名冲突：显式名撞名直接报错；自动名追加 " (1)"、" (2)"…（overwrite
+    // 时直接覆盖/并入）
+    if dest.exists() && !overwrite {
+        if name_override.is_some() {
+            return Err(format!("EXISTS|改名目标已存在：{top}"));
+        }
+        let mut n = 1;
+        while dest.exists() {
+            dest = PathBuf::from(local_dir).join(format!("{} ({})", top, n));
+            n += 1;
+        }
     }
     let mut g = sess.lock().await;
     let a = g.stat(&remote).await?;
     if a.is_dir {
+        if overwrite && dest.exists() && !dest.is_dir() {
+            remove_local_entry(&dest)?;
+        }
         std::fs::create_dir_all(&dest).map_err(|e| format!("创建本地目录失败：{e}"))?;
-        download_dir_boxed(&mut g, &remote, &dest, mode, cb).await?;
+        download_dir_boxed(&mut g, &remote, &dest, mode, overwrite, cb).await?;
     } else {
+        if overwrite && dest.is_dir() {
+            remove_local_entry(&dest)?;
+        }
         if !cb(XferEvent::Start(name)) {
             return Err(crate::ERR_CANCELLED.into());
         }
@@ -486,6 +516,20 @@ pub async fn download_to_named(
     Ok(dest.to_string_lossy().to_string())
 }
 
+/// 覆盖落盘前移除本地目标（文件/目录/符号链接）：符号链接只移除链接本身，
+/// 不递归删除其指向的内容。
+fn remove_local_entry(path: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("读取本地目标失败（{}）：{e}", path.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("覆盖本地文件失败（{}）：{e}", path.display()))
+    } else {
+        std::fs::remove_dir_all(path)
+            .map_err(|e| format!("覆盖本地目录失败（{}）：{e}", path.display()))
+    }
+}
+
 /// 递归下载远程目录到已存在的本地目录（dest 必须已由调用方建好）。
 /// 名称按 mode：Sanitized=保守清洗（粘贴/拖拽既有行为）；Preserve=仅替换本地
 /// 非法字符（中转场景，上传回程保持源文件名——远端名含 Windows 保留字符时，
@@ -495,6 +539,7 @@ fn download_dir_boxed<'a>(
     remote: &'a str,
     dest: &'a Path,
     mode: NameMode,
+    overwrite: bool,
     cb: XferCb<'a>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
     Box::pin(async move {
@@ -507,10 +552,19 @@ fn download_dir_boxed<'a>(
             let dest_child = dest.join(&safe);
             let remote_child = join_remote(remote, &name);
             if attrs.is_dir {
+                // 类型冲突（远程目录 vs 本地文件）：顶层目录「覆盖」裁决后才允许移除
+                if overwrite && dest_child.exists() && !dest_child.is_dir() {
+                    remove_local_entry(&dest_child)?;
+                }
                 std::fs::create_dir_all(&dest_child)
                     .map_err(|e| format!("创建本地目录失败：{e}"))?;
-                download_dir_boxed(g, &remote_child, &dest_child, mode, &mut *cb).await?;
+                download_dir_boxed(g, &remote_child, &dest_child, mode, overwrite, &mut *cb)
+                    .await?;
             } else {
+                // 类型冲突（远程文件 vs 本地目录）：同上，先移除目录再写文件
+                if overwrite && dest_child.is_dir() {
+                    remove_local_entry(&dest_child)?;
+                }
                 if !cb(XferEvent::Start(name)) {
                     return Err(crate::ERR_CANCELLED.into());
                 }
@@ -541,7 +595,11 @@ pub async fn mkdir(pool: &SessionPool, remote_dir: &str, name: &str) -> Result<S
 }
 
 /// 远程新建空文件。撞名产出 EXISTS 码（同 mkdir）
-pub async fn create_file(pool: &SessionPool, remote_dir: &str, name: &str) -> Result<String, String> {
+pub async fn create_file(
+    pool: &SessionPool,
+    remote_dir: &str,
+    name: &str,
+) -> Result<String, String> {
     let (authority, rdir) = parse_sftp_path(remote_dir)?;
     let remote = join_remote(&rdir, name);
     let (user, host, port) = parse_authority(&authority)?;
@@ -575,7 +633,11 @@ pub async fn delete_entries(pool: &SessionPool, paths: &[String]) -> Result<(), 
 }
 
 /// 远程重命名/移动
-pub async fn rename_entry(pool: &SessionPool, old_path: &str, new_name: &str) -> Result<String, String> {
+pub async fn rename_entry(
+    pool: &SessionPool,
+    old_path: &str,
+    new_name: &str,
+) -> Result<String, String> {
     let (authority, old_remote) = parse_sftp_path(old_path)?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
@@ -595,7 +657,12 @@ pub async fn rename_entry(pool: &SessionPool, old_path: &str, new_name: &str) ->
 /// 替换，不存在 = 纯移动；不支持该扩展的服务器在 session 层内部回退
 /// 「删目标 + 普通 rename」。不经临时目录中转（中转见 sftp_relay_staged）。
 /// 源与目标必须同服务器（pool_key 归一比较，端口缺省与显式 22 视为同一台）。
-pub async fn move_entry(pool: &SessionPool, src: &str, dest_dir: &str, name: &str) -> Result<String, String> {
+pub async fn move_entry(
+    pool: &SessionPool,
+    src: &str,
+    dest_dir: &str,
+    name: &str,
+) -> Result<String, String> {
     let (src_authority, src_remote) = parse_sftp_path(src)?;
     let (src_user, src_host, src_port) = parse_authority(&src_authority)?;
     let src_key = pool_key(&src_user, &src_host, src_port);
@@ -644,16 +711,11 @@ pub async fn scan_conflicts(
     let dest_key = pool_key(&du, &dh, dp);
     // 目标目录列表取一次：全部顶层条目的同名判定 / 类型 / 建议名判重共用
     let entries = remote_list(pool, &dest_key, &dest_dir).await?;
-    let taken: std::collections::HashSet<String> =
-        entries.iter().map(|(n, _)| n.clone()).collect();
+    let taken: std::collections::HashSet<String> = entries.iter().map(|(n, _)| n.clone()).collect();
     let mut out = Vec::new();
     for p in paths {
         let name = src_base_name(p)?;
-        let Some(dest_is_dir) = entries
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, d)| *d)
-        else {
+        let Some(dest_is_dir) = entries.iter().find(|(n, _)| *n == name).map(|(_, d)| *d) else {
             continue; // 目标无同名 → 无冲突
         };
         let s_is_dir = src_is_dir(pool, p).await;
@@ -697,6 +759,119 @@ pub async fn scan_conflicts(
         }
     }
     Ok(out)
+}
+
+/// 扫描「远程 → 本地」粘贴前的同名冲突（源为 sftp:// URL，目标为本地目录）。
+/// 语义对齐 [`scan_conflicts`]，仅方向相反：顶层文件/类型冲突逐条返回；顶层
+/// 同名目录报一条目录行（「覆盖」= 递归合并）并下钻找内部冲突。本地落盘名按
+/// [`sanitize_name`] 归一（与 [`download_to`] 的 Sanitized 模式一致），冲突的
+/// dest 字段为本地完整路径，供前端经同一 ConflictDialog 裁决。
+pub async fn scan_download_conflicts(
+    pool: &tokio::sync::Mutex<SessionPool>,
+    paths: &[String],
+    dest: &str,
+) -> Result<Vec<crate::ops::Conflict>, String> {
+    let dest_dir = PathBuf::from(dest);
+    if !dest_dir.is_dir() {
+        return Err(format!("目标不是目录：{}", dest_dir.display()));
+    }
+    let entries = local_list(&dest_dir)?;
+    let taken: std::collections::HashSet<String> = entries.iter().map(|(n, _)| n.clone()).collect();
+    let mut out = Vec::new();
+    for p in paths {
+        let name = src_base_name(p)?;
+        let top = sanitize_name(&name);
+        let Some(dest_is_dir) = entries.iter().find(|(n, _)| *n == top).map(|(_, d)| *d) else {
+            continue; // 本地无同名 → 无冲突
+        };
+        let s_is_dir = src_is_dir(pool, p).await;
+        let dst = dest_dir.join(&top);
+        if s_is_dir && dest_is_dir {
+            push_download_conflict(&mut out, p, &top, &dst, true, true, &taken);
+            scan_download_pair(pool, p, &dst, &mut out, 1).await?;
+        } else {
+            push_download_conflict(&mut out, p, &top, &dst, s_is_dir, dest_is_dir, &taken);
+        }
+    }
+    Ok(out)
+}
+
+/// [`scan_download_conflicts`] 的同名目录下钻递归：源侧列远程子项，目标侧列
+/// 本地子目录；同名且两侧都是目录继续下钻，其余同名组合报冲突。本地列目录
+/// 失败按无子项容错（与远程扫描一致，子树冲突漏报不阻塞粘贴）。
+fn scan_download_pair<'a>(
+    pool: &'a tokio::sync::Mutex<SessionPool>,
+    src_dir: &'a str,
+    local_dir: &'a Path,
+    out: &'a mut Vec<crate::ops::Conflict>,
+    depth: usize,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(async move {
+        if depth > SCAN_MAX_DEPTH {
+            return Ok(());
+        }
+        let Ok(entries) = local_list(local_dir) else {
+            return Ok(());
+        };
+        let taken: std::collections::HashSet<String> =
+            entries.iter().map(|(n, _)| n.clone()).collect();
+        for (child_name, child_path, child_is_dir) in src_children(pool, src_dir).await {
+            let safe = sanitize_name(&child_name);
+            let Some(dest_child_is_dir) = entries.iter().find(|(n, _)| *n == safe).map(|(_, d)| *d)
+            else {
+                continue; // 本地无同名子项 → 无冲突
+            };
+            let child_dst = local_dir.join(&safe);
+            if child_is_dir && dest_child_is_dir {
+                scan_download_pair(pool, &child_path, &child_dst, out, depth + 1).await?;
+            } else {
+                push_download_conflict(
+                    out,
+                    &child_path,
+                    &safe,
+                    &child_dst,
+                    child_is_dir,
+                    dest_child_is_dir,
+                    &taken,
+                );
+            }
+        }
+        Ok(())
+    })
+}
+
+/// 生成本地下载冲突记录（dest 拼本地完整路径；建议名以目标目录已知名判重）
+#[allow(clippy::too_many_arguments)]
+fn push_download_conflict(
+    out: &mut Vec<crate::ops::Conflict>,
+    src: &str,
+    name: &str,
+    dest_path: &Path,
+    src_is_dir: bool,
+    dest_is_dir: bool,
+    taken: &std::collections::HashSet<String>,
+) {
+    out.push(crate::ops::Conflict {
+        src: src.to_string(),
+        dest: dest_path.to_string_lossy().to_string(),
+        src_kind: if src_is_dir { "dir" } else { "file" }.into(),
+        dest_kind: if dest_is_dir { "dir" } else { "file" }.into(),
+        suggest: suggest_remote_name(name, taken),
+    });
+}
+
+/// 本地目录列表 → (名字, 是否目录)。元数据跟随符号链接（与 src_is_dir 同口径，
+/// 指向目录的链接按可合并目录处理）。
+fn local_list(dir: &Path) -> Result<Vec<(String, bool)>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("读取本地目录失败：{e}"))?;
+    Ok(rd
+        .flatten()
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let is_dir = e.metadata().map(|m| m.is_dir()).unwrap_or(false);
+            (name, is_dir)
+        })
+        .collect())
 }
 
 /// [`scan_conflicts`] 的同名目录下钻递归（Box::pin，模式同 [`upload_dir_boxed`]）。
@@ -813,7 +988,10 @@ async fn src_is_dir(pool: &tokio::sync::Mutex<SessionPool>, src: &str) -> bool {
 
 /// 列源目录子项 → (名字, 完整子路径, 是否目录)。本地路径走 fs，sftp URL 走对应
 /// 会话；列失败返回空（对齐本地 `scan_into` 的容错——子树冲突漏报不阻塞粘贴）。
-async fn src_children(pool: &tokio::sync::Mutex<SessionPool>, src: &str) -> Vec<(String, String, bool)> {
+async fn src_children(
+    pool: &tokio::sync::Mutex<SessionPool>,
+    src: &str,
+) -> Vec<(String, String, bool)> {
     if src.starts_with("sftp://") {
         let Ok((authority, remote)) = parse_sftp_path(src) else {
             return Vec::new();
@@ -872,7 +1050,8 @@ fn src_base_name(src: &str) -> Result<String, String> {
 }
 
 /// 目标已存在时生成 `name_1.ext` 式默认改名——契约对齐本地 `ops::suggest_name`
-/// （`name_1.ext` 风格），但远程无文件系统可探测，判重改为查目标目录已知名集合。
+/// （`name_1.ext` 风格），判重基于调用方提供的目标目录已知名集合（远程扫描与
+/// 「远程 → 本地」下载扫描共用）。
 fn suggest_remote_name(name: &str, taken: &std::collections::HashSet<String>) -> String {
     let (stem, ext) = crate::ops::split_ext(name);
     for i in 1..10000u32 {
@@ -934,7 +1113,13 @@ fn session_home(pool: &SessionPool, key: &str) -> String {
     match pool.get(key) {
         Some(s) => s
             .try_lock()
-            .map(|g| if g.home.is_empty() { "/".to_string() } else { g.home.clone() })
+            .map(|g| {
+                if g.home.is_empty() {
+                    "/".to_string()
+                } else {
+                    g.home.clone()
+                }
+            })
             .unwrap_or_else(|_| "/".to_string()),
         None => "/".to_string(),
     }
@@ -952,10 +1137,18 @@ pub fn default_remote_for(cfg: &servers::ServerConfigFile, pool: &SessionPool) -
 pub fn to_view(cfg: &servers::ServerConfigFile, pool: &SessionPool) -> ServerView {
     let key = pool_key(&cfg.user, &cfg.host, cfg.port);
     let (auth, has_secret) = match &cfg.auth {
-        servers::AuthConfig::Password { password, save_password } => {
-            ("password".to_string(), *save_password && !password.is_empty())
-        }
-        servers::AuthConfig::PublicKey { passphrase, save_passphrase, .. } => (
+        servers::AuthConfig::Password {
+            password,
+            save_password,
+        } => (
+            "password".to_string(),
+            *save_password && !password.is_empty(),
+        ),
+        servers::AuthConfig::PublicKey {
+            passphrase,
+            save_passphrase,
+            ..
+        } => (
             "key".to_string(),
             *save_passphrase && passphrase.as_deref().unwrap_or("").is_empty() == false,
         ),
@@ -1016,7 +1209,7 @@ mod tests {
         std::fs::write(root.join("top.txt"), "12345").unwrap(); // 5B
         std::fs::write(root.join("sub/b.bin"), [0u8; 10]).unwrap(); // 10B
         std::fs::write(root.join("sub/deep/c.txt"), "xyz").unwrap(); // 3B
-        // 空目录不计数
+                                                                     // 空目录不计数
         std::fs::create_dir_all(root.join("empty")).unwrap();
         let plan = upload_plan(root.to_str().unwrap()).unwrap();
         assert_eq!(plan.files, 3);
@@ -1032,7 +1225,10 @@ mod tests {
     /// v0.44.0 临时目录按服务器分类用：从 sftp:// 路径取主机名（端口/用户/远程路径不影响）
     #[test]
     fn host_of_extracts_host() {
-        assert_eq!(host_of("sftp://root@10.0.0.5:2222/var/log").unwrap(), "10.0.0.5");
+        assert_eq!(
+            host_of("sftp://root@10.0.0.5:2222/var/log").unwrap(),
+            "10.0.0.5"
+        );
         assert_eq!(host_of("sftp://me@example.com/").unwrap(), "example.com");
         assert_eq!(host_of("sftp://me@example.com").unwrap(), "example.com");
         assert!(host_of("/local/path").is_err());
@@ -1084,7 +1280,16 @@ mod tests {
     /// 探测本机 sshd + 免密公钥是否可用（CI / 无 sshd 环境返回 false 跳过用例）
     fn localhost_sshd_available() -> bool {
         std::process::Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=3", "-o", "StrictHostKeyChecking=no", "localhost", "true"])
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=3",
+                "-o",
+                "StrictHostKeyChecking=no",
+                "localhost",
+                "true",
+            ])
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
@@ -1102,7 +1307,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1147,7 +1355,9 @@ mod tests {
                 size as f64 / 1024.0 / 1024.0 / elapsed
             );
             let mut back = Vec::new();
-            g.download(&remote, &dir.join("back.bin"), |_, _| true).await.expect("回读成功");
+            g.download(&remote, &dir.join("back.bin"), |_, _| true)
+                .await
+                .expect("回读成功");
             back = std::fs::read(dir.join("back.bin")).unwrap();
             assert_eq!(back.len(), size, "回读长度一致");
             assert!(back == data, "回读内容一致");
@@ -1163,7 +1373,9 @@ mod tests {
             let remote3 = format!("/tmp/rdir-sftp-it-{}-over.bin", std::process::id());
             let small = dir.join("small.bin");
             std::fs::write(&small, b"PRECIOUS").unwrap();
-            g.upload(&small, &remote3, |_, _| true).await.expect("首写成功");
+            g.upload(&small, &remote3, |_, _| true)
+                .await
+                .expect("首写成功");
             // 取消覆盖上传：目标原内容必须完好（旧实现 OPEN 即截断 → 变 0 字节）
             let r = g.upload(&local, &remote3, |_done, _total| false).await;
             assert!(r.is_err(), "取消应报错");
@@ -1176,7 +1388,9 @@ mod tests {
                 "取消覆盖上传不得毁目标原内容"
             );
             // 成功覆盖：内容替换为新内容 + 无 .part 残留
-            g.upload(&local, &remote3, |_, _| true).await.expect("覆盖上传成功");
+            g.upload(&local, &remote3, |_, _| true)
+                .await
+                .expect("覆盖上传成功");
             g.download(&remote3, &dir.join("over-back2.bin"), |_, _| true)
                 .await
                 .expect("覆盖后可读");
@@ -1187,7 +1401,9 @@ mod tests {
             );
             let entries = g.list_dir("/tmp").await.expect("list /tmp");
             assert!(
-                !entries.iter().any(|(n, _)| n.contains(".rdir-") && n.ends_with(".part")),
+                !entries
+                    .iter()
+                    .any(|(n, _)| n.contains(".rdir-") && n.ends_with(".part")),
                 "覆盖上传成功后不得残留 .part 暂存文件"
             );
 
@@ -1214,7 +1430,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1244,7 +1463,8 @@ mod tests {
             // 300KB 源文件 = 2 个整 chunk + 1 个短 chunk；伪随机可复现
             let size = 300 * 1024usize;
             let data: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
-            let local = std::env::temp_dir().join(format!("rdir-relay-stream-src-{}", std::process::id()));
+            let local =
+                std::env::temp_dir().join(format!("rdir-relay-stream-src-{}", std::process::id()));
             std::fs::write(&local, &data).unwrap();
             s1.upload(&local, &src, |_, _| true).await.expect("备源");
 
@@ -1257,19 +1477,38 @@ mod tests {
                 let r = {
                     let g = s1.clone();
                     let src = src.clone();
-                    async move { g.lock().await.download_pipe(&src, size as u64, tx, |_, _| true).await }
+                    async move {
+                        g.lock()
+                            .await
+                            .download_pipe(&src, size as u64, tx, |_, _| true)
+                            .await
+                    }
                 };
                 let w = {
                     let g = s2.clone();
                     let partial = partial.clone();
-                    async move { g.lock().await.upload_pipe(&partial, size as u64, rx, |_, _| true).await }
+                    async move {
+                        g.lock()
+                            .await
+                            .upload_pipe(&partial, size as u64, rx, |_, _| true)
+                            .await
+                    }
                 };
                 let (delivered, acked) = tokio::join!(r, w);
                 assert_eq!(delivered.unwrap(), size as u64, "A 端交付字节数");
                 assert_eq!(acked.unwrap(), size as u64, "B 端确认字节数");
-                s2.lock().await.rename_over(&partial, &final_path).await.expect("覆盖改名落地");
-                let back = std::env::temp_dir().join(format!("rdir-relay-stream-back-{}", std::process::id()));
-                s2.lock().await.download(&final_path, &back, |_, _| true).await.expect("回读");
+                s2.lock()
+                    .await
+                    .rename_over(&partial, &final_path)
+                    .await
+                    .expect("覆盖改名落地");
+                let back = std::env::temp_dir()
+                    .join(format!("rdir-relay-stream-back-{}", std::process::id()));
+                s2.lock()
+                    .await
+                    .download(&final_path, &back, |_, _| true)
+                    .await
+                    .expect("回读");
                 assert_eq!(std::fs::read(&back).unwrap(), data, "流式中转内容一致");
                 let _ = std::fs::remove_file(&back);
             }
@@ -1281,17 +1520,31 @@ mod tests {
                 let r = {
                     let g = s1.clone();
                     let src = src.clone();
-                    async move { g.lock().await.download_pipe(&src, size as u64, tx, |_, _| true).await }
+                    async move {
+                        g.lock()
+                            .await
+                            .download_pipe(&src, size as u64, tx, |_, _| true)
+                            .await
+                    }
                 };
                 let w = {
                     let g = s2.clone();
                     let partial = partial.clone();
-                    async move { g.lock().await.upload_pipe(&partial, size as u64, rx, |_, _| true).await }
+                    async move {
+                        g.lock()
+                            .await
+                            .upload_pipe(&partial, size as u64, rx, |_, _| true)
+                            .await
+                    }
                 };
                 let (delivered, acked) = tokio::join!(r, w);
                 assert_eq!(delivered.unwrap(), size as u64);
                 assert_eq!(acked.unwrap(), size as u64);
-                s2.lock().await.rename_over(&partial, &final_path).await.expect("二次覆盖改名");
+                s2.lock()
+                    .await
+                    .rename_over(&partial, &final_path)
+                    .await
+                    .expect("二次覆盖改名");
                 assert!(
                     s2.lock().await.stat(&partial).await.is_err(),
                     "暂存名应已消失"
@@ -1318,7 +1571,12 @@ mod tests {
                 let w = {
                     let g = s2.clone();
                     let partial = partial.clone();
-                    async move { g.lock().await.upload_pipe(&partial, size as u64, rx, |_, _| true).await }
+                    async move {
+                        g.lock()
+                            .await
+                            .upload_pipe(&partial, size as u64, rx, |_, _| true)
+                            .await
+                    }
                 };
                 let (r, _w) = tokio::join!(r, w);
                 let err = r.expect_err("取消应报错");
@@ -1357,7 +1615,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1383,12 +1644,20 @@ mod tests {
             std::fs::create_dir_all(&local_src).unwrap();
             std::fs::write(local_src.join("top"), [7u8; 4096]).unwrap();
             std::fs::write(local_src.join("nested"), "nested").unwrap();
-            g.upload(&local_src.join("top"), &format!("{src_dir}/报告 (终).bin"), |_, _| true)
-                .await
-                .expect("备源文件");
-            g.upload(&local_src.join("nested"), &format!("{sub_dir}/n.txt"), |_, _| true)
-                .await
-                .expect("备源文件");
+            g.upload(
+                &local_src.join("top"),
+                &format!("{src_dir}/报告 (终).bin"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &local_src.join("nested"),
+                &format!("{sub_dir}/n.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
             let mut pool = pool::SessionPool::default();
@@ -1413,8 +1682,14 @@ mod tests {
             .expect("下载段成功");
             let staged = stage.join("src dir");
             assert_eq!(std::path::PathBuf::from(&downloaded), staged);
-            assert_eq!(std::fs::read(staged.join("报告 (终).bin")).unwrap(), vec![7u8; 4096]);
-            assert_eq!(std::fs::read(staged.join("sub dir").join("n.txt")).unwrap(), b"nested");
+            assert_eq!(
+                std::fs::read(staged.join("报告 (终).bin")).unwrap(),
+                vec![7u8; 4096]
+            );
+            assert_eq!(
+                std::fs::read(staged.join("sub dir").join("n.txt")).unwrap(),
+                b"nested"
+            );
 
             // 上传段：传回同机另一目录（同一会话先下后上，不死锁）
             let uploaded = upload_path(
@@ -1441,7 +1716,11 @@ mod tests {
                 "目标端文件名与源一致"
             );
             assert_eq!(
-                names(g.list_dir(&format!("{dest_dir}/src dir/sub dir")).await.unwrap()),
+                names(
+                    g.list_dir(&format!("{dest_dir}/src dir/sub dir"))
+                        .await
+                        .unwrap()
+                ),
                 vec!["n.txt".to_string()]
             );
 
@@ -1490,7 +1769,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1519,9 +1801,13 @@ mod tests {
                 .await
                 .expect("备源文件");
             std::fs::write(local_src.join("n"), "nested").unwrap();
-            g.upload(&local_src.join("n"), &format!("{tree_sub}/n.txt"), |_, _| true)
-                .await
-                .expect("备源文件");
+            g.upload(
+                &local_src.join("n"),
+                &format!("{tree_sub}/n.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
             let mut pool = pool::SessionPool::default();
@@ -1541,7 +1827,10 @@ mod tests {
             {
                 let sess = get_session(&pool, &key).await.unwrap();
                 let mut g = sess.lock().await;
-                assert!(g.stat(&format!("{dir_a}/m.txt")).await.is_err(), "旧路径已不存在");
+                assert!(
+                    g.stat(&format!("{dir_a}/m.txt")).await.is_err(),
+                    "旧路径已不存在"
+                );
                 assert_eq!(g.stat(&format!("{dir_b}/m.txt")).await.unwrap().size, 1024);
             }
 
@@ -1584,7 +1873,10 @@ mod tests {
             {
                 let sess = get_session(&pool, &key).await.unwrap();
                 let mut g = sess.lock().await;
-                assert!(g.stat(&format!("{dir_a}/tree")).await.is_err(), "旧根已不存在");
+                assert!(
+                    g.stat(&format!("{dir_a}/tree")).await.is_err(),
+                    "旧根已不存在"
+                );
                 let names: Vec<String> = g
                     .list_dir(&format!("{dir_b}/tree/sub"))
                     .await
@@ -1639,15 +1931,9 @@ mod tests {
         assert_eq!(src_base_name("/tmp/x/name.ext").unwrap(), "name.ext");
         let taken: std::collections::HashSet<String> = ["f_1.txt".to_string()].into();
         assert_eq!(suggest_remote_name("f.txt", &taken), "f_2.txt");
-        assert_eq!(
-            suggest_remote_name("f.txt", &Default::default()),
-            "f_1.txt"
-        );
+        assert_eq!(suggest_remote_name("f.txt", &Default::default()), "f_1.txt");
         // 无扩展名（目录）与点开头文件（.bashrc）
-        assert_eq!(
-            suggest_remote_name("tree", &Default::default()),
-            "tree_1"
-        );
+        assert_eq!(suggest_remote_name("tree", &Default::default()), "tree_1");
         assert_eq!(
             suggest_remote_name(".bashrc", &Default::default()),
             ".bashrc_1"
@@ -1668,7 +1954,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1707,24 +1996,48 @@ mod tests {
                 std::fs::write(&tmp, bytes).unwrap();
                 tmp
             };
-            g.upload(&seed_local("f", b"remote-src"), &format!("{dir_a}/f.txt"), |_, _| true)
-                .await
-                .expect("备源文件");
-            g.upload(&seed_local("same", b"xx"), &format!("{dir_a}/same.txt"), |_, _| true)
-                .await
-                .expect("备源文件");
-            g.upload(&seed_local("n", b"nested"), &format!("{dir_a}/tree/sub/n.txt"), |_, _| true)
-                .await
-                .expect("备源文件");
-            g.upload(&seed_local("clash", b"d"), &format!("{dir_b}/typeclash"), |_, _| true)
-                .await
-                .expect("备目标文件");
-            g.upload(&seed_local("f2", b"dest"), &format!("{dir_b}/f.txt"), |_, _| true)
-                .await
-                .expect("备目标文件");
-            g.upload(&seed_local("n2", b"dest-n"), &format!("{dir_b}/tree/sub/n.txt"), |_, _| true)
-                .await
-                .expect("备目标文件");
+            g.upload(
+                &seed_local("f", b"remote-src"),
+                &format!("{dir_a}/f.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed_local("same", b"xx"),
+                &format!("{dir_a}/same.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed_local("n", b"nested"),
+                &format!("{dir_a}/tree/sub/n.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed_local("clash", b"d"),
+                &format!("{dir_b}/typeclash"),
+                |_, _| true,
+            )
+            .await
+            .expect("备目标文件");
+            g.upload(
+                &seed_local("f2", b"dest"),
+                &format!("{dir_b}/f.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备目标文件");
+            g.upload(
+                &seed_local("n2", b"dest-n"),
+                &format!("{dir_b}/tree/sub/n.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备目标文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
             let mut pool = pool::SessionPool::default();
@@ -1740,7 +2053,10 @@ mod tests {
                     format!("sftp://{authority}{dir_a}/tree"),
                     format!("sftp://{authority}{dir_a}/typeclash"),
                     local_src.join("f.txt").to_string_lossy().to_string(),
-                    local_src.join("localonly.txt").to_string_lossy().to_string(),
+                    local_src
+                        .join("localonly.txt")
+                        .to_string_lossy()
+                        .to_string(),
                 ],
                 &format!("sftp://{authority}{dir_b}"),
             )
@@ -1789,7 +2105,9 @@ mod tests {
             assert_eq!(tc.suggest, "typeclash_1");
             // 本地源文件冲突也在列（目录行 1 + 下钻行 1 + 顶层文件行 2 + 类型行 1，共 5 条）
             assert_eq!(conflicts.len(), 5, "应恰好 5 条冲突: {conflicts:?}");
-            assert!(conflicts.iter().any(|c| c.src == local_src.join("f.txt").to_string_lossy()));
+            assert!(conflicts
+                .iter()
+                .any(|c| c.src == local_src.join("f.txt").to_string_lossy()));
 
             // 清理远端与本地
             let guard = pool.lock().await;
@@ -1820,6 +2138,209 @@ mod tests {
             let _ = std::fs::remove_dir_all(&local_src);
         });
     }
+    /// 「远程 → 本地」同名冲突扫描 + 改名/类型覆盖落盘（本机 sshd；不可用时跳过）：
+    /// 文件 vs 文件、目录合并下钻、类型冲突、无同名跳过、名称清洗后撞名；随后用
+    /// download_to_as 验证「改名」落点与「覆盖」类型冲突（文件 ↔ 目录）替换。
+    #[test]
+    fn sftp_scan_download_conflicts_roundtrip() {
+        if !localhost_sshd_available() {
+            eprintln!("[skip] 本机 sshd 不可用，跳过下载冲突扫描集成用例");
+            return;
+        }
+        let user = std::env::var("USER").unwrap_or_else(|_| "root".into());
+        let cfg = session::ServerConfig {
+            name: "it".into(),
+            host: "127.0.0.1".into(),
+            port: 22,
+            user: user.clone(),
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
+            root: None,
+            save_secret: false,
+        };
+        let rt = tokio::runtime::Runtime::new().expect("async runtime");
+        rt.block_on(async {
+            let mut g = match session::SftpSession::connect(&cfg).await {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("[skip] SFTP 连接失败（{e}），跳过集成用例");
+                    return;
+                }
+            };
+            let tag = std::process::id();
+            let base = format!("/tmp/rdir-dl-scan-it-{tag}");
+            let src = format!("{base}/src");
+            let tree_sub = format!("{src}/tree/sub");
+            let typeclash = format!("{src}/typeclash");
+            for d in [&base, &src, &format!("{src}/tree"), &tree_sub, &typeclash] {
+                g.mkdir(d).await.expect("建远端目录");
+            }
+            let local_src = std::env::temp_dir().join(format!("rdir-dl-scan-it-src-{tag}"));
+            let dest_dir = std::env::temp_dir().join(format!("rdir-dl-scan-it-dest-{tag}"));
+            let _ = std::fs::remove_dir_all(&local_src);
+            let _ = std::fs::remove_dir_all(&dest_dir);
+            std::fs::create_dir_all(&local_src).unwrap();
+            std::fs::create_dir_all(dest_dir.join("tree/sub")).unwrap();
+            let seed = |name: &str, bytes: &[u8]| {
+                let tmp = local_src.join(format!("seed-{name}"));
+                std::fs::write(&tmp, bytes).unwrap();
+                tmp
+            };
+            g.upload(&seed("f", b"remote-f"), &format!("{src}/f.txt"), |_, _| {
+                true
+            })
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed("same", b"same"),
+                &format!("{src}/same.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed("n", b"remote-n"),
+                &format!("{tree_sub}/n.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed("c", b"remote-c"),
+                &format!("{typeclash}/child.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+            g.upload(
+                &seed("space", b"remote-space"),
+                &format!("{src}/a b.txt"),
+                |_, _| true,
+            )
+            .await
+            .expect("备源文件");
+
+            // 本地目标：f.txt（文件）/ tree/sub/n.txt（文件）/ typeclash（文件）/
+            // a_b.txt（远程 "a b.txt" 清洗后的同名）；same.txt 不存在。
+            std::fs::write(dest_dir.join("f.txt"), "local-f").unwrap();
+            std::fs::write(dest_dir.join("tree/sub/n.txt"), "local-n").unwrap();
+            std::fs::write(dest_dir.join("typeclash"), "local-file").unwrap();
+            std::fs::write(dest_dir.join("a_b.txt"), "local-space").unwrap();
+
+            let key = pool_key(&user, "127.0.0.1", 22);
+            let mut pool = pool::SessionPool::default();
+            pool.put(&key, g);
+            let authority = format!("{user}@127.0.0.1");
+            let pool = tokio::sync::Mutex::new(pool);
+            let dest_str = dest_dir.to_string_lossy().to_string();
+
+            let conflicts = scan_download_conflicts(
+                &pool,
+                &[
+                    format!("sftp://{authority}{src}/f.txt"),
+                    format!("sftp://{authority}{src}/same.txt"),
+                    format!("sftp://{authority}{src}/tree"),
+                    format!("sftp://{authority}{src}/typeclash"),
+                    format!("sftp://{authority}{src}/a b.txt"),
+                ],
+                &dest_str,
+            )
+            .await
+            .expect("扫描成功");
+
+            let find = |src_suffix: &str| {
+                conflicts
+                    .iter()
+                    .find(|c| c.src.ends_with(src_suffix))
+                    .unwrap_or_else(|| panic!("缺冲突条目 {src_suffix}: {conflicts:?}"))
+            };
+            let f = find("/src/f.txt");
+            assert_eq!(f.dest, dest_dir.join("f.txt").to_string_lossy());
+            assert_eq!(f.src_kind, "file");
+            assert_eq!(f.dest_kind, "file");
+            assert_eq!(f.suggest, "f_1.txt");
+            assert!(
+                !conflicts.iter().any(|c| c.src.ends_with("same.txt")),
+                "本地无同名不应报冲突: {conflicts:?}"
+            );
+            let tree = find("/src/tree");
+            assert_eq!(tree.dest, dest_dir.join("tree").to_string_lossy());
+            assert_eq!(tree.src_kind, "dir");
+            assert_eq!(tree.dest_kind, "dir");
+            assert_eq!(tree.suggest, "tree_1");
+            let n = find("tree/sub/n.txt");
+            assert_eq!(n.dest, dest_dir.join("tree/sub/n.txt").to_string_lossy());
+            assert_eq!(n.suggest, "n_1.txt");
+            let tc = find("/src/typeclash");
+            assert_eq!(tc.src_kind, "dir");
+            assert_eq!(tc.dest_kind, "file");
+            let sp = find("/src/a b.txt");
+            assert_eq!(sp.dest, dest_dir.join("a_b.txt").to_string_lossy());
+            assert_eq!(sp.suggest, "a_b_1.txt");
+
+            // 改名：显式落点名保留空格/中文，不再自动加序号
+            let renamed = download_to_as(
+                &*pool.lock().await,
+                &dest_str,
+                &format!("sftp://{authority}{src}/f.txt"),
+                Some("重命名 文件.txt"),
+                false,
+                NameMode::Sanitized,
+                &mut |_ev: XferEvent| true,
+            )
+            .await
+            .expect("改名下载成功");
+            assert_eq!(renamed, dest_dir.join("重命名 文件.txt").to_string_lossy());
+            assert_eq!(std::fs::read(&renamed).unwrap(), b"remote-f");
+
+            // 覆盖类型冲突：远程目录 vs 本地同名文件 → 先删本地文件再递归建目录
+            download_to_as(
+                &*pool.lock().await,
+                &dest_str,
+                &format!("sftp://{authority}{src}/typeclash"),
+                None,
+                true,
+                NameMode::Sanitized,
+                &mut |_ev: XferEvent| true,
+            )
+            .await
+            .expect("类型覆盖下载成功");
+            assert!(dest_dir.join("typeclash").is_dir());
+            assert_eq!(
+                std::fs::read(dest_dir.join("typeclash/child.txt")).unwrap(),
+                b"remote-c"
+            );
+
+            // 清理远端与本地
+            let guard = pool.lock().await;
+            let sess = get_session(&guard, &key).await.unwrap();
+            let mut g = sess.lock().await;
+            for f in [
+                format!("{src}/f.txt"),
+                format!("{src}/same.txt"),
+                format!("{src}/a b.txt"),
+                format!("{tree_sub}/n.txt"),
+                format!("{typeclash}/child.txt"),
+            ] {
+                let _ = g.remove(&f).await;
+            }
+            for d in [
+                tree_sub.clone(),
+                format!("{src}/tree"),
+                typeclash.clone(),
+                src.clone(),
+                base.clone(),
+            ] {
+                let _ = g.rmdir(&d).await;
+            }
+            drop(g);
+            let _ = std::fs::remove_dir_all(&local_src);
+            let _ = std::fs::remove_dir_all(&dest_dir);
+        });
+    }
+
     /// GBK 文件名全链路（本机 sshd）：远端按原始字节注入 GBK 编码的中文文件名，
     /// list_dir 解码出正确展示名（GB18030），stat/remove/rename 按会话内 raw
     /// 路径登记用原始字节操作成功。此前 parse_name 走 from_utf8_lossy，GBK 名
@@ -1836,7 +2357,10 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 22,
             user: user.clone(),
-            auth: session::AuthMethod::PublicKey { key_path: String::new(), passphrase: None },
+            auth: session::AuthMethod::PublicKey {
+                key_path: String::new(),
+                passphrase: None,
+            },
             root: None,
             save_secret: false,
         };
@@ -1859,8 +2383,12 @@ mod tests {
             let mut gbk_full = base.clone().into_bytes();
             gbk_full.push(b'/');
             gbk_full.extend_from_slice(&gbk);
-            g.touch_raw_for_test(&gbk_full).await.expect("注入 GBK 名文件");
-            g.touch(&format!("{base}/utf8.txt")).await.expect("注入 UTF-8 名文件");
+            g.touch_raw_for_test(&gbk_full)
+                .await
+                .expect("注入 GBK 名文件");
+            g.touch(&format!("{base}/utf8.txt"))
+                .await
+                .expect("注入 UTF-8 名文件");
 
             // 1) list_dir：GBK 名解码为正确展示名（不再是 U+FFFD 串）
             let entries = g.list_dir(&base).await.expect("列目录");
@@ -1886,7 +2414,10 @@ mod tests {
                 .into_iter()
                 .map(|(n, _)| n)
                 .collect();
-            assert!(names.iter().any(|n| n == "改名后.txt"), "实际条目: {names:?}");
+            assert!(
+                names.iter().any(|n| n == "改名后.txt"),
+                "实际条目: {names:?}"
+            );
             assert!(!names.iter().any(|n| n == "中文文档.txt"));
 
             // 清理
@@ -1896,5 +2427,3 @@ mod tests {
         });
     }
 }
-
-

@@ -1,6 +1,6 @@
 [package]
 name = "rust-file-manager"
-version = "0.55.1"
+version = "0.57.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"

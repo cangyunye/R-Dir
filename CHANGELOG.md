@@ -15,8 +15,27 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 - **后端：xml_outline**——新增 `src-tauri/src/xml_preview.rs`，quick-xml 0.42 流式解析（已在 calamine/plist 依赖树中，直接声明不新增 crate）；复用 `text_diff::read_local_text_display` 的 UTF-8/UTF-16/GBK 解码、二进制拦截与 8MB 上限；不做 DTD 实体展开、不访问网络。上限：20,000 节点 / 深度 128 / 64 属性/节点 / 属性值 1KB / 文本 2KB；超限只标记 truncated。畸形 XML 返回已解析部分树 + `issue {kind,line,message}`，二进制/超大/IO 失败返回带 issue 的空结果。
 - **前端接入**——`previewKindOf` 新增 `xml` 类型（放在 `isTextLike` 之前），`browseKindOf` 归入文本浏览；`PreviewBody` 8MB 前守卫回信息卡；居中大窗 XML 用 4:3，浏览模式沿用文本白卡（更宽）；源码态按需 `read_text_file` 懒读，避免 outline 携带整份 XML 放大 IPC；新增 `--xml-tag/attr/value/text/punct/selection/hit/warn/error` 浅深两套主题 token。
 - **Web 桥**——`web/bridge.rs` 增加 `xml_outline` 只读分发表项与命令清单锚点，`rdir-web` 与桌面同能力。
-- **测试**——Rust `xml_preview` 9 项（嵌套/属性/文本/CDATA/实体/未知实体/畸形部分树/二进制/UTF-16/空白折叠/非绝对路径），cargo 全量 349 绿；vitest 新增 `XmlView` 5 项 + `PreviewBody` XML 2 项 + `previewKindOf` 门控，全量 1033 绿；e2e 新增 X1（manifest 树/属性/源码懒读）与 X2（畸形 XML 部分树 + 行号）。
+- **测试**——Rust `xml_preview` 10 项（嵌套/属性/文本/CDATA/实体/未知实体/畸形部分树/二进制/UTF-16/空白折叠/非绝对路径/序列化 camelCase），合并 v0.56.1 后 cargo 全量 352 绿；vitest 新增 `XmlView` 5 项 + `PreviewBody` XML 2 项 + `previewKindOf` 门控，合并后全量 1043 绿；e2e preview 28 绿（含 X1 manifest 树/属性/源码懒读、X2 畸形 XML 部分树 + 行号）。
 - **i18n**——新增「树/源码/只看节点/搜索标签、属性或文本/展开全部/收起全部/复制节点路径/XML 不完整 · 第 {line} 行/结构较大，仅显示前 {n} 个节点/源码较大…」等中文键，翻译随 @rdir/l10n 下一批 extract/coverage 同步。
+## v0.56.1 (2026-12-07)
+
+> 修复：Ctrl+Shift+D 跨窗格两选；SFTP → 本地粘贴同名冲突确认。
+
+- **修复：Ctrl+Shift+D 支持跨窗格两选**——左右分屏各选一个文件后按 Ctrl+Shift+D，可直接跨窗格打开文本比较；数量不足、选中三个条目或选中文件夹时不再静默，改为提示具体原因。新增 `compare-pick` 纯函数与 `compare-shortcut` e2e 覆盖。
+- **修复：SFTP → 本地粘贴同名冲突确认**——粘贴到本地前新增 `sftp_scan_download_conflicts` 扫描远程源与本地目标同名冲突，复用 ConflictDialog 支持覆盖 / 全部覆盖 / 改名 / 停止；`sftp_download_to` 支持显式落点名 `name` 与 `overwrite`，不再静默追加 " (n)" 后缀；自输改名撞本地已有条目提前报错，避免静默覆盖；web 桥同步注册。
+- **测试**——vitest 1035 通过；cargo 342 通过（9 ignored）；compare e2e 6 项、preview e2e 9 项通过。
+
+## v0.56.0 (2026-12-07)
+
+> CSV / TSV / Tab 表格预览（默认 UTF-8、GBK 自动回退）+ 数字外观对齐、解析缓存与预览上限；修复表头列与数据列错位。
+
+- **新功能：CSV / TSV / Tab 表格预览**——csv/tsv/tab 不再走纯文本，复用现有表格视图：表头、筛选、行号、选区复制、密度、拖选自动滚动全部可用。单文件 50MB 前端守卫，行窗 500 行懒加载。
+- **编码与分隔符**——默认严格 UTF-8（去 BOM），失败自动回退 GBK；兼容 UTF-16 BOM。`.tsv/.tab` 固定 Tab，`.csv` 在前 32 条记录中嗅探逗号 / Tab / 分号 / 竖线。支持引号包裹、字段内换行、`""` 转义与 CRLF，畸形引号容忍。状态栏显示实际编码（如 `CSV · GBK`）。
+- **数字外观对齐**——分隔文本中规范整数/小数右对齐 + `tabular-nums`；`00123`、`+1`、`1,000`、`12%`、`1e5` 保持左对齐。仅影响展示，原值/复制/导出不变。
+- **解析缓存**——分隔文本按「路径 + mtime + 长度」缓存 4 个文件 / 约 64MB；缓存解码全文、分隔符、行列统计与每 500 行起始偏移，翻窗最多回扫 499 行，文件改动自动失效。
+- **预览上限**——窄表最多 5000 行（10 个 500 行窗）；宽表按约 20 万单元格折算（256 列约 1000 行），到顶停止续载并提示「完整内容请用外部应用打开」，避免大表全量进内存。
+- **修复：表头列与数据列错位**——`colsTpl` 使用 `ch` 单位，表头 grid 继承 16px 而值行 `text-xs` 为 12px，同一 `Nch` 解析出的列宽不同；表头补 `text-xs` 后列起点/列宽完全对齐。
+- **测试**——vitest 1025 通过；cargo 341 通过（表格 8 项：编码/分隔符/引号换行/前导零/块索引/缓存失效）；preview e2e 9 项通过（新增 CSV 表格预览与表头对齐回归）。
 
 ## v0.55.1 (2026-12-07)
 

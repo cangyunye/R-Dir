@@ -242,11 +242,20 @@ const CODE_KEY: Record<string, string> = {
   Digit9: "9",
 };
 
+/** 物理字母键 e.code（KeyA–KeyZ）→ 小写字母；仅用于 e.key 不是可匹配字符时的兜底 */
+const CODE_LETTER = /^Key([A-Z])$/;
+
 /** 事件的“主键字符”：优先按物理键位（e.code）归一化，回落 e.key */
 export function eventKeyOf(e: KeyboardEvent): string {
   const byCode = e.code ? CODE_KEY[e.code] : undefined;
   if (byCode) return byCode;
-  return normKey(e.key);
+  const byKey = normKey(e.key);
+  // 正常布局仍以 e.key 的字符语义为准（AZERTY / Dvorak 等不能按物理位置改写字母键）。
+  // IME 组合态或 WebView2 偶发把带修饰键的字母报成 "Process" / "Unidentified"（非单字符），
+  // 此时按物理 e.code 兜底，否则 Ctrl+Shift+D 等字母快捷键会整条丢失（v0.56）。
+  if (byKey.length === 1) return byKey;
+  const letter = e.code ? CODE_LETTER.exec(e.code) : null;
+  return letter ? letter[1].toLowerCase() : byKey;
 }
 
 /**

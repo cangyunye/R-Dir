@@ -840,7 +840,14 @@ fn clear_connect_cancel(state: &AppState, request_id: Option<&str>) {
 #[cfg(feature = "sftp")]
 fn is_connect_cancelled(state: &AppState, request_id: Option<&str>) -> bool {
     request_id
-        .and_then(|id| state.sftp_connect_cancels.lock().unwrap().get(id).map(|tx| *tx.borrow()))
+        .and_then(|id| {
+            state
+                .sftp_connect_cancels
+                .lock()
+                .unwrap()
+                .get(id)
+                .map(|tx| *tx.borrow())
+        })
         .unwrap_or(false)
 }
 
@@ -1796,11 +1803,20 @@ async fn sftp_download_to(
     local_dir: String,
     path: String,
     overwrite: Option<bool>,
+    name: Option<String>,
 ) -> Result<String, String> {
-    sftp_download_to_core(&state, &EventSink::from(&app), local_dir, path, overwrite).await
+    sftp_download_to_core(
+        &state,
+        &EventSink::from(&app),
+        local_dir,
+        path,
+        overwrite,
+        name,
+    )
+    .await
 }
 
-/// sftp_download_to 核心（GUI 命令与 web 桥共用）
+/// sftp_download_to 核心（GUI 命令与 web 桥共用；name = 冲突裁决「改名」的落点名）
 #[cfg(feature = "sftp")]
 pub(crate) async fn sftp_download_to_core(
     state: &AppState,
@@ -1808,6 +1824,7 @@ pub(crate) async fn sftp_download_to_core(
     local_dir: String,
     path: String,
     overwrite: Option<bool>,
+    name: Option<String>,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
     let label = transfer_label(&path, "下载中…");
@@ -1829,11 +1846,13 @@ pub(crate) async fn sftp_download_to_core(
         plan.files,
         flag,
     );
-    let result = sftp::download_to(
+    let result = sftp::download_to_as(
         &pool,
         &local_dir,
         &path,
+        name.as_deref(),
         overwrite.unwrap_or(false),
+        sftp::NameMode::Sanitized,
         &mut cb,
     )
     .await;
@@ -2219,6 +2238,19 @@ async fn sftp_scan_conflicts(
     ensure_plugin(&state, "sftp")?;
     // 不预持池锁：扫描内部各远程操作即取即放（持锁扫描会串行卡住全部 SFTP 命令）
     sftp::scan_conflicts(&state.sftp_pool, &paths, &dest).await
+}
+
+/// 扫描「远程 → 本地」粘贴前的同名冲突（源 sftp URL，目标本地目录）。冲突结构
+/// 复用 ops::Conflict，前端经同一 ConflictDialog 裁决（替换此前的静默加序号）。
+#[cfg(feature = "sftp")]
+#[tauri::command]
+async fn sftp_scan_download_conflicts(
+    state: tauri::State<'_, AppState>,
+    paths: Vec<String>,
+    dest: String,
+) -> Result<Vec<ops::Conflict>, String> {
+    ensure_plugin(&state, "sftp")?;
+    sftp::scan_download_conflicts(&state.sftp_pool, &paths, &dest).await
 }
 
 // ==================== NFS 插件命令（v0.40 无条件编译；InProcess/伴生插件由 NfsHandle 分发，事件/取消与 SFTP 同构） ====================
@@ -3011,8 +3043,7 @@ struct MaximizeTimer(#[allow(dead_code)] objc2::rc::Retained<objc2_foundation::N
 unsafe impl Send for MaximizeTimer {}
 
 #[cfg(target_os = "macos")]
-static ACTIVE_MAXIMIZE_TIMER: std::sync::Mutex<Option<MaximizeTimer>> =
-    std::sync::Mutex::new(None);
+static ACTIVE_MAXIMIZE_TIMER: std::sync::Mutex<Option<MaximizeTimer>> = std::sync::Mutex::new(None);
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
@@ -3145,8 +3176,7 @@ fn toggle_maximize_mac(ns_window: *mut std::ffi::c_void, animate: bool) {
             NSSize::new(lerp(f[2], to[2], e), lerp(f[3], to[3], e)),
         );
         // SAFETY: 窗口指针存续期内有效；仅主线程（timer 回调）触碰
-        if let Some(win) =
-            (unsafe { Retained::<NSWindow>::retain(st.win.load(Ordering::Relaxed)) })
+        if let Some(win) = (unsafe { Retained::<NSWindow>::retain(st.win.load(Ordering::Relaxed)) })
         {
             win.setFrame_display_animate(rect, false, false);
         }
@@ -3157,12 +3187,13 @@ fn toggle_maximize_mac(ns_window: *mut std::ffi::c_void, animate: bool) {
         }
     });
     // SAFETY: NSTimer block 变体把计时器安排到当前（主线程）runloop
-    let timer =
-        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+    let timer = unsafe {
+        objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(
             1.0 / 60.0,
             true,
             &block,
-        ) };
+        )
+    };
     if let Ok(mut slot) = ACTIVE_MAXIMIZE_TIMER.lock() {
         *slot = Some(MaximizeTimer(timer));
     }
@@ -3258,7 +3289,16 @@ async fn find_files(
     exts: Option<Vec<String>>,
 ) -> Result<Vec<FindEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        find::find_files(&pattern, &dir, show_hidden, max_depth, glob, case_sensitive, is_dir, exts)
+        find::find_files(
+            &pattern,
+            &dir,
+            show_hidden,
+            max_depth,
+            glob,
+            case_sensitive,
+            is_dir,
+            exts,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3585,6 +3625,9 @@ pub fn run() {
         // 粘贴到远程前的同名冲突扫描（源可为本地路径或 sftp URL）
         #[cfg(feature = "sftp")]
         sftp_scan_conflicts,
+        // 粘贴到本地前的同名冲突扫描（源为 sftp URL，目标本地目录）
+        #[cfg(feature = "sftp")]
+        sftp_scan_download_conflicts,
         // v0.31 服务器清单导出/导入 + 远程打开临时目录管理
         #[cfg(feature = "sftp")]
         sftp_export_servers,
@@ -3788,9 +3831,7 @@ fn allow_exit(state: tauri::State<'_, AppState>) {
 #[cfg(all(test, feature = "sftp"))]
 mod sftp_tests {
     use super::sftp;
-    use super::{
-        sftp_cancel_connect_core, sftp_connect_core, AppState, ERR_CANCELLED,
-    };
+    use super::{sftp_cancel_connect_core, sftp_connect_core, AppState, ERR_CANCELLED};
     use sftp::session::{AuthMethod, ServerConfig};
 
     #[tokio::test]
@@ -3981,7 +4022,10 @@ mod sftp_tests {
     fn connect_cancel_registry_lifecycle() {
         use super::{clear_connect_cancel, is_connect_cancelled, register_connect_cancel};
         let state = AppState::default();
-        assert!(!is_connect_cancelled(&state, Some("r1")), "未登记不应算取消");
+        assert!(
+            !is_connect_cancelled(&state, Some("r1")),
+            "未登记不应算取消"
+        );
         // 未知 id 的取消 = 空操作（该次连接已结束/令牌已清理），不得留下登记项
         sftp_cancel_connect_core(&state, "nope");
         assert!(state.sftp_connect_cancels.lock().unwrap().is_empty());
@@ -3992,7 +4036,10 @@ mod sftp_tests {
         assert!(is_connect_cancelled(&state, Some("r1")));
         assert!(*rx.borrow(), "建连侧轮询的接收端应看到置位");
         clear_connect_cancel(&state, Some("r1"));
-        assert!(!is_connect_cancelled(&state, Some("r1")), "清理后不再算取消");
+        assert!(
+            !is_connect_cancelled(&state, Some("r1")),
+            "清理后不再算取消"
+        );
         assert!(state.sftp_connect_cancels.lock().unwrap().is_empty());
 
         assert!(register_connect_cancel(&state, None).is_none());
@@ -4005,8 +4052,8 @@ mod sftp_tests {
     /// 3. 对端观察到连接关闭（socket 回收）
     #[tokio::test]
     async fn connect_command_cancel_releases_pool_and_socket() {
-        use sftp::session::test_support::{expect_server_eof, stall_server};
         use sftp::servers::ServerConfigFile;
+        use sftp::session::test_support::{expect_server_eof, stall_server};
         let (addr, server) = stall_server(true).await;
         let state = std::sync::Arc::new(AppState::default());
         let path = std::env::temp_dir().join(format!(
@@ -4043,7 +4090,10 @@ mod sftp_tests {
             state.sftp_pool.try_lock().is_ok(),
             "建连期间不得持有会话池锁（会卡住其他服务器的操作）"
         );
-        assert!(!state.sftp_connect_cancels.lock().unwrap().is_empty(), "令牌应在途");
+        assert!(
+            !state.sftp_connect_cancels.lock().unwrap().is_empty(),
+            "令牌应在途"
+        );
 
         sftp_cancel_connect_core(&state, "req-1");
         let err = tokio::time::timeout(std::time::Duration::from_secs(5), conn)
@@ -4052,8 +4102,14 @@ mod sftp_tests {
             .expect("建连任务不应 panic")
             .expect_err("被取消的建连不应成功");
         assert_eq!(err, ERR_CANCELLED);
-        assert!(state.sftp_pool.lock().await.keys().is_empty(), "取消的会话不得入池");
-        assert!(state.sftp_connect_cancels.lock().unwrap().is_empty(), "令牌应清理");
+        assert!(
+            state.sftp_pool.lock().await.keys().is_empty(),
+            "取消的会话不得入池"
+        );
+        assert!(
+            state.sftp_connect_cancels.lock().unwrap().is_empty(),
+            "令牌应清理"
+        );
         expect_server_eof(server, "命令取消").await;
         let _ = std::fs::remove_file(&path);
     }
@@ -4066,7 +4122,8 @@ mod sftp_tests {
     async fn reconnect_already_connected_skips_handshake() {
         let user = std::env::var("RDIR_TEST_USER").unwrap_or_else(|_| "vigil".into());
         let state = AppState::default();
-        let path = std::env::temp_dir().join(format!("rdir-sftp-fastpath-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("rdir-sftp-fastpath-{}.json", std::process::id()));
         let mk = || sftp::servers::ServerConfigFile {
             id: format!("{user}@127.0.0.1:22"),
             name: String::new(),
