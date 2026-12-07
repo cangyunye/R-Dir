@@ -6,6 +6,14 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.56.1 (2026-12-07)
+
+> 修复：Ctrl+Shift+D 跨窗格两选；SFTP → 本地粘贴同名冲突确认。
+
+- **修复：Ctrl+Shift+D 支持跨窗格两选**——左右分屏各选一个文件后按 Ctrl+Shift+D，可直接跨窗格打开文本比较；数量不足、选中三个条目或选中文件夹时不再静默，改为提示具体原因。新增 `compare-pick` 纯函数与 `compare-shortcut` e2e 覆盖。
+- **修复：SFTP → 本地粘贴同名冲突确认**——粘贴到本地前新增 `sftp_scan_download_conflicts` 扫描远程源与本地目标同名冲突，复用 ConflictDialog 支持覆盖 / 全部覆盖 / 改名 / 停止；`sftp_download_to` 支持显式落点名 `name` 与 `overwrite`，不再静默追加 " (n)" 后缀；自输改名撞本地已有条目提前报错，避免静默覆盖；web 桥同步注册。
+- **测试**——vitest 1035 通过；cargo 342 通过（9 ignored）；compare e2e 6 项、preview e2e 9 项通过。
+
 ## v0.56.0 (2026-12-07)
 
 > CSV / TSV / Tab 表格预览（默认 UTF-8、GBK 自动回退）+ 数字外观对齐、解析缓存与预览上限；修复表头列与数据列错位。
