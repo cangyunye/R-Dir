@@ -1,5 +1,5 @@
 /**
- * i18n 核心：中文原文作 key 的极简翻译层（方案见仓库根 i18n-language-pack-plan.md）。
+ * i18n 核心：中文原文作 key 的极简翻译层（方案见 docs/archive/i18n-language-pack-plan.md）。
  * - t(key)：查当前语言包 strings，查不到回退 key 本身（即中文原文）——zh 无需语言包。
  * - t(key, params)：替换 {name} 占位符（如 "共 {n} 项"）。
  * - terr(msg)：错误串按 "CODE|中文详情" 格式识别，码查 errors 表，详情原样保留；

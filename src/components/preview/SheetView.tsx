@@ -1,5 +1,5 @@
 /**
- * 表格预览(v0.55,交互与配色对齐 table_view_demo 原型):xlsx/xlsm/xlsb/xls/ods 只读展示,
+ * 表格预览(v0.55,交互与配色对齐 docs/design/table_view_demo.html 原型):xlsx/xlsm/xlsb/xls/ods 只读展示,
  * v0.56 起 csv/tsv/tab 分隔文本复用同一视图（后端自动 UTF-8/GBK 解码与分隔符嗅探）；
  * 仅表格内容(样式/图表不解析)。
  *

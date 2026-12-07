@@ -152,7 +152,7 @@ describe("sliceCells", () => {
   });
 });
 
-describe("HTML(表格样式,table_view_demo 口径)", () => {
+describe("HTML(表格样式,docs/design/table_view_demo.html 口径)", () => {
   it("thead 表头 + tbody 行;特殊字符转义(&<>\"');布尔 TRUE/FALSE", () => {
     const table: SheetTable = {
       header: ["a&b", 'x"y'],
