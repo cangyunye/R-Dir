@@ -674,3 +674,182 @@ html.dark .sheet-view:not([data-mode="light"]),
   width: 0;
   height: 0;
 }
+
+/* ===== JSON 树形预览（v0.58）：语法色 / 行状态 / 搜索命中 =====
+   语法色沿用原型配色；行悬停与选中用应用主题变量，深浅主题与主题套件下都能读。 */
+:root {
+  --json-key: #1f5fbf;
+  --json-string: #11743a;
+  --json-number: #a4520b;
+  --json-boolean: #6b32c9;
+  --json-null: #6b7789;
+  --json-punct: #7d8899;
+  --json-index: #8a94a6;
+  --json-guide: #e2e8f1;
+  --json-hover: #eff3f9;
+  --json-hit-bg: rgba(202, 138, 4, 0.1);
+  --json-hit-strong: rgba(202, 138, 4, 0.2);
+  --json-hit-ring: rgba(168, 110, 6, 0.55);
+  --json-mark-bg: #ffe9a2;
+  --json-mark-fg: #5b3c00;
+  --json-badge-bg: #eef2f7;
+  --json-badge-fg: #55637a;
+  --json-warn-bg: #fffbeb;
+  --json-warn-fg: #b45309;
+  --json-error-bg: #fef2f2;
+  --json-error-fg: #b91c1c;
+  --json-scroll-thumb: rgba(26, 36, 32, 0.2);
+}
+
+.dark {
+  --json-key: #8fb8f0;
+  --json-string: #78cf92;
+  --json-number: #eeae66;
+  --json-boolean: #bfa0f5;
+  --json-null: #838f9f;
+  --json-punct: #6d7a8c;
+  --json-index: #7c8899;
+  --json-guide: #1d242d;
+  --json-hover: #161c24;
+  --json-hit-bg: rgba(240, 180, 80, 0.1);
+  --json-hit-strong: rgba(246, 196, 96, 0.18);
+  --json-hit-ring: rgba(246, 196, 96, 0.45);
+  --json-mark-bg: #58430f;
+  --json-mark-fg: #ffe6a3;
+  --json-badge-bg: #1b232d;
+  --json-badge-fg: #96a3b4;
+  --json-warn-bg: #2a1f0a;
+  --json-warn-fg: #fbbf24;
+  --json-error-bg: #2b1416;
+  --json-error-fg: #fca5a5;
+  --json-scroll-thumb: rgba(232, 239, 235, 0.16);
+}
+
+.json-view {
+  color: var(--foreground);
+  background: var(--background);
+}
+
+.json-view .jv-row {
+  cursor: default;
+  user-select: none;
+  color: var(--foreground);
+}
+
+.json-view .jv-row:hover {
+  background: var(--json-hover);
+}
+
+.json-view .jv-row[data-hit] {
+  background: var(--json-hit-bg);
+}
+
+.json-view .jv-row[data-current] {
+  background: var(--json-hit-strong);
+  box-shadow: inset 0 0 0 1px var(--json-hit-ring);
+}
+
+.json-view .jv-row[data-selected] {
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.json-view .jv-row[data-selected][data-current] {
+  box-shadow: inset 2px 0 0 var(--primary), inset 0 0 0 1px var(--json-hit-ring);
+}
+
+.json-view .jv-guides {
+  background-image: repeating-linear-gradient(to right, var(--json-guide) 0 1px, transparent 1px 16px);
+  background-position: 8px 0;
+  background-repeat: repeat;
+}
+
+.json-view .jv-key {
+  color: var(--json-key);
+}
+
+.json-view .jv-index {
+  color: var(--json-index);
+  font-variant-numeric: tabular-nums;
+}
+
+.json-view .jv-punct {
+  color: var(--json-punct);
+}
+
+.json-view .jv-string {
+  color: var(--json-string);
+}
+
+.json-view .jv-number {
+  color: var(--json-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.json-view .jv-boolean {
+  color: var(--json-boolean);
+}
+
+.json-view .jv-null {
+  color: var(--json-null);
+  font-style: italic;
+}
+
+.json-view .jv-val {
+  white-space: nowrap;
+}
+
+.json-view .jv-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--json-badge-fg);
+  background: var(--json-badge-bg);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.json-view .jv-mark {
+  padding: 0 1px;
+  color: var(--json-mark-fg);
+  background: var(--json-mark-bg);
+  border-radius: 2px;
+  font-weight: 600;
+}
+
+.json-source {
+  tab-size: 2;
+  white-space: pre;
+}
+
+/* 与表格预览一致的胶囊滚动条（默认中性灰，hover 主题强调色） */
+.json-view .jv-scroll::-webkit-scrollbar,
+.json-view [data-json-source]::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+.json-view .jv-scroll::-webkit-scrollbar-thumb,
+.json-view [data-json-source]::-webkit-scrollbar-thumb {
+  background: var(--json-scroll-thumb);
+  border: 3px solid var(--background);
+  border-radius: 999px;
+}
+
+.json-view .jv-scroll::-webkit-scrollbar-thumb:hover,
+.json-view [data-json-source]::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+.json-view .jv-scroll::-webkit-scrollbar-corner,
+.json-view [data-json-source]::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.json-view .jv-scroll::-webkit-scrollbar-button,
+.json-view [data-json-source]::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}

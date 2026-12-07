@@ -217,7 +217,7 @@ test.describe("预览栏（右侧拉门）", () => {
     await expect(page.getByTestId("preview-browse-btn")).toBeDisabled();
   });
 
-  test("P9 代码文件语法高亮（v0.41 渐进增强）：json 出 .hljs-* span，纯文本不出；span 不破坏选区", async ({
+  test("P9 代码文件语法高亮（v0.41/v0.58）：纯文本无 hljs；JSON 原文态出 .jv-* span 且不破坏选区", async ({
     page,
   }) => {
     await openPreview(page);
@@ -226,13 +226,16 @@ test.describe("预览栏（右侧拉门）", () => {
     const notesPre = page.getByTestId("preview-text").locator("pre");
     await expect(notesPre).toContainText("R-Dir");
     await expect(notesPre.locator("span[class*='hljs-']")).toHaveCount(0);
-    // json：动态加载语法后整段替换为着色 span，原文保留
+    // json：默认树形；切到原文后是格式化 JSON + .jv-* 着色 span，原文保留
     const CONFIGS = `${HOME}/Documents/configs`;
     await page.locator(`[data-path="${HOME}/Documents"]`).dblclick();
     await page.locator(`[data-path="${CONFIGS}"]`).dblclick();
     await page.locator(`[data-path="${CONFIGS}/settings.json"]`).click();
-    const pre = page.getByTestId("preview-text").locator("pre");
-    await expect(pre.locator("span[class*='hljs-']").first()).toBeVisible();
+    const panel = page.getByTestId("preview-json");
+    await expect(panel).toBeVisible();
+    await panel.getByRole("button", { name: "原文" }).click();
+    const pre = panel.locator("[data-json-source] pre");
+    await expect(pre.locator("span[class*='jv-']").first()).toBeVisible();
     await expect(pre).toContainText('"name"');
     // 高亮 span 不改变字符与折行：三击选行仍可用（P3b 的完整复制链路在纯文本上已覆盖；
     // 首行仅一个 { 拖不出选区，选第二行长内容）
@@ -326,7 +329,6 @@ test.describe("预览栏（右侧拉门）", () => {
 
     const cases: [string, string][] = [
       ["app.ini", "[app]"],
-      ["settings.json", '"name"'],
       [".gitignore", "node_modules"],
       ["Makefile", "echo built"],
       [".env.local", "RDIR_MODE"],
@@ -335,6 +337,9 @@ test.describe("预览栏（右侧拉门）", () => {
       await page.locator(`[data-path="${CONFIGS}/${name}"]`).click();
       await expect(page.getByTestId("preview-text"), name).toContainText(snippet);
     }
+    // v0.58 JSON 走树形预览，不再进 TextView
+    await page.locator(`[data-path="${CONFIGS}/settings.json"]`).click();
+    await expect(page.getByTestId("preview-json")).toContainText("name");
     // 二进制内容探测（v0.42）：bin 扩展名走试探 → 后端 NOT_TEXT → 回退疑似二进制信息卡
     await page.locator(`[data-path="${CONFIGS}/build.bin"]`).click();
     await expect(page.getByTestId("preview-info")).toContainText("疑似二进制文件");
@@ -343,6 +348,44 @@ test.describe("预览栏（右侧拉门）", () => {
     await page.getByTestId("preview-browse-btn").click();
     await expect(page.getByTestId("browse-counter")).toContainText("/ 5");
     await page.keyboard.press("Escape");
+  });
+
+  test("P13 JSON 树形预览（v0.58）：默认树形、搜索过滤保留祖先链、原文高亮", async ({ page }) => {
+    await openPreview(page);
+    const CONFIGS = `${HOME}/Documents/configs`;
+    await page.locator(`[data-path="${HOME}/Documents"]`).dblclick();
+    await page.locator(`[data-path="${CONFIGS}"]`).dblclick();
+    await page.locator(`[data-path="${CONFIGS}/settings.json"]`).click();
+
+    const panel = page.getByTestId("preview-json");
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText("server");
+    await expect(panel).toContainText("users");
+
+    // 过滤模式：只保留 deploy 命中值与祖先链，guest 分支隐藏
+    const search = panel.getByLabel("搜索键或值");
+    await search.fill("deploy");
+    await expect(panel).toContainText("deploy");
+    await expect(panel).toContainText("server");
+    await expect(panel).toContainText("命中 1/1");
+    await expect(panel).not.toContainText("guest");
+    await expect(panel.locator("mark").first()).toBeVisible();
+
+    // 全树高亮：兄弟分支回来，命中仍在（对象内部默认折叠，用 [0] 行证明分支恢复）
+    await panel.getByRole("button", { name: "全树高亮" }).click();
+    await expect(panel).toContainText("[0]");
+    await expect(panel).toContainText("deploy");
+
+    // 树内方向键不穿透到文件列表：焦点在树上时 ArrowDown 只移动节点选中
+    await panel.locator('[role="treeitem"]').first().click();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.locator(`[data-path="${CONFIGS}/settings.json"]`)).toHaveClass(/bg-selected/);
+
+    // 原文态：格式化 JSON + 语法色
+    await panel.getByRole("button", { name: "原文" }).click();
+    const pre = panel.locator("[data-json-source] pre");
+    await expect(pre.locator("span[class*='jv-']").first()).toBeVisible();
+    await expect(pre).toContainText('"name": "r-dir"');
   });
 });
 

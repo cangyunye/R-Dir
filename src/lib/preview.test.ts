@@ -61,8 +61,8 @@ describe("previewKindOf", () => {
     }
   });
 
-  it("v0.30 代码类（json/yaml/toml/sh/py…）同为纯文本 → text", () => {
-    for (const ext of ["json", "yaml", "yml", "toml", "html", "css", "sh", "py", "rs", "ts", "sql"]) {
+  it("v0.30 代码类（yaml/toml/sh/py…）同为纯文本 → text", () => {
+    for (const ext of ["yaml", "yml", "toml", "html", "css", "sh", "py", "rs", "ts", "sql"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
   });
@@ -81,8 +81,17 @@ describe("previewKindOf", () => {
     expect(isPreviewable(entry({ name: "a.xml", extension: "xml" }))).toBe(true);
   });
 
+  it("v0.58 JSON / JSONC → json；json5/jsonl 仍文本", () => {
+    expect(previewKindOf(entry({ name: "a.json", extension: "json" }))).toBe("json");
+    expect(previewKindOf(entry({ name: "tsconfig.jsonc", extension: "jsonc" }))).toBe("json");
+    expect(previewKindOf(entry({ name: "a.json5", extension: "json5" }))).toBe("text");
+    expect(previewKindOf(entry({ name: "a.jsonl", extension: "jsonl" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "a.json", extension: "json" }))).toBe("text");
+    expect(isPreviewable(entry({ name: "a.json", extension: "json" }))).toBe(true);
+  });
+
   it("v0.30 补充的纯文本扩展名（ini 同族配置 / 脚本 / 字幕 / 工程文件）→ text", () => {
-    for (const ext of ["cfg", "properties", "reg", "bat", "ps1", "srt", "lock", "patch", "jsonc"]) {
+    for (const ext of ["cfg", "properties", "reg", "bat", "ps1", "srt", "lock", "patch"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
   });

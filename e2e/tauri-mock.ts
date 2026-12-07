@@ -38,7 +38,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       [`${HOME}/Documents/readme.md`]: "# readme",
       // v0.30 简单文本格式全覆盖夹具
       [`${HOME}/Documents/configs/app.ini`]: "[app]\nname=R-Dir\n",
-      [`${HOME}/Documents/configs/settings.json`]: '{\n  "name": "r-dir"\n}\n',
+      [`${HOME}/Documents/configs/settings.json`]: '{\n  "name": "r-dir",\n  "server": {\n    "users": [\n      { "name": "guest" },\n      { "name": "deploy" }\n    ]\n  }\n}\n',
       [`${HOME}/Documents/configs/.gitignore`]: "node_modules\ndist\n",
       [`${HOME}/Documents/configs/Makefile`]: "all:\n\techo built\n",
       [`${HOME}/Documents/configs/.env.local`]: "RDIR_MODE=test\n",
@@ -115,7 +115,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       // v0.30 简单文本格式夹具：ini 同族 / json / 点文件 / Makefile + 二进制对照
       [`${HOME}/Documents/configs`]: [
         { name: "app.ini", size: 18 },
-        { name: "settings.json", size: 22 },
+        { name: "settings.json", size: 112 },
         { name: ".gitignore", size: 18 },
         { name: "Makefile", size: 20 },
         { name: ".env.local", size: 14 },

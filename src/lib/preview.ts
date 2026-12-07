@@ -23,7 +23,7 @@
 import type { FileEntry } from "@/lib/types";
 import { fileKindOf } from "@/lib/filekind";
 
-export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet" | "xml";
+export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet" | "xml" | "json";
 
 /** 原图字节上限：超过后回退缩略图放大（后端 preview_data 同步把关） */
 export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -35,6 +35,8 @@ export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
 export const PREVIEW_SHEET_MAX_BYTES = 50 * 1024 * 1024;
 /** XML 树形预览字节上限（v0.57）：与后端 text_diff::MAX_TEXT_BYTES 对齐 */
 export const PREVIEW_XML_MAX_BYTES = 8 * 1024 * 1024;
+/** JSON 树形预览字节上限（v0.58）：前端 JSON.parse + 建树，2MB 约 5 万节点护栏内 */
+export const PREVIEW_JSON_MAX_BYTES = 2 * 1024 * 1024;
 
 /** v0.57 XML 树形预览扩展名（含常见工程/配置文件；.svg 保持图片、.html 保持文本、
  *  .axml 是 Android 编译后的二进制 XML 不纳入）。 */
@@ -44,6 +46,9 @@ const XML_PREVIEW_EXTS = new Set([
   "resx", "rss", "atom", "opml", "wsdl", "kml", "gpx", "drawio", "ui", "qrc",
   "iml", "manifest", "wxs", "wxi", "xamlx", "filters",
 ]);
+
+/** v0.58 JSON 树形预览扩展名（.jsonc 允许注释/尾逗号；.json5/.jsonl 仍按文本预览） */
+const JSON_PREVIEW_EXTS = new Set(["json", "jsonc"]);
 
 /** 表格预览扩展名：v0.55 calamine（xlsx/xlsm/xlsb/xls/ods），v0.56 补 csv/tsv/tab
  *  分隔文本（同一套 SheetInfo/SheetData 协议、自动 UTF-8/GBK 解码与分隔符嗅探）。
@@ -113,6 +118,8 @@ export function previewKindOf(entry: FileEntry): PreviewKind {
   if (entry.is_dir || isRemotePath(entry.path)) return "info";
   // v0.57 XML 树形预览：必须放在 isTextLike 之前，xml/xsd/csproj/plist 等会先命中文本桶。
   if (XML_PREVIEW_EXTS.has(entry.extension)) return "xml";
+  // v0.58 JSON 树形预览：json 属于 code 桶、jsonc 属于补充文本桶，都要先于 isTextLike。
+  if (JSON_PREVIEW_EXTS.has(entry.extension)) return "json";
   if (isTextLike(entry)) return "text";
   // v0.55 表格预览（calamine 支持的电子表格；csv/tsv 已在上面按原文文本先行命中）
   if (SHEET_PREVIEW_EXTS.has(entry.extension)) return "sheet";
@@ -140,7 +147,7 @@ export type BrowseKind = "image" | "video" | "audio" | "text" | "doc" | "sheet" 
 export function browseKindOf(entry: FileEntry): BrowseKind {
   const pk = previewKindOf(entry);
   if (pk === "image") return "image";
-  if (pk === "text" || pk === "text-probe" || pk === "xml") return "text";
+  if (pk === "text" || pk === "text-probe" || pk === "xml" || pk === "json") return "text";
   if (pk === "sheet") return "sheet";
   if (pk === "doc") return "doc";
   // info 桶按 filekind 细分：视频/音频独立成类（未来播放器接入），其余归 other
@@ -164,6 +171,8 @@ export const PREVIEW_CENTER_A4_ASPECT = 210 / 297;
 export const PREVIEW_CENTER_SHEET_ASPECT = 16 / 9;
 /** XML 树宽高比（4:3）：层级缩进 + 属性值需要横向空间，但不像表格那样铺满 */
 export const PREVIEW_CENTER_XML_ASPECT = 4 / 3;
+/** JSON 树宽高比（4:3）：与 XML 同口径，长键/长值需要横向空间 */
+export const PREVIEW_CENTER_JSON_ASPECT = 4 / 3;
 /** 内容区占容器高的上限比例（保证不超出上下屏幕） */
 export const PREVIEW_CENTER_HEIGHT_RATIO = 0.88;
 /** 内容区占容器宽的上限比例 */

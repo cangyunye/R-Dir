@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PreviewBody } from "./PreviewBody";
-import { probeLocalFile, xmlOutline } from "@/lib/api";
+import { probeLocalFile, readTextFile, xmlOutline } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -29,6 +29,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 }));
 const mockProbe = vi.mocked(probeLocalFile);
 const mockXml = vi.mocked(xmlOutline);
+const mockRead = vi.mocked(readTextFile);
 
 function entry(path: string, over: Partial<FileEntry> = {}): FileEntry {
   const name = path.replace(/\/+$/, "").split("/").pop() ?? path;
@@ -152,6 +153,30 @@ describe("PreviewBody XML 树形预览（v0.57）", () => {
     render(<PreviewBody entry={entry("/mock/xml/big.xml", { size: 9 * 1024 * 1024 })} />);
     expect(screen.getByTestId("preview-info")).toBeTruthy();
     expect(mockXml).not.toHaveBeenCalled();
+  });
+});
+
+describe("PreviewBody JSON 树形预览（v0.58）", () => {
+  it("json → JsonView；读取文件并渲染键", async () => {
+    mockRead.mockResolvedValueOnce({
+      path: "/mock/home/a.json",
+      localPath: "/mock/home/a.json",
+      isTemp: false,
+      lossy: false,
+      text: '{"name":"r-dir","n":1}',
+      encoding: "UTF-8",
+    });
+    render(<PreviewBody entry={entry("/mock/home/a.json")} />);
+    await waitFor(() => expect(screen.getByTestId("preview-json")).toBeTruthy());
+    expect(mockRead).toHaveBeenCalledWith("/mock/home/a.json");
+    await waitFor(() => expect(screen.getByText("name")).toBeTruthy());
+  });
+
+  it("json 超过 2MB → InfoCard，不读取文件", () => {
+    mockRead.mockClear();
+    render(<PreviewBody entry={entry("/mock/home/big.json", { size: 3 * 1024 * 1024 })} />);
+    expect(screen.getByTestId("preview-info")).toBeTruthy();
+    expect(mockRead).not.toHaveBeenCalled();
   });
 });
 
