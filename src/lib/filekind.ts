@@ -130,6 +130,34 @@ export function isArchiveExt(ext: string): boolean {
   return EXTRACTABLE_EXTS.has(ext.toLowerCase());
 }
 
+// ==================== 文本编辑器适用性 ====================
+
+/**
+ * 右键「用 VSCode 打开」等编辑器快捷项的准入判定（v0.55）：只放行文本 / 代码 /
+ * 未知类型与目录（目录 = 作为工作区）；图片、音视频、压缩包、PDF、可执行文件以及
+ * Office 二进制文档（doc/docx/xls/xlsx/ppt/pptx…）一律隐藏——交给文本编辑器只会
+ * 得到乱码。CSV / SVG 虽被 filekind 归到 sheet / image，内容本身是纯文本，按例外放行。
+ */
+const TEXT_EDITOR_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
+  "folder",
+  "link",
+  "code",
+  "text",
+  "file",
+]);
+
+const TEXT_EDITOR_EXT_EXCEPTIONS = new Set(["csv", "svg"]);
+
+export function canOpenAsText(entry: {
+  is_dir: boolean;
+  extension: string;
+  is_symlink?: boolean;
+}): boolean {
+  const ext = entry.extension.toLowerCase();
+  if (TEXT_EDITOR_EXT_EXCEPTIONS.has(ext)) return true;
+  return TEXT_EDITOR_KINDS.has(fileKindOf({ ...entry, extension: ext }));
+}
+
 // ==================== 搜索按类型过滤（feat/search-filetype） ====================
 
 /** 搜索类型过滤器：全部（不过滤）/ 文件夹 / 文件（= 非文件夹）/ 图片 / 视频 / 程序 */

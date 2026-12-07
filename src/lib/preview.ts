@@ -146,6 +146,8 @@ export function isPreviewable(entry: FileEntry): boolean {
 
 /** A4 纸宽高比（宽/高 = 210/297）：居中大窗文本/文档态的目标形状，像一页 Word 文档 */
 export const PREVIEW_CENTER_A4_ASPECT = 210 / 297;
+/** 表格宽屏比例（宽/高 = 16/9）：Excel 数据横向铺开，居中大窗不再套 A4 纸页宽度 */
+export const PREVIEW_CENTER_SHEET_ASPECT = 16 / 9;
 /** 内容区占容器高的上限比例（保证不超出上下屏幕） */
 export const PREVIEW_CENTER_HEIGHT_RATIO = 0.88;
 /** 内容区占容器宽的上限比例 */

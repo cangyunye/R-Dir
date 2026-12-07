@@ -2,7 +2,8 @@
  * 预览居中大窗（v0.54）：展示模式 = center 时的预览窗体（与右侧拉门 PreviewDrawer 二选一）。
  * - 悬浮窗无遮罩：包裹层 pointer-events-none，背后文件列表照常可点，窗口内容实时跟随选中
  * - 默认 A4 竖版比例（宽:高 = 1:1.414，像一页 Word 文档），高 ≤ 内容区 88% 不超出上下屏幕；
- *   图片（含 text-probe 探测出的原图）按自然宽高比自适应变宽/变高，最小宽 320 兜底
+ *   图片（含 text-probe 探测出的原图）按自然宽高比自适应变宽/变高；表格（Excel/ODS）
+ *   用 16:9 宽屏（表格需要横向数据展示，不套 A4 纸页宽度），最小宽 320 兜底
  * - 头部（图标+文件名+切回侧边+收起）+ PreviewBody + 底部操作条（与拉门一致）
  * 挂载点：内容行容器（relative），absolute inset-0 百分比 + 实测 px 天然随根 zoom 缩放，
  * 无需 fixed+vw 那套 var(--rdir-zoom) 折算。
@@ -13,7 +14,9 @@ import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { PreviewBody } from "@/components/preview/PreviewBody";
 import {
   PREVIEW_CENTER_A4_ASPECT,
+  PREVIEW_CENTER_SHEET_ASPECT,
   computeCenterWindowSize,
+  previewKindOf,
 } from "@/lib/preview";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -56,8 +59,11 @@ export function PreviewCenter({
   const [box, setBox] = useState({ w: 0, h: 0 });
   /** 头+底 chrome 高度（首帧量测前用估算值，避免尺寸跳变过大） */
   const [chromeH, setChromeH] = useState(84);
-  /** 内容宽高比：默认 A4；图片 onLoad 上报自然宽高比，换文件回落 A4 */
-  const [aspect, setAspect] = useState(PREVIEW_CENTER_A4_ASPECT);
+  /** 表格（Excel/ODS）用 16:9 宽屏；文本/文档仍 A4 */
+  const isSheet = entry !== null && previewKindOf(entry) === "sheet";
+  const defaultAspect = isSheet ? PREVIEW_CENTER_SHEET_ASPECT : PREVIEW_CENTER_A4_ASPECT;
+  /** 内容宽高比：默认按类型（表格 16:9 / 文本 A4）；图片 onLoad 上报自然宽高比，换文件回落 */
+  const [aspect, setAspect] = useState(defaultAspect);
 
   // 容器尺寸跟随（窗口缩放 / 分栏拖动 / 根 zoom 变化都会触发）。
   // deps 带 enabled：组件 enabled=false 时整体 return null，wrap 不在 DOM，
@@ -88,14 +94,19 @@ export function PreviewCenter({
     if (chrome > 0) setChromeH((c) => (c === chrome ? c : chrome));
   }, [enabled, panelMounted]);
 
-  // 换文件回落 A4；图片分支经 PreviewBody/TextProbe 上报自然宽高比覆盖
+  // 换文件回落类型默认比例（表格 16:9 / 文本 A4）；图片分支经 PreviewBody/TextProbe
+  // 上报自然宽高比覆盖。isSheet 时忽略迟到的图片上报，避免把表格窗口改回竖向比例。
   const entryPath = entry?.path;
   useEffect(() => {
-    setAspect(PREVIEW_CENTER_A4_ASPECT);
-  }, [entryPath]);
-  const handleNaturalSize = useCallback((s: { w: number; h: number } | null) => {
-    setAspect(s && s.w > 0 && s.h > 0 ? s.w / s.h : PREVIEW_CENTER_A4_ASPECT);
-  }, []);
+    setAspect(defaultAspect);
+  }, [entryPath, defaultAspect]);
+  const handleNaturalSize = useCallback(
+    (s: { w: number; h: number } | null) => {
+      if (isSheet) return;
+      setAspect(s && s.w > 0 && s.h > 0 ? s.w / s.h : PREVIEW_CENTER_A4_ASPECT);
+    },
+    [isSheet],
+  );
 
   if (!enabled) return null;
 
