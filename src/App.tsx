@@ -180,6 +180,7 @@ import {
   swapPanes,
 } from "@/lib/paneTree";
 import { ACTIONS, bindingOf, findAction, formatBinding, isMac, keyEventString } from "@/lib/keymap";
+import { pickComparePaths } from "@/lib/compare-pick";
 import { loadLanguage, type Language } from "@/lib/i18n";
 import { isCancelledError, isExistsError, isInUseError, isNoSuchPathError, t, terr } from "@/lib/i18n";
 import {
@@ -6138,13 +6139,45 @@ useEffect(() => {
     copyPath: () => {
       if (activePane?.selection[0]) copyPath(activePane.selection[0]);
     },
-    // v0.47 快捷比较：恰好选中两个文件时直接打开文本比较（右键「比较所选两个文件」同路径；
-    // 数量不符或含目录时忽略，与菜单项显隐条件一致）
+    // v0.47 快捷比较（右键「比较所选两个文件」同路径）；v0.56：
+    // - 支持左右分屏各选一个文件（此前只认活动窗格，跨窗格选择时静默失效）
+    // - 数量不符 / 含文件夹 / 解析失败时给出提示（此前静默忽略，看起来像快捷键坏了）
     compareSelected: () => {
       const pane = activePane;
-      if (!pane || pane.selection.length !== 2) return;
-      void Promise.all(pane.selection.map((p) => resolveSelectedEntry(pane, p))).then(([a, b]) => {
-        if (a && b && !a.is_dir && !b.is_dir) handleCompareSelected([a.path, b.path]);
+      if (!pane) return;
+      const others = activeTab
+        ? collectPaneIds(activeTab.root)
+            .filter((pid) => pid !== pane.id)
+            .map((pid) => activeTab.panes[pid])
+            .filter((p): p is PaneState => !!p)
+        : [];
+      const picks = pickComparePaths(pane, others);
+      if (!picks) {
+        flashClipboardTip(
+          t("比较需要两个文件（当前窗格选中 {n} 个）", { n: String(pane.selection.length) }),
+          2200,
+        );
+        return;
+      }
+      if (picks[0].path === picks[1].path) {
+        flashClipboardTip(t("请选择两个不同的文件进行比较"), 2200);
+        return;
+      }
+      void Promise.all(
+        picks.map(({ paneId, path }) => {
+          const owner = activeTab?.panes[paneId] ?? pane;
+          return resolveSelectedEntry(owner, path);
+        }),
+      ).then(([a, b]) => {
+        if (!a || !b) {
+          flashErrorTip(t("读取所选文件失败，无法比较"));
+          return;
+        }
+        if (a.is_dir || b.is_dir) {
+          flashClipboardTip(t("文件夹不能参与文件比较，请选择两个文件"), 2200);
+          return;
+        }
+        handleCompareSelected([a.path, b.path]);
       });
     },
     undo: () => void undo(),

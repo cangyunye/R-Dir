@@ -112,6 +112,46 @@ describe("keyEventString（Windows 分支）", () => {
     expect(keyEventString(shifted)).toBe("mod+shift+\\");
     expect(findAction(keyEventString(shifted))?.id).toBe("focusNextPane");
   });
+
+  // v0.56：IME 组合态 / WebView2 偶发把带修饰键的字母报成 Process/Unidentified，
+  // 按物理 e.code（KeyA–KeyZ）兜底，避免 Ctrl+Shift+D 整条丢失
+  it("e.key='Process' + code=KeyD → mod+shift+d（compareSelected）", () => {
+    const ime = {
+      key: "Process",
+      code: "KeyD",
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: true,
+      metaKey: false,
+    } as KeyboardEvent;
+    expect(keyEventString(ime)).toBe("mod+shift+d");
+    expect(findAction(keyEventString(ime))?.id).toBe("compareSelected");
+  });
+
+  it("e.key='Unidentified' + code=KeyD（无 Shift）→ mod+d（duplicate）", () => {
+    const ime = {
+      key: "Unidentified",
+      code: "KeyD",
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    } as KeyboardEvent;
+    expect(keyEventString(ime)).toBe("mod+d");
+    expect(findAction(keyEventString(ime))?.id).toBe("duplicate");
+  });
+
+  it("正常单字符仍以 e.key 为准（非 QWERTY 布局不按物理位置改写）", () => {
+    const azerty = {
+      key: "q",
+      code: "KeyA",
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    } as KeyboardEvent;
+    expect(keyEventString(azerty)).toBe("mod+q");
+  });
 });
 
 // ---- 全量快捷键：绑定串 → 真实键盘事件 → 动作（Windows）----
