@@ -121,6 +121,7 @@ import {
   sftpRename,
   sftpRelay,
   sftpScanConflicts,
+  sftpScanDownloadConflicts,
   sftpUpload,
   nfsCreateFile,
   nfsDelete,
@@ -4507,9 +4508,38 @@ useEffect(() => {
           return;
         }
         // 目标本地
+        // SFTP → 本地粘贴：同名冲突先弹 ConflictDialog 裁决（覆盖 / 全部覆盖 /
+        // 改名 / 停止），与本地复制、远程粘贴一致；此前 overwrite=false 会静默
+        // 追加 " (n)" 后缀，用户无法选择覆盖或改名。
+        const destScheme = pathScheme(dest);
+        const downloadRenameBySrc: Record<string, string> = {};
+        const downloadOverwrite = new Set<string>();
+        if (sftpSrcs.length > 0) {
+          const conflicts = await sftpScanDownloadConflicts(sftpSrcs, dest);
+          const { topLevel } = splitRemoteConflicts(conflicts, sftpSrcs);
+          if (topLevel.length > 0) {
+            const decision = await promptConflicts(topLevel);
+            if (!decision) return; // 用户「停止」：保留剪贴板，可换个目录再粘贴
+            Object.assign(downloadRenameBySrc, remoteNamesFromPlan(topLevel, decision));
+            for (const c of topLevel) {
+              if (decision[c.dest]?.action === "overwrite") downloadOverwrite.add(c.src);
+            }
+            // 自输改名可能撞本地已有条目（建议名保证唯一，自输名不保证）：
+            // 对齐远程粘贴，传输开始前拦截，避免静默覆盖。
+            for (const newName of Object.values(downloadRenameBySrc)) {
+              const target = destScheme.join(dest, newName);
+              const exists = await statPath(target).then(() => true).catch(() => false);
+              if (exists) {
+                showError(t("改名目标已存在：{name}", { name: newName }));
+                return;
+              }
+            }
+          }
+        }
         for (const src of sftpSrcs) {
-          registerTaskMeta("download", basename(src), basename(dest));
-          const local = await sftpDownloadTo(dest, src);
+          const customName = downloadRenameBySrc[src];
+          registerTaskMeta("download", customName ?? basename(src), basename(dest));
+          const local = await sftpDownloadTo(dest, src, downloadOverwrite.has(src), customName);
           if (local) pasted.push(local);
         }
         for (const src of nfsSrcs) {

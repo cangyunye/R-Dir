@@ -127,7 +127,9 @@ async fn c_get_quick_access(_ctx: &WebCtx, _args: &Value) -> Result<Value, Strin
 async fn c_parent_dir(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     if path.starts_with("http://") || path.starts_with("https://") {
-        return val(Ok(crate::http_autoindex::parent_http_url(&path).unwrap_or(path)));
+        return val(Ok(
+            crate::http_autoindex::parent_http_url(&path).unwrap_or(path)
+        ));
     }
     let p = std::path::Path::new(&path);
     match p.parent() {
@@ -199,11 +201,7 @@ async fn c_fs_watch_set(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
 async fn c_session_load(ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
     let path = ctx.config_dir.join("session.json");
     tokio::task::spawn_blocking(move || {
-        crate::json_store::read_json::<crate::SessionLayout>(
-            &path,
-            "读取会话失败",
-            "解析会话失败",
-        )
+        crate::json_store::read_json::<crate::SessionLayout>(&path, "读取会话失败", "解析会话失败")
     })
     .await
     .map_err(|e| e.to_string())?
@@ -265,12 +263,10 @@ async fn c_favorites_save(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
 async fn c_prefs_load(ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
     let path = ctx.config_dir.join("prefs.json");
     tokio::task::spawn_blocking(move || {
-        Ok(crate::json_store::read_json::<Value>(
-            &path,
-            "读取配置失败",
-            "解析配置失败",
-        )?
-        .unwrap_or_else(|| Value::Object(serde_json::Map::new())))
+        Ok(
+            crate::json_store::read_json::<Value>(&path, "读取配置失败", "解析配置失败")?
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new())),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -379,10 +375,12 @@ async fn c_git_log(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let skip: u32 = opt_arg(args, "skip")?.unwrap_or(0);
     let limit: u32 = opt_arg(args, "limit")?.unwrap_or(200);
     let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
-    tokio::task::spawn_blocking(move || crate::gitinfo::log_core(enabled, &dir, file.as_deref(), skip, limit))
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+    tokio::task::spawn_blocking(move || {
+        crate::gitinfo::log_core(enabled, &dir, file.as_deref(), skip, limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
 /// 镜像 lib.rs git_commit_changes
@@ -459,10 +457,12 @@ async fn c_git_file_fetch_restore(ctx: &WebCtx, args: &Value) -> Result<Value, S
     let dir: String = arg(args, "dir")?;
     let file: String = arg(args, "file")?;
     let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
-    tokio::task::spawn_blocking(move || crate::gitinfo::file_fetch_restore_core(enabled, &dir, &file))
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|_| Value::Null)
+    tokio::task::spawn_blocking(move || {
+        crate::gitinfo::file_fetch_restore_core(enabled, &dir, &file)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(|_| Value::Null)
 }
 
 /// 镜像 lib.rs git_restore_head（强制恢复 HEAD，覆盖未提交修改）
@@ -603,7 +603,10 @@ async fn c_cancel_size(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
 // 前端进度条与取消按钮经 WS 同帧工作。
 
 /// 注册可取消传输（镜像 lib.rs register_transfer_cancel；prefix 供前端取消路由判别）
-fn register_transfer_cancel(ctx: &WebCtx, prefix: &str) -> (String, Arc<std::sync::atomic::AtomicBool>) {
+fn register_transfer_cancel(
+    ctx: &WebCtx,
+    prefix: &str,
+) -> (String, Arc<std::sync::atomic::AtomicBool>) {
     let id = format!("{prefix}{}", crate::next_transfer_id());
     let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     ctx.state
@@ -665,14 +668,10 @@ async fn run_local_transfer(
         };
         // 四种形态返回类型不同（Vec<String> / Vec<(String,String)>），统一序列化后走同一收尾帧
         let r: Result<Value, String> = match (phase_owned.as_str(), plan) {
-            ("copy", None) => {
-                crate::ops::copy_entries(&paths, &dest, cb)
-                    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
-            }
-            ("move", None) => {
-                crate::ops::move_entries(&paths, &dest, cb)
-                    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
-            }
+            ("copy", None) => crate::ops::copy_entries(&paths, &dest, cb)
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+            ("move", None) => crate::ops::move_entries(&paths, &dest, cb)
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
             ("copy", Some(resolutions)) => {
                 crate::ops::copy_entries_plan(&paths, &dest, &resolutions, cb)
                     .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
@@ -847,7 +846,12 @@ async fn c_zip_list(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let dir: Option<String> = opt_arg(args, "dir")?;
     let password: Option<String> = opt_arg(args, "password")?;
     tokio::task::spawn_blocking(move || {
-        crate::archive::zip_list_core(enabled, &path, dir.as_deref().unwrap_or(""), password.as_deref())
+        crate::archive::zip_list_core(
+            enabled,
+            &path,
+            dir.as_deref().unwrap_or(""),
+            password.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -974,13 +978,7 @@ async fn c_sftp_reset_master_key(ctx: &WebCtx, _args: &Value) -> Result<Value, S
 async fn c_sftp_connect(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let server = arg(args, "server")?;
     let request_id: Option<String> = opt_arg(args, "requestId")?;
-    val(crate::sftp_connect_core(
-        &ctx.state,
-        &sftp_servers_path(ctx),
-        server,
-        request_id,
-    )
-    .await)
+    val(crate::sftp_connect_core(&ctx.state, &sftp_servers_path(ctx), server, request_id).await)
 }
 
 /// 掐断在途建连（与桌面连接框「取消」同构；requestId = 发起 sftp_connect 时传的同值）
@@ -1010,7 +1008,8 @@ async fn c_sftp_download_to(ctx: &WebCtx, args: &Value) -> Result<Value, String>
     let local_dir: String = arg(args, "localDir")?;
     let path: String = arg(args, "path")?;
     let overwrite: Option<bool> = opt_arg(args, "overwrite")?;
-    val(crate::sftp_download_to_core(&ctx.state, &ctx.sink, local_dir, path, overwrite).await)
+    let name: Option<String> = opt_arg(args, "name")?;
+    val(crate::sftp_download_to_core(&ctx.state, &ctx.sink, local_dir, path, overwrite, name).await)
 }
 
 #[cfg(feature = "sftp")]
@@ -1087,6 +1086,15 @@ async fn c_sftp_scan_conflicts(ctx: &WebCtx, args: &Value) -> Result<Value, Stri
     val(crate::sftp::scan_conflicts(&ctx.state.sftp_pool, &paths, &dest).await)
 }
 
+/// 粘贴到本地前的同名冲突扫描（只读：列本地目标目录 + 远程源树）
+#[cfg(feature = "sftp")]
+async fn c_sftp_scan_download_conflicts(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let paths: Vec<String> = arg(args, "paths")?;
+    let dest: String = arg(args, "dest")?;
+    crate::ensure_plugin(&ctx.state, "sftp")?;
+    val(crate::sftp::scan_download_conflicts(&ctx.state.sftp_pool, &paths, &dest).await)
+}
+
 #[cfg(feature = "sftp")]
 async fn c_sftp_export_servers(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let target: String = arg(args, "target")?;
@@ -1106,13 +1114,10 @@ async fn c_sftp_export_servers(ctx: &WebCtx, args: &Value) -> Result<Value, Stri
 async fn c_sftp_import_servers(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let file_path: String = arg(args, "filePath")?;
     let master_key: Option<String> = opt_arg(args, "masterKey")?;
-    val(crate::sftp_import_servers_core(
-        &ctx.state,
-        &sftp_servers_path(ctx),
-        file_path,
-        master_key,
+    val(
+        crate::sftp_import_servers_core(&ctx.state, &sftp_servers_path(ctx), file_path, master_key)
+            .await,
     )
-    .await)
 }
 
 /// 未编译 sftp feature 的构建：全部 SFTP 命令统一拒绝（与 GUI「SFTP 插件未编译」同文案）
@@ -1147,6 +1152,7 @@ sftp_stubs!(
     c_sftp_rename,
     c_sftp_move_entry,
     c_sftp_scan_conflicts,
+    c_sftp_scan_download_conflicts,
     c_sftp_export_servers,
     c_sftp_import_servers,
 );
@@ -1194,9 +1200,9 @@ async fn c_diff_text_files(ctx: &WebCtx, args: &Value) -> Result<Value, String> 
             Value::Array(a) => a
                 .iter()
                 .map(|x| {
-                    x.as_str().map(String::from).ok_or_else(|| {
-                        format!("ARG_TYPE|ignorePatterns 应为字符串数组：{}", x)
-                    })
+                    x.as_str()
+                        .map(String::from)
+                        .ok_or_else(|| format!("ARG_TYPE|ignorePatterns 应为字符串数组：{}", x))
                 })
                 .collect(),
             other => Err(format!("ARG_TYPE|ignorePatterns 应为字符串数组：{other}")),
@@ -1256,7 +1262,16 @@ async fn c_find_files(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let is_dir: Option<bool> = opt_arg(args, "isDir")?;
     let exts: Option<Vec<String>> = opt_arg(args, "exts")?;
     tokio::task::spawn_blocking(move || {
-        crate::find::find_files(&pattern, &dir, show_hidden, max_depth, glob, case_sensitive, is_dir, exts)
+        crate::find::find_files(
+            &pattern,
+            &dir,
+            show_hidden,
+            max_depth,
+            glob,
+            case_sensitive,
+            is_dir,
+            exts,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1332,10 +1347,12 @@ async fn c_create_shortcuts(ctx: &WebCtx, args: &Value) -> Result<Value, String>
     let paths: Vec<String> = opt_arg(args, "paths")?.unwrap_or_default();
     let to_desktop: bool = opt_arg(args, "toDesktop")?.unwrap_or(false);
     let link_suffix: String = opt_arg(args, "linkSuffix")?.unwrap_or_else(|| "链接".into());
-    tokio::task::spawn_blocking(move || crate::shortcut::create_shortcuts(&paths, to_desktop, &link_suffix))
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+    tokio::task::spawn_blocking(move || {
+        crate::shortcut::create_shortcuts(&paths, to_desktop, &link_suffix)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
 #[cfg(feature = "index")]
@@ -1354,7 +1371,17 @@ async fn c_index_search(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
         let ps = crate::plugins::PluginState {
             enabled: std::sync::Mutex::new(enabled_map),
         };
-        crate::indexer::search_checked(&ps, &ix, &query, case_sensitive, glob, regex, is_dir, exts, show_hidden)
+        crate::indexer::search_checked(
+            &ps,
+            &ix,
+            &query,
+            case_sensitive,
+            glob,
+            regex,
+            is_dir,
+            exts,
+            show_hidden,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1443,10 +1470,12 @@ async fn c_cancel_http_download(_ctx: &WebCtx, args: &Value) -> Result<Value, St
 async fn c_theme_install(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     let dir = crate::themes::themes_dir_in(&ctx.config_dir);
-    tokio::task::spawn_blocking(move || crate::themes::install_into(&dir, std::path::Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+    tokio::task::spawn_blocking(move || {
+        crate::themes::install_into(&dir, std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
 async fn c_theme_delete(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
@@ -1479,7 +1508,12 @@ async fn c_theme_export(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
 async fn c_set_plugin_enabled(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let id: String = arg(args, "id")?;
     let enabled: bool = arg(args, "enabled")?;
-    val(crate::set_plugin_enabled_core(&ctx.state, &ctx.config_dir, id, enabled))
+    val(crate::set_plugin_enabled_core(
+        &ctx.state,
+        &ctx.config_dir,
+        id,
+        enabled,
+    ))
 }
 
 // ==================== 分发表 ====================
@@ -1578,6 +1612,7 @@ web_commands! {
     // v0.46 同服务器剪切粘贴：服务器端一次 rename（不走中转）
     "sftp_move_entry" => c_sftp_move_entry @ write,
     "sftp_scan_conflicts" => c_sftp_scan_conflicts @ read,
+    "sftp_scan_download_conflicts" => c_sftp_scan_download_conflicts @ read,
     // 导出/导入凭据库：写用户指定路径 / 导入写凭据库
     "sftp_export_servers" => c_sftp_export_servers @ write,
     "sftp_import_servers" => c_sftp_import_servers @ write,

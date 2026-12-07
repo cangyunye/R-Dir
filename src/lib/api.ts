@@ -232,6 +232,10 @@ export const scanConflicts = (paths: string[], dest: string) =>
 export const sftpScanConflicts = (paths: string[], dest: string) =>
   invoke<import("./types").TransferConflict[]>("sftp_scan_conflicts", { paths, dest });
 
+/** 扫描「远程 → 本地」粘贴前的同名冲突（源 sftp URL，目标本地目录；语义同本地 scanConflicts） */
+export const sftpScanDownloadConflicts = (paths: string[], dest: string) =>
+  invoke<import("./types").TransferConflict[]>("sftp_scan_download_conflicts", { paths, dest });
+
 /** v0.28.0 目录复制语义：顶层同名目录重复检测 + `name (2)` 建议名 */
 export interface DirDuplicate {
   src: string;
@@ -636,9 +640,15 @@ export const sftpDownload = (path: string) =>
   invoke<string>("sftp_download", { path, localDir: loadRemoteTempDir() || null });
 
 /** 下载远程文件到指定本地目录（粘贴/拖拽 远程→本地），返回本地路径；
- *  overwrite=true 直接覆盖同名（拖拽经覆盖确认后），false 同名自动加 " (n)" 后缀 */
-export const sftpDownloadTo = (localDir: string, path: string, overwrite = false) =>
-  invoke<string>("sftp_download_to", { localDir, path, overwrite });
+ *  overwrite=true 直接覆盖同名（冲突裁决「覆盖」或拖拽经覆盖确认后）；
+ *  name 为冲突裁决「改名」后的顶层落点名（缺省按远程原名，overwrite=false 时
+ *  同名自动加 " (n)" 后缀——粘贴流程已先弹窗裁决，不再走静默改名） */
+export const sftpDownloadTo = (
+  localDir: string,
+  path: string,
+  overwrite = false,
+  name?: string,
+) => invoke<string>("sftp_download_to", { localDir, path, overwrite, name: name ?? null });
 
 /** 上传本地文件到远程目录（拖拽/复制） */
 export const sftpUpload = (local: string, dest: string, name: string) =>
