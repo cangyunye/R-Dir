@@ -49,7 +49,7 @@ import { TAG_DEFS, tagLabel, type TagDef } from "@/lib/persist";
 import type { OpenerItem, ShellItem, GitToolItem, QuickToolItem } from "@/lib/openerApi";
 import { isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
 import { openersForEntry } from "@/lib/openers";
-import { browsableArchiveOf, isArchiveExt } from "@/lib/filekind";
+import { browsableArchiveOf, canOpenAsText, isArchiveExt } from "@/lib/filekind";
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -141,6 +141,18 @@ export function QuickToolsStrip({
 /** 常用条可见性：仅本地路径（工具只能开本地），受「打开方式」插件开关控制 */
 export function quickStripVisible(pluginOpener: boolean, path: string): boolean {
   return pluginOpener && !isSftpPath(path) && !isNfsPath(path) && !isHttpPath(path);
+}
+
+/**
+ * v0.55 常用工具条对某条目可见的工具：xlsx/docx/zip 等二进制或 Office 文件
+ * 过滤掉 VSCode 磁贴（编辑器打开只会乱码）；其余工具（图片查看器等）不受影响。
+ * 判定与条目菜单固定行共用 canOpenAsText，保证两处显隐一致。
+ */
+export function quickToolsForEntry(
+  tools: QuickToolItem[],
+  entry: { is_dir: boolean; extension: string; is_symlink?: boolean },
+): QuickToolItem[] {
+  return canOpenAsText(entry) ? tools : tools.filter((qt) => qt.id !== "vscode");
 }
 
 /** 本地路径判定（git 探测/分支切换仅对本地目录有意义；sftp/nfs/http 不做） */
@@ -463,6 +475,10 @@ export function EntryContextMenuContent({
   const show = (id: string) => menuCfg?.[id] ?? true;
   // 快捷链接仅本地路径（.lnk / 符号链接落在本地磁盘）
   const quickLinksOk = !isSftpPath(entry.path) && !isNfsPath(entry.path) && !isHttpPath(entry.path);
+  // v0.55 编辑器快捷项（固定行 + 常用条 VSCode 磁贴）只对文本类条目出现：
+  // xlsx/docx/zip/图片等二进制文件在编辑器里只会是乱码，直接隐藏避免误点
+  const textEditorOk = canOpenAsText(entry);
+  const visibleQuickTools = quickToolsForEntry(quickTools, entry);
   return (
     <ContextMenuContent
       className="min-w-48"
@@ -478,10 +494,10 @@ export function EntryContextMenuContent({
         }
       }}
     >
-      {quickStripVisible(pluginOpener, entry.path) && (
+      {quickStripVisible(pluginOpener, entry.path) && visibleQuickTools.length > 0 && (
         <QuickToolsStrip
           path={entry.path}
-          tools={quickTools}
+          tools={visibleQuickTools}
           onOpen={onOpenQuickTool}
           onConfigure={onConfigureQuickTools}
         />
@@ -490,7 +506,7 @@ export function EntryContextMenuContent({
       <ContextMenuItem onClick={() => onOpen(entry)}>
         <FolderInput className="mr-2 h-4 w-4" /> {t("打开")}
       </ContextMenuItem>
-      {show("vscode") && pluginOpener && !vscodeInQuick && (
+      {show("vscode") && pluginOpener && textEditorOk && !vscodeInQuick && (
         // v0.29.0 内置直启：文件=VSCode 打开该文件，目录=作为工作区打开；未安装置灰
         <ContextMenuItem
           disabled={!vscodeDetected}

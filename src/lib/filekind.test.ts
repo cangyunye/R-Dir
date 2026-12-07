@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fileKindOf, isArchiveExt, THUMBNAIL_KINDS, FILE_KINDS, matchesSearchType, searchTypeParams } from "./filekind";
+import { canOpenAsText, fileKindOf, isArchiveExt, THUMBNAIL_KINDS, FILE_KINDS, matchesSearchType, searchTypeParams } from "./filekind";
 
 const mk = (is_dir: boolean, extension: string, is_symlink?: boolean) => ({
   is_dir,
@@ -58,6 +58,41 @@ describe("fileKindOf（v0.27 文件类型分类）", () => {
     expect(isArchiveExt("xz")).toBe(false);
     expect(isArchiveExt("txt")).toBe(false);
     expect(isArchiveExt("")).toBe(false);
+  });
+});
+
+describe("canOpenAsText（右键编辑器快捷项过滤，v0.55）", () => {
+  it("文本 / 代码 / 未知类型 / 目录可交给文本编辑器", () => {
+    for (const ext of ["txt", "md", "log", "rs", "ts", "tsx", "json", "yaml", "yml", "toml", "xml", ""]) {
+      expect(canOpenAsText(mk(false, ext))).toBe(true);
+    }
+    expect(canOpenAsText(mk(false, "xyz"))).toBe(true); // 未知扩展名按文本兜底
+    expect(canOpenAsText(mk(true, ""))).toBe(true); // 目录 = 作为工作区
+    expect(canOpenAsText(mk(true, "zip"))).toBe(true);
+  });
+
+  it("Office 二进制文档 / 图片 / 音视频 / 压缩包 / PDF / 可执行文件不出现", () => {
+    for (const ext of ["xlsx", "xls", "xlsm", "docx", "doc", "pptx", "ppt", "odt", "ods", "pdf"]) {
+      expect(canOpenAsText(mk(false, ext))).toBe(false);
+    }
+    for (const ext of ["png", "jpg", "gif", "webp", "ico", "mp4", "mkv", "mp3", "flac", "zip", "7z", "rar", "gz"]) {
+      expect(canOpenAsText(mk(false, ext))).toBe(false);
+    }
+    for (const ext of ["exe", "msi", "dmg", "apk", "deb"]) {
+      expect(canOpenAsText(mk(false, ext))).toBe(false);
+    }
+  });
+
+  it("CSV / SVG 被归到 sheet / image，但内容为纯文本仍放行", () => {
+    expect(fileKindOf(mk(false, "csv"))).toBe("sheet");
+    expect(canOpenAsText(mk(false, "csv"))).toBe(true);
+    expect(fileKindOf(mk(false, "svg"))).toBe("image");
+    expect(canOpenAsText(mk(false, "svg"))).toBe(true);
+  });
+
+  it("扩展名大小写不敏感", () => {
+    expect(canOpenAsText(mk(false, "XLSX"))).toBe(false);
+    expect(canOpenAsText(mk(false, "CSV"))).toBe(true);
   });
 });
 
