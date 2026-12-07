@@ -84,9 +84,9 @@ export function ContextMenu({
       className="absolute z-40 w-[180px] rounded-md border border-border bg-background p-1 shadow-[0_10px_26px_-8px_rgb(9_9_11/0.22),0_2px_6px_rgb(9_9_11/0.08)]"
       style={{ left, top }}
     >
-      {items.map((item) =>
+      {items.map((item, index) =>
         'separator' in item ? (
-          <div key={item.id} className="my-1 h-px bg-border" role="separator" />
+          <div key={'sep-' + index} className="my-1 h-px bg-border" role="separator" />
         ) : (
           <button
             key={item.id}

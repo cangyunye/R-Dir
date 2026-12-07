@@ -81,6 +81,34 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`).first()).toBeVisible();
     await expect(page.getByTitle("App menu")).toBeVisible();
   });
+  test("JSON 预览：工具栏 / 计数 / 右键菜单为英文（v0.58）", async ({ page }) => {
+    await page.getByTestId("preview-app-toggle").click();
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill("/mock/home/Documents/configs");
+    await addr.press("Enter");
+    await expect(page.locator('[data-path="/mock/home/Documents/configs/settings.json"]')).toBeVisible();
+    await page.locator('[data-path="/mock/home/Documents/configs/settings.json"]').click();
+
+    const json = page.getByTestId("preview-json");
+    await expect(json).toContainText("server");
+    await expect(json.getByRole("button", { name: "Tree", exact: true })).toBeVisible();
+    await expect(json.getByRole("button", { name: "Raw", exact: true })).toBeVisible();
+    await expect(json.getByRole("button", { name: "Filter", exact: true })).toBeVisible();
+    await expect(json.getByRole("button", { name: "Highlight all" })).toBeVisible();
+    await expect(json.getByPlaceholder("Search keys, values…")).toBeVisible();
+    await expect(json).toContainText("items total");
+    await expect(json.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect(json.getByRole("button", { name: "Copy key" })).toBeVisible();
+
+    await json.getByText("server").click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Copy key" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Copy value" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Copy subtree as formatted JSON" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "View in raw" })).toBeVisible();
+  });
+
   test("XML 预览：工具栏 / 状态栏 / 底部操作条为英文（v0.57）", async ({ page }) => {
     await page.getByTestId("preview-app-toggle").click();
     await page.locator("[data-pathbar-edit]").first().click();
