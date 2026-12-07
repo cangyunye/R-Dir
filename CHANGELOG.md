@@ -8,6 +8,8 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 
 ## v0.55.1 (2026-12-07)
 
+> 修复：右键二进制 / Office 文件仍出现「用 Visual Studio Code 打开」快捷项。
+
 - **修复：右键 xlsx / docx / zip 等二进制或 Office 文件仍显示「用 Visual Studio Code 打开」**——该快捷项（条目菜单固定行与常用工具条 VSCode 磁贴）此前只看「打开方式」插件开关与路径类型，不看文件类型，任何条目都会出现。现按 `filekind` 分类放行：目录、文本、代码与未知扩展名保留（目录 = 作为工作区），图片 / 音视频 / 压缩包 / PDF / 可执行文件 / Office 文档（doc/docx/xls/xlsx/ppt/pptx…）一律隐藏；CSV / SVG 虽被归到 sheet / image，内容本身是纯文本仍放行。常用条过滤后若无其它工具则整条不渲染，避免只剩「＋」。新增 `canOpenAsText` 纯函数 + `quickToolsForEntry` 过滤函数，单测 8 条覆盖文本/Office/图片/压缩包/大小写/CSV-SVG 例外。
 
 ## v0.55.0 (2026-12-06)
