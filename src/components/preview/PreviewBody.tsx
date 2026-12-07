@@ -14,6 +14,7 @@ import {
   PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_SHEET_MAX_BYTES,
   PREVIEW_TEXT_MAX_BYTES,
+  PREVIEW_XML_MAX_BYTES,
   previewKindOf,
   IDENTITY_TRANSFORM,
   type ImageTransform,
@@ -25,6 +26,7 @@ import { useT } from "@/lib/LanguageProvider";
 import { ImageView } from "./ImageView";
 import { SheetView } from "./SheetView";
 import { TextView } from "./TextView";
+import { XmlView } from "./XmlView";
 
 function Placeholder() {
   const t = useT();
@@ -96,6 +98,13 @@ export function PreviewBody({
     case "text-probe":
       // v0.42 未知类型：内容探测路由（图片/文本/二进制/超大），门槛判定在 TextProbe 内
       return <TextProbe entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={onImageNaturalSize} />;
+    case "xml":
+      // v0.57 XML 树形预览：后端 xml_outline 只读解析；8MB 前守卫回信息卡（后端同上限）
+      return entry.size > PREVIEW_XML_MAX_BYTES ? (
+        <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
+      ) : (
+        <XmlView entry={entry} onToast={onToast} />
+      );
     case "sheet":
       // v0.55 表格预览：calamine 只读解析，仅表格内容；50MB 前守卫回信息卡
       return entry.size > PREVIEW_SHEET_MAX_BYTES ? (

@@ -149,7 +149,8 @@ pnpm tauri build   # 产物在 src-tauri/target/release/bundle/
 - **形态**：拖动左缘可调宽（280–720px），宽度与展开状态自动记忆；命令面板（`Ctrl/⌘+K`）也有「预览栏（展开 / 收起）」。
 - **按类型预览**：
   - **图片**：大图适配显示；滚轮以光标为中心缩放、拖拽平移、双击切换 100%/适配；GIF 保持动画；>30MB 大图回退为缩略图放大。
-  - **文本**：txt/md/log/ini 之外，代码与数据格式（json/yaml/toml/xml/html/css/sh/py/rs/sql/csv/tsv…）、点文件与约定名（`.gitignore` / `.env` / `.bashrc` / Makefile / Dockerfile / LICENSE…）均可预览（v0.30）；UTF-16（LE/BE）自动识别解码；非 UTF-8 文本按 GBK 自动识别解码并在顶部提示（v0.44；繁体 / 日文等其他编码可能显示为错字），GBK 也解不开的按替换符显示并提示；超过 256KB 渲染前 256KB 并提示（读取上限 2MB）。
+  - **文本**：txt/md/log/ini 之外，代码与数据格式（json/yaml/toml/html/css/sh/py/rs/sql…）、点文件与约定名（`.gitignore` / `.env` / `.bashrc` / Makefile / Dockerfile / LICENSE…）均可预览（v0.30）；UTF-16（LE/BE）自动识别解码；非 UTF-8 文本按 GBK 自动识别解码并在顶部提示（v0.44；繁体 / 日文等其他编码可能显示为错字），GBK 也解不开的按替换符显示并提示；超过 256KB 渲染前 256KB 并提示（读取上限 2MB）。
+  - **XML（v0.57）**：xml/xsd/xsl/xslt/xaml/plist/csproj/props/resx 等本地文件显示只读结构树——元素/属性/文本片段、展开折叠、搜索、只看节点、树/源码切换、右键复制；8MB / 20,000 节点上限，畸形 XML 显示已解析部分与中断行号，二进制 plist 回退信息卡。
   - **PDF/Office**（doc/xlsx/ppt 等）：显示首页缩略图 + 元信息，配合「外部打开」查看全文。
   - **远程文件**（v0.31.1）：SFTP 文件显示信息卡 + **「下载到本地并打开」**按钮；HTTP 文件提供「在浏览器中打开」；底部「外部打开」对 SFTP 文件标为「下载并打开」。
   - 其他类型：显示信息卡（图标 + 大小 + 时间）。

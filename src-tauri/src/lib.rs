@@ -23,6 +23,7 @@ mod remote_temp;
 mod search;
 mod sheet_preview;
 mod sizestat;
+mod xml_preview;
 mod text_diff;
 mod themes;
 mod thumbs;
@@ -3504,6 +3505,7 @@ pub fn run() {
         preview::probe_local_file,
         sheet_preview::sheet_info,
         sheet_preview::sheet_read,
+        xml_preview::xml_outline,
         native_icon::native_icon_get,
         scan_conflicts,
         scan_dir_duplicates,

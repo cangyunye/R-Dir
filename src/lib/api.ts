@@ -909,6 +909,11 @@ export const sheetRead = (
     maxCols,
   });
 
+// ---- v0.57 XML 树形预览（xml_preview::xml_outline；仅本地，非本地返回 null） ----
+
+export const xmlOutline = (path: string) =>
+  invoke<import("./types").XmlOutline | null>("xml_outline", { path });
+
 // ---- v0.55 系统原生文件图标（按扩展名/exe 按文件；不支持平台/无关联返回 null） ----
 
 export const nativeIconGet = (ext: string, path: string | null, size: number) =>

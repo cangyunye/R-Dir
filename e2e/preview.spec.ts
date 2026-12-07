@@ -601,3 +601,42 @@ test.describe("图文浏览模式", () => {
     await expect(page.getByTestId("browse-mode")).toHaveCount(0);
   });
 });
+
+
+test.describe("XML 树形预览（v0.57）", () => {
+  const XML = "/mock/xml";
+
+  async function gotoXml(page: import("@playwright/test").Page) {
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill(XML);
+    await addr.press("Enter");
+    await expect(page.locator(`[data-path="${XML}/AndroidManifest.xml"]`)).toBeVisible();
+  }
+
+  test("X1 manifest 出树/属性；切源码懒读", async ({ page }) => {
+    await openPreview(page);
+    await gotoXml(page);
+    await page.locator(`[data-path="${XML}/AndroidManifest.xml"]`).click();
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toBeVisible();
+    await expect(xml).toContainText("manifest");
+    await expect(xml).toContainText("android:name");
+    // activity 在第二层，默认折叠；点 chevron 展开后属性行出现
+    const activityRow = page.getByRole("treeitem").filter({ hasText: "<activity>" });
+    await activityRow.getByRole("button", { name: /展开 activity/ }).click();
+    await expect(xml).toContainText(".MainActivity");
+    await page.getByRole("button", { name: "源码" }).click();
+    await expect(page.locator("[data-xml-source]")).toContainText("manifest");
+  });
+
+  test("X2 畸形 XML：部分树 + 行号提示 + 查看源码", async ({ page }) => {
+    await openPreview(page);
+    await gotoXml(page);
+    await page.locator(`[data-path="${XML}/broken.xml"]`).click();
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toContainText("XML 不完整 · 第 3 行");
+    await expect(xml).toContainText("manifest");
+    await expect(xml.getByRole("button", { name: "查看源码" })).toBeVisible();
+  });
+});

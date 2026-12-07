@@ -337,8 +337,13 @@ export function BrowseMode({
 
       {/* 中央内容（文本/表格包主题卡保证任何主题下可读；表格卡不限 A4 宽度，横向铺开数据） */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {current && previewKindOf(current) === "text" ? (
-          <div className="mx-auto h-full w-full max-w-4xl p-4">
+        {current && (previewKindOf(current) === "text" || previewKindOf(current) === "xml") ? (
+          <div
+            className={cn(
+              "mx-auto h-full w-full p-4",
+              previewKindOf(current) === "xml" ? "max-w-5xl" : "max-w-4xl",
+            )}
+          >
             <div className="h-full overflow-hidden rounded-lg bg-background shadow-xl">
               <PreviewBody entry={current} onOpenExternal={onOpenExternal} onToast={onToast} />
             </div>

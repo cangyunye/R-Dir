@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PreviewBody } from "./PreviewBody";
-import { probeLocalFile } from "@/lib/api";
+import { probeLocalFile, xmlOutline } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   probeLocalFile: vi.fn(),
+  xmlOutline: vi.fn(),
   previewData: vi.fn().mockResolvedValue(null),
   // v0.54 压缩包查看：ArchiveInline 列目录桩
   zipList: vi.fn().mockResolvedValue({
@@ -27,6 +28,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   }),
 }));
 const mockProbe = vi.mocked(probeLocalFile);
+const mockXml = vi.mocked(xmlOutline);
 
 function entry(path: string, over: Partial<FileEntry> = {}): FileEntry {
   const name = path.replace(/\/+$/, "").split("/").pop() ?? path;
@@ -123,6 +125,33 @@ describe("PreviewBody 未知类型试探（v0.42 text-probe → TextProbe 探测
     render(<PreviewBody entry={entry("/mock/home/p-huge", { size: 9 * 1024 * 1024 })} />);
     const card = await screen.findByTestId("preview-info");
     expect(card.textContent).toContain("此类型暂不支持预览");
+  });
+});
+
+describe("PreviewBody XML 树形预览（v0.57）", () => {
+  it("xml → XmlView；8MB 以上回信息卡（不发解析）", async () => {
+    mockXml.mockResolvedValueOnce({
+      root: {
+        tag: "manifest",
+        attrs: [],
+        text: "",
+        line: 1,
+        children: [],
+      },
+      nodeCount: 1,
+      truncated: false,
+      encoding: "UTF-8",
+      lossy: false,
+    });
+    render(<PreviewBody entry={entry("/mock/xml/a.xml")} />);
+    await waitFor(() => expect(screen.getByTestId("preview-xml")).toBeTruthy());
+    expect(mockXml).toHaveBeenCalledWith("/mock/xml/a.xml");
+  });
+
+  it("xml 超过 8MB → InfoCard，不调用 xml_outline", () => {
+    render(<PreviewBody entry={entry("/mock/xml/big.xml", { size: 9 * 1024 * 1024 })} />);
+    expect(screen.getByTestId("preview-info")).toBeTruthy();
+    expect(mockXml).not.toHaveBeenCalled();
   });
 });
 

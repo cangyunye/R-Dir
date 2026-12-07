@@ -23,7 +23,7 @@
 import type { FileEntry } from "@/lib/types";
 import { fileKindOf } from "@/lib/filekind";
 
-export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet";
+export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet" | "xml";
 
 /** 原图字节上限：超过后回退缩略图放大（后端 preview_data 同步把关） */
 export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -33,6 +33,17 @@ export const PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
 /** 表格预览字节上限：calamine 把工作簿整体读入内存、分隔文本也整读解码，前端预守卫（后端 100MB 硬上限） */
 export const PREVIEW_SHEET_MAX_BYTES = 50 * 1024 * 1024;
+/** XML 树形预览字节上限（v0.57）：与后端 text_diff::MAX_TEXT_BYTES 对齐 */
+export const PREVIEW_XML_MAX_BYTES = 8 * 1024 * 1024;
+
+/** v0.57 XML 树形预览扩展名（含常见工程/配置文件；.svg 保持图片、.html 保持文本、
+ *  .axml 是 Android 编译后的二进制 XML 不纳入）。 */
+const XML_PREVIEW_EXTS = new Set([
+  "xml", "xsd", "xsl", "xslt", "xaml", "xib", "storyboard", "plist",
+  "csproj", "fsproj", "vbproj", "vcxproj", "proj", "props", "targets", "nuspec",
+  "resx", "rss", "atom", "opml", "wsdl", "kml", "gpx", "drawio", "ui", "qrc",
+  "iml", "manifest", "wxs", "wxi", "xamlx", "filters",
+]);
 
 /** 表格预览扩展名：v0.55 calamine（xlsx/xlsm/xlsb/xls/ods），v0.56 补 csv/tsv/tab
  *  分隔文本（同一套 SheetInfo/SheetData 协议、自动 UTF-8/GBK 解码与分隔符嗅探）。
@@ -100,6 +111,8 @@ export function isTextLike(entry: FileEntry): boolean {
 /** 该条目在预览栏/浏览模式中的呈现方式 */
 export function previewKindOf(entry: FileEntry): PreviewKind {
   if (entry.is_dir || isRemotePath(entry.path)) return "info";
+  // v0.57 XML 树形预览：必须放在 isTextLike 之前，xml/xsd/csproj/plist 等会先命中文本桶。
+  if (XML_PREVIEW_EXTS.has(entry.extension)) return "xml";
   if (isTextLike(entry)) return "text";
   // v0.55 表格预览（calamine 支持的电子表格；csv/tsv 已在上面按原文文本先行命中）
   if (SHEET_PREVIEW_EXTS.has(entry.extension)) return "sheet";
@@ -127,7 +140,7 @@ export type BrowseKind = "image" | "video" | "audio" | "text" | "doc" | "sheet" 
 export function browseKindOf(entry: FileEntry): BrowseKind {
   const pk = previewKindOf(entry);
   if (pk === "image") return "image";
-  if (pk === "text" || pk === "text-probe") return "text";
+  if (pk === "text" || pk === "text-probe" || pk === "xml") return "text";
   if (pk === "sheet") return "sheet";
   if (pk === "doc") return "doc";
   // info 桶按 filekind 细分：视频/音频独立成类（未来播放器接入），其余归 other
@@ -149,6 +162,8 @@ export function isPreviewable(entry: FileEntry): boolean {
 export const PREVIEW_CENTER_A4_ASPECT = 210 / 297;
 /** 表格宽屏比例（宽/高 = 16/9）：Excel 数据横向铺开，居中大窗不再套 A4 纸页宽度 */
 export const PREVIEW_CENTER_SHEET_ASPECT = 16 / 9;
+/** XML 树宽高比（4:3）：层级缩进 + 属性值需要横向空间，但不像表格那样铺满 */
+export const PREVIEW_CENTER_XML_ASPECT = 4 / 3;
 /** 内容区占容器高的上限比例（保证不超出上下屏幕） */
 export const PREVIEW_CENTER_HEIGHT_RATIO = 0.88;
 /** 内容区占容器宽的上限比例 */

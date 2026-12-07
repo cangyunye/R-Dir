@@ -61,14 +61,28 @@ describe("previewKindOf", () => {
     }
   });
 
-  it("v0.30 代码类（json/yaml/toml/xml/sh/py…）同为纯文本 → text", () => {
-    for (const ext of ["json", "yaml", "yml", "toml", "xml", "html", "css", "sh", "py", "rs", "ts", "sql"]) {
+  it("v0.30 代码类（json/yaml/toml/sh/py…）同为纯文本 → text", () => {
+    for (const ext of ["json", "yaml", "yml", "toml", "html", "css", "sh", "py", "rs", "ts", "sql"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
   });
 
+  it("v0.57 XML / 工程配置 → xml；svg 仍图片、html 仍文本", () => {
+    for (const ext of [
+      "xml", "xsd", "xsl", "xslt", "xaml", "plist", "csproj", "fsproj", "vbproj",
+      "vcxproj", "props", "targets", "nuspec", "resx", "rss", "atom", "opml",
+      "wsdl", "xib", "storyboard", "manifest",
+    ]) {
+      expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("xml");
+    }
+    expect(previewKindOf(entry({ name: "a.svg", extension: "svg" }))).toBe("image");
+    expect(previewKindOf(entry({ name: "a.html", extension: "html" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "a.xml", extension: "xml" }))).toBe("text");
+    expect(isPreviewable(entry({ name: "a.xml", extension: "xml" }))).toBe(true);
+  });
+
   it("v0.30 补充的纯文本扩展名（ini 同族配置 / 脚本 / 字幕 / 工程文件）→ text", () => {
-    for (const ext of ["cfg", "properties", "reg", "bat", "ps1", "srt", "lock", "patch", "csproj", "jsonc"]) {
+    for (const ext of ["cfg", "properties", "reg", "bat", "ps1", "srt", "lock", "patch", "jsonc"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
   });

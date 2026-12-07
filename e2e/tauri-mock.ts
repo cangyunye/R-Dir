@@ -42,6 +42,10 @@ export async function installTauriMock(page: Page): Promise<void> {
       [`${HOME}/Documents/configs/.gitignore`]: "node_modules\ndist\n",
       [`${HOME}/Documents/configs/Makefile`]: "all:\n\techo built\n",
       [`${HOME}/Documents/configs/.env.local`]: "RDIR_MODE=test\n",
+      // v0.57 XML 树形预览夹具（独立 /mock/xml，避开家目录/配置目录的既有计数断言）
+      ["/mock/xml/AndroidManifest.xml"]:
+        '<?xml version="1.0" encoding="utf-8"?>\n<manifest package="com.example.mewmew">\n  <uses-permission android:name="android.permission.INTERNET" />\n  <application android:name=".App">\n    <activity android:name=".MainActivity" />\n  </application>\n</manifest>',
+      ["/mock/xml/broken.xml"]: '<manifest>\n  <application>\n    <activity android:name=".Broken"',
       // v0.42 未知类型试探夹具：无扩展名文本（有内容；注意夹具目录是 /mock/probe，不在家目录下）
       ["/mock/probe/payload"]: "payload probe line\n第二行\n",
     };
@@ -58,6 +62,11 @@ export async function installTauriMock(page: Page): Promise<void> {
         { name: "backup.tar.gz", size: 4096 },
         { name: "legacy.7z", size: 2048 },
         { name: "bare.xz", size: 1024 },
+      ],
+      // v0.57 XML 树形预览夹具（独立顶层目录，避免影响家目录/配置目录既有断言）
+      "/mock/xml": [
+        { name: "AndroidManifest.xml", size: 512 },
+        { name: "broken.xml", size: 256 },
       ],
       // v0.42 未知类型试探夹具：无扩展名文本 / 无扩展名二进制 / 嗅探图片 / 超大（独立顶层目录，家目录保持 6 项）
       "/mock/probe": [
@@ -357,6 +366,72 @@ export async function installTauriMock(page: Page): Promise<void> {
           totalCols: all[0].length,
           cells: all.slice(rowStart, rowEnd + 1),
           truncated: false,
+        };
+      },
+      // v0.57 XML 树形预览桩：返回一份固定的 manifest 树 / broken 部分树 + issue
+      xml_outline: (a) => {
+        const p = String(a.path ?? "");
+        if (p === "/mock/xml/broken.xml") {
+          return {
+            root: {
+              tag: "manifest",
+              attrs: [],
+              text: "",
+              line: 1,
+              children: [
+                {
+                  tag: "application",
+                  attrs: [],
+                  text: "",
+                  line: 2,
+                  children: [],
+                  truncated: true,
+                },
+              ],
+            },
+            nodeCount: 2,
+            truncated: false,
+            encoding: "GBK",
+            lossy: false,
+            issue: { kind: "parse", line: 3, message: "XML 提前结束（缺少闭合标签）" },
+          };
+        }
+        if (p !== "/mock/xml/AndroidManifest.xml") return null;
+        return {
+          root: {
+            tag: "manifest",
+            attrs: [{ name: "package", value: "com.example.mewmew" }],
+            text: "",
+            line: 2,
+            children: [
+              {
+                tag: "uses-permission",
+                attrs: [{ name: "android:name", value: "android.permission.INTERNET" }],
+                text: "",
+                line: 3,
+                children: [],
+              },
+              {
+                tag: "application",
+                attrs: [{ name: "android:name", value: ".App" }],
+                text: "",
+                line: 4,
+                children: [
+                  {
+                    tag: "activity",
+                    attrs: [{ name: "android:name", value: ".MainActivity" }],
+                    text: "",
+                    line: 5,
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          },
+          nodeCount: 4,
+          truncated: false,
+          encoding: "UTF-8",
+          lossy: false,
         };
       },
       // v0.55 原生图标桩：仅 docx 回 1x1 PNG data URL（前端展示系统原生图标形态），

@@ -56,6 +56,8 @@ globset = "0.4"
 encoding_rs = "0.8"
 # v0.55 表格预览（xlsx/xlsm/xlsb/xls/ods 只读解析）：chrono 特性出日期类型
 calamine = { version = "0.39", features = ["chrono"] }
+# v0.57 XML 树形预览：quick-xml 已在 calamine/plist 的依赖树里，直接声明不新增 crate
+quick-xml = "0.42"
 # 表格预览日期/时长格式化（已在依赖树，此处转直接使用）
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # v0.37 覆盖确认弹窗的单文件指纹：本地文件流式 MD5（源/目标对比展示）

@@ -15,6 +15,7 @@ import { PreviewBody } from "@/components/preview/PreviewBody";
 import {
   PREVIEW_CENTER_A4_ASPECT,
   PREVIEW_CENTER_SHEET_ASPECT,
+  PREVIEW_CENTER_XML_ASPECT,
   computeCenterWindowSize,
   previewKindOf,
 } from "@/lib/preview";
@@ -59,9 +60,14 @@ export function PreviewCenter({
   const [box, setBox] = useState({ w: 0, h: 0 });
   /** 头+底 chrome 高度（首帧量测前用估算值，避免尺寸跳变过大） */
   const [chromeH, setChromeH] = useState(84);
-  /** 表格（Excel/ODS）用 16:9 宽屏；文本/文档仍 A4 */
+  /** 表格（Excel/ODS）用 16:9 宽屏；XML 用 4:3；文本/文档仍 A4 */
   const isSheet = entry !== null && previewKindOf(entry) === "sheet";
-  const defaultAspect = isSheet ? PREVIEW_CENTER_SHEET_ASPECT : PREVIEW_CENTER_A4_ASPECT;
+  const isXml = entry !== null && previewKindOf(entry) === "xml";
+  const defaultAspect = isSheet
+    ? PREVIEW_CENTER_SHEET_ASPECT
+    : isXml
+      ? PREVIEW_CENTER_XML_ASPECT
+      : PREVIEW_CENTER_A4_ASPECT;
   /** 内容宽高比：默认按类型（表格 16:9 / 文本 A4）；图片 onLoad 上报自然宽高比，换文件回落 */
   const [aspect, setAspect] = useState(defaultAspect);
 

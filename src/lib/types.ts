@@ -441,6 +441,44 @@ export interface SheetData {
   truncated: boolean;
 }
 
+// ---- v0.57 XML 树形预览（xml_preview::xml_outline；只读结构树） ----
+
+export interface XmlAttr {
+  name: string;
+  value: string;
+}
+
+/** 后端返回的节点（尚未补 id/parent/depth/seg；前端 indexTree 后使用） */
+export interface XmlNodeWire {
+  tag: string;
+  attrs: XmlAttr[];
+  text: string;
+  children: XmlNodeWire[];
+  /** 1 起；元素起始标签所在行 */
+  line: number;
+  /** 该节点的属性/文本/子树被上限截断 */
+  truncated?: boolean;
+}
+
+export interface XmlIssue {
+  /** parse = 部分树 + 行号；binary = 二进制回退；tooLarge = 超 8MB；io = 读取失败 */
+  kind: "parse" | "binary" | "tooLarge" | "io";
+  line?: number;
+  message: string;
+}
+
+export interface XmlOutline {
+  root: XmlNodeWire | null;
+  nodeCount: number;
+  /** 节点 / 深度 / 属性 / 文本任一被上限截断 */
+  truncated: boolean;
+  /** 读取层实际解码：UTF-8 / UTF-16LE / GBK … */
+  encoding: string;
+  /** 解码含替换符（近似字符） */
+  lossy: boolean;
+  issue?: XmlIssue;
+}
+
 // ---- v0.7 窗口分享 ----
 export interface ShareConnLog {
   ip: string;

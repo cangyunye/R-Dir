@@ -33,6 +33,21 @@
   --folder: oklch(0.8 0.15 80);
   --ok: oklch(0.68 0.14 150);
   --shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+
+  /* v0.57 XML 树形预览：语法三色 + 选中/命中/状态色 */
+  --xml-tag: #0369a1;
+  --xml-attr: #b45309;
+  --xml-value: #047857;
+  --xml-text: #52525b;
+  --xml-punct: #a1a1aa;
+  --xml-selection: #e0f2fe;
+  --xml-selection-bar: #0284c7;
+  --xml-hit-bg: #fef08a;
+  --xml-hit-fg: #713f12;
+  --xml-warn-bg: #fffbeb;
+  --xml-warn-fg: #b45309;
+  --xml-error-bg: #fef2f2;
+  --xml-error-fg: #b91c1c;
 }
 
 .dark {
@@ -59,6 +74,21 @@
   --folder: oklch(0.83 0.14 80);
   --ok: oklch(0.72 0.13 155);
   --shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+
+  /* v0.57 XML 树形预览：深色语法三色 + 选中/命中/状态色 */
+  --xml-tag: #7dd3fc;
+  --xml-attr: #fcd34d;
+  --xml-value: #6ee7b7;
+  --xml-text: #a1a1aa;
+  --xml-punct: #71717a;
+  --xml-selection: #0c4a6e;
+  --xml-selection-bar: #38bdf8;
+  --xml-hit-bg: #854d0e;
+  --xml-hit-fg: #fef9c3;
+  --xml-warn-bg: #2a1f0a;
+  --xml-warn-fg: #fbbf24;
+  --xml-error-bg: #2b1416;
+  --xml-error-fg: #fca5a5;
 }
 
 @theme inline {
