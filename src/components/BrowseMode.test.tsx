@@ -2,12 +2,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { BrowseMode } from "./BrowseMode";
 import { probeFile } from "@/lib/probe";
-import { probeLocalFile } from "@/lib/api";
+import { probeLocalFile, sheetInfo, sheetRead } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   probeLocalFile: vi.fn(),
+  sheetInfo: vi.fn().mockResolvedValue(null),
+  sheetRead: vi.fn().mockResolvedValue(null),
 }));
 const mockProbe = vi.mocked(probeLocalFile);
 
@@ -192,6 +194,51 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
       expect(screen.queryByTitle("相册面板"), name).toBeNull();
       unmount();
     }
+  });
+
+  it("v0.55 表格跟随应用主题：浅色不强制深色、深色自动切深，黑色外壳保留", async () => {
+    vi.mocked(sheetInfo).mockResolvedValue({
+      format: "xlsx",
+      sheets: [{ name: "数据", hidden: false }],
+    });
+    vi.mocked(sheetRead).mockResolvedValue({
+      startRow: 0,
+      startCol: 0,
+      totalRows: 1,
+      totalCols: 1,
+      truncated: false,
+      cells: [[{ t: "s", v: "A" }]],
+    });
+    document.documentElement.classList.remove("dark");
+    const light = render(
+      <BrowseMode
+        list={[entry("d.xlsx")]}
+        primaryPath="/mock/home/d.xlsx"
+        onNavigate={vi.fn()}
+        {...base}
+      />,
+    );
+    const lightSheet = await screen.findByTestId("preview-sheet");
+    // auto：不写 data-mode，浅/深交给 html.dark 的 CSS 变量
+    expect(lightSheet.getAttribute("data-mode")).toBeNull();
+    expect(screen.getByTestId("sheet-theme-toggle").getAttribute("title")).toContain("深色");
+    expect(screen.getByTestId("browse-mode").className).toContain("bg-black/90");
+    light.unmount();
+
+    document.documentElement.classList.add("dark");
+    const dark = render(
+      <BrowseMode
+        list={[entry("d.xlsx")]}
+        primaryPath="/mock/home/d.xlsx"
+        onNavigate={vi.fn()}
+        {...base}
+      />,
+    );
+    const darkSheet = await screen.findByTestId("preview-sheet");
+    expect(darkSheet.getAttribute("data-mode")).toBeNull();
+    expect(screen.getByTestId("sheet-theme-toggle").getAttribute("title")).toContain("浅色");
+    dark.unmount();
+    document.documentElement.classList.remove("dark");
   });
 
   it("v0.55 非图片类型：图片专属键不吞导航；Ctrl+←→ 不旋转；G 仍可开关缩略图条", () => {

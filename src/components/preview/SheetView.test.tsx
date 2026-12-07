@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { SheetView } from "./SheetView";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
+import { SheetView, autoScrollVelocity } from "./SheetView";
 import { sheetInfo, sheetRead } from "@/lib/api";
 import type { SheetCell, SheetData, SheetInfo } from "@/lib/types";
 
@@ -41,6 +41,31 @@ function setupClipboard() {
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   return writeText;
 }
+
+describe("autoScrollVelocity 拖选自动滚动速度", () => {
+  const rect = { left: 0, top: 40, right: 400, bottom: 300 };
+
+  it("安全区不滚；上/下/左/右/角落各自给出正确方向", () => {
+    expect(autoScrollVelocity({ x: 200, y: 150 }, rect)).toEqual({ dx: 0, dy: 0 });
+    expect(autoScrollVelocity({ x: 200, y: 20 }, rect).dy).toBeLessThan(0);
+    expect(autoScrollVelocity({ x: 200, y: 320 }, rect).dy).toBeGreaterThan(0);
+    expect(autoScrollVelocity({ x: 10, y: 150 }, rect).dx).toBeLessThan(0);
+    expect(autoScrollVelocity({ x: 390, y: 150 }, rect).dx).toBeGreaterThan(0);
+    const corner = autoScrollVelocity({ x: 420, y: 340 }, rect);
+    expect(corner.dx).toBeGreaterThan(0);
+    expect(corner.dy).toBeGreaterThan(0);
+  });
+
+  it("越界越远越快且封顶；贴边 1px 也给最小步长", () => {
+    const near = autoScrollVelocity({ x: 200, y: rect.bottom - 27 }, rect);
+    const far = autoScrollVelocity({ x: 200, y: rect.bottom + 400 }, rect);
+    expect(near.dy).toBeGreaterThan(0);
+    expect(far.dy).toBeGreaterThan(near.dy);
+    expect(far.dy).toBe(22);
+    const edgeOnly = autoScrollVelocity({ x: rect.right - 27.5, y: 150 }, rect);
+    expect(edgeOnly.dx).toBeGreaterThan(0);
+  });
+});
 
 describe("SheetView 表格预览(v0.55)", () => {
   beforeEach(() => {
@@ -238,5 +263,70 @@ describe("SheetView 表格预览(v0.55)", () => {
     const { unmount } = render(<SheetView path="/mock/bad.xlsx" className="h-full" />);
     await waitFor(() => expect(screen.getByText("表格读取失败")).toBeTruthy());
     unmount();
+  });
+
+  it("左键拖出网格边缘：自动滚动并继续扩展选区，松开即停", async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    const grid = screen.getByTestId("sheet-grid");
+    Object.defineProperty(grid, "clientWidth", { value: 400, configurable: true });
+    Object.defineProperty(grid, "clientHeight", { value: 300, configurable: true });
+    let scrollTop = 0;
+    Object.defineProperty(grid, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+    });
+    grid.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 400,
+        bottom: 300,
+        width: 400,
+        height: 300,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const target = screen.getByText("SO-002");
+    const original = document.elementFromPoint;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => target,
+    });
+    const frames: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb: FrameRequestCallback) => {
+        frames.push(cb);
+        return frames.length;
+      });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    try {
+      fireEvent.mouseDown(screen.getByText("SO-001"));
+      // 指针拖到网格下方（越界）→ 起自动滚动帧
+      fireEvent.mouseMove(window, { clientX: 200, clientY: 500 });
+      expect(frames.length).toBeGreaterThan(0);
+      act(() => {
+        frames.shift()?.(0);
+      });
+      // 帧内向下滚动并继续命中边缘单元格；循环保持
+      expect(scrollTop).toBeGreaterThan(0);
+      expect(frames.length).toBeGreaterThan(0);
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("A2:A3");
+      fireEvent.mouseUp(window);
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      Object.defineProperty(document, "elementFromPoint", {
+        configurable: true,
+        value: original,
+      });
+    }
   });
 });

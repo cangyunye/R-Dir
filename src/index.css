@@ -550,8 +550,8 @@ body.rdir-server-dnd-active {
 }
 
 /* ===== 表格预览双配色（v0.55，对齐 table_view_demo）：与调色盘主题解耦 =====
-   浅色默认；html.dark 自动切深色；[data-mode="dark"] 强制深色（BrowseMode 黑壳内），
-   [data-mode="light"] 在深色模式下保持浅色。 */
+   浅色默认；html.dark 自动切深色；[data-mode="dark"] 为工具栏手动强制深色，
+   [data-mode="light"] 在深色模式下保持浅色（浏览模式也走这套跟随逻辑，不再强制深色）。 */
 .sheet-view {
   --sv-bg: #eef1ef;
   --sv-surface: #ffffff;

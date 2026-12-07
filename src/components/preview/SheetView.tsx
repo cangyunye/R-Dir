@@ -3,7 +3,7 @@
  * 仅表格内容(样式/图表不解析)。
  *
  * 配色:自带浅/深两套固定调色板(index.css `.sheet-view` CSS 变量,与调色盘主题解耦)——
- * 浅色默认,html.dark 自动切深色;BrowseMode 黑壳内经 forceDark 强制深色。
+ * 浅色默认,html.dark 自动切深色;浏览模式(黑壳)内同样跟随应用深浅主题,不强制深色。
  *
  * 数据面:sheet_info 拿表名/隐藏标记(零解析),sheet_read 按 500 行窗懒加载,
  * 滚动近底自动续载(过滤态暂停续载,避免搜索时列表跳动);行列数随首窗返回。
@@ -67,6 +67,10 @@ const GUTTER_W = 44;
 const HEADER_H = 40;
 /** 虚拟滚动缓冲行(±) */
 const VR_BUFFER = 6;
+/** 拖选自动滚动:网格边缘感应区宽度(px) */
+const AUTOSCROLL_EDGE = 28;
+/** 拖选自动滚动:单帧最大步长(px) */
+const AUTOSCROLL_MAX_STEP = 22;
 
 /** 密度:舒适 34px / 紧凑 26px(默认舒适,与 demo 原型一致) */
 type Density = "comfortable" | "compact";
@@ -104,6 +108,15 @@ function normSel(sel: Sel) {
     c0: Math.min(sel.anchor.c, sel.focus.c),
     c1: Math.max(sel.anchor.c, sel.focus.c),
   };
+}
+
+/** 左键拖拽态:window 监听接管指针,进入边缘感应区时 rAF 自动滚动并扩展选区 */
+interface DragState {
+  x: number;
+  y: number;
+  raf: number | null;
+  move: (e: MouseEvent) => void;
+  up: () => void;
 }
 
 /** 单元格展示文本(空单元留白;布尔与 CSV 口径一致 TRUE/FALSE;日期时间 T→空格) */
@@ -147,18 +160,36 @@ function stripeOf(g: number, selected: boolean): string {
   return g % 2 === 1 ? "bg-[var(--sv-surface-2)]" : "bg-[var(--sv-surface)]";
 }
 
+/**
+ * 拖选自动滚动速度:指针落在可用区边缘感应区内或越界时,按越界距离给出
+ * 每帧滚动步长(px)。进入边缘 1px 也给最小步长,保证「贴边必定动」。
+ * 导出供单测直接验证四向/角落/阈值内行为。
+ */
+export function autoScrollVelocity(
+  pointer: { x: number; y: number },
+  rect: { left: number; top: number; right: number; bottom: number },
+  edge = AUTOSCROLL_EDGE,
+  maxStep = AUTOSCROLL_MAX_STEP,
+): { dx: number; dy: number } {
+  const step = (distance: number) => Math.min(maxStep, Math.max(3, Math.round(distance / 2)));
+  let dx = 0;
+  let dy = 0;
+  if (pointer.x < rect.left + edge) dx = -step(rect.left + edge - pointer.x);
+  else if (pointer.x > rect.right - edge) dx = step(pointer.x - (rect.right - edge));
+  if (pointer.y < rect.top + edge) dy = -step(rect.top + edge - pointer.y);
+  else if (pointer.y > rect.bottom - edge) dy = step(pointer.y - (rect.bottom - edge));
+  return { dx, dy };
+}
+
 export function SheetView({
   path,
   className,
   onToast,
-  forceDark,
 }: {
   path: string;
   className?: string;
   /** 复制成功等操作反馈(App.flashClipboardTip 下发;缺省静默) */
   onToast?: (text: string) => void;
-  /** 强制深色配色(BrowseMode 黑壳内,demo 深色版) */
-  forceDark?: boolean;
 }) {
   const t = useT();
   const [info, setInfo] = useState<SheetInfo | null>(null);
@@ -176,7 +207,7 @@ export function SheetView({
   const [htmlDark, setHtmlDark] = useState(
     () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
   );
-  /** 用户手动配色覆盖(auto 跟随应用/Browse 强制深色;light/dark 显式) */
+  /** 用户手动配色覆盖(auto 跟随应用浅深色;light/dark 显式) */
   const [scheme, setScheme] = useState<SheetScheme>("auto");
   /** 已访问工作表的行窗缓存:切页签免重载(行窗 500/表,量级可控) */
   const cacheRef = useRef<Map<string, SheetData>>(new Map());
@@ -184,6 +215,8 @@ export function SheetView({
   const activeRef = useRef<string | null>(null);
   const pendingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** 拖拽选区状态(结束/卸载时统一清理 window 监听与 rAF) */
+  const dragRef = useRef<DragState | null>(null);
   const rowH = ROW_H[density];
 
   const fetchWindow = useCallback(
@@ -345,11 +378,107 @@ export function SheetView({
     }
   };
 
+  /** 命中点下的单元格(数据属性由渲染层挂上;jsdom 无 elementFromPoint 时安全跳过) */
+  const cellAt = (x: number, y: number): { r: number; c: number } | null => {
+    if (typeof document === "undefined" || typeof document.elementFromPoint !== "function") return null;
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const cell = el?.closest?.("[data-sheet-cell]") as HTMLElement | null;
+    if (!cell) return null;
+    const r = Number(cell.dataset.r);
+    const c = Number(cell.dataset.c);
+    return Number.isFinite(r) && Number.isFinite(c) ? { r, c } : null;
+  };
+
+  /** 把选区焦点扩到指针处:越界坐标先夹回网格可视区(顶部让出 sticky 头、右下让出滚动条) */
+  const extendSelectionTo = (x: number, y: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = Math.min(Math.max(x, rect.left + 1), rect.left + el.clientWidth - 2);
+    const py = Math.min(Math.max(y, rect.top + HEADER_H + 1), rect.top + el.clientHeight - 2);
+    const target = cellAt(px, py);
+    if (!target) return;
+    setSel((s) => {
+      if (!s || (s.focus.r === target.r && s.focus.c === target.c)) return s;
+      return { ...s, focus: target };
+    });
+  };
+
+  const endDrag = () => {
+    const d = dragRef.current;
+    if (!d) return;
+    if (d.raf !== null) cancelAnimationFrame(d.raf);
+    window.removeEventListener("mousemove", d.move);
+    window.removeEventListener("mouseup", d.up);
+    window.removeEventListener("blur", d.up);
+    dragRef.current = null;
+  };
+
+  /** 边缘自动滚动帧:滚动后重新命中边缘下的单元格;指针回到安全区即停 */
+  const autoScrollTick = () => {
+    const d = dragRef.current;
+    const el = scrollRef.current;
+    if (!d || !el) return;
+    const rect = el.getBoundingClientRect();
+    const { dx, dy } = autoScrollVelocity(
+      { x: d.x, y: d.y },
+      {
+        left: rect.left,
+        top: rect.top + HEADER_H,
+        right: rect.left + el.clientWidth,
+        bottom: rect.top + el.clientHeight,
+      },
+    );
+    if (!dx && !dy) {
+      d.raf = null;
+      return;
+    }
+    if (dx) el.scrollLeft += dx;
+    if (dy) el.scrollTop += dy;
+    // 滚动触发的续载/虚拟行渲染在下一帧才落 DOM,因此每帧都重新命中
+    extendSelectionTo(d.x, d.y);
+    d.raf = requestAnimationFrame(autoScrollTick);
+  };
+
+  const maybeStartAutoScroll = () => {
+    const d = dragRef.current;
+    if (!d || d.raf !== null) return;
+    d.raf = requestAnimationFrame(autoScrollTick);
+  };
+
+  /** 左键按下:锚点/扩展由 onCellDown 落定,这里接住整个拖拽周期 */
+  const beginDrag = (x: number, y: number) => {
+    endDrag();
+    const d: DragState = {
+      x,
+      y,
+      raf: null,
+      move: (e) => {
+        const cur = dragRef.current;
+        if (!cur) return;
+        cur.x = e.clientX;
+        cur.y = e.clientY;
+        extendSelectionTo(cur.x, cur.y);
+        maybeStartAutoScroll();
+      },
+      up: () => endDrag(),
+    };
+    dragRef.current = d;
+    window.addEventListener("mousemove", d.move);
+    window.addEventListener("mouseup", d.up);
+    window.addEventListener("blur", d.up);
+  };
+
+  // 卸载时清掉拖拽监听(指针未松开就切走预览)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => endDrag(), []);
+
   const onCellDown = (g: number, c: number, e: React.MouseEvent) => {
     if (e.button !== 0) return;
     setSel((s) =>
       e.shiftKey && s ? { ...s, focus: { r: g, c } } : { anchor: { r: g, c }, focus: { r: g, c } },
     );
+    beginDrag(e.clientX, e.clientY);
   };
   const onCellEnter = (g: number, c: number, e: React.MouseEvent) => {
     if (e.buttons !== 1) return;
@@ -454,6 +583,7 @@ export function SheetView({
       e.preventDefault();
       copyAs("csv");
     } else if (e.key === "Escape") {
+      endDrag();
       setSel(null);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
@@ -478,9 +608,9 @@ export function SheetView({
   const active = sel?.focus ?? null;
   const selCols = sel ? normSel(sel) : null;
   /** 当前实际配色(菜单门户需要显式复刻 .sheet-view 变量与 data-mode) */
-  const darkPalette = scheme === "light" ? false : scheme === "dark" ? true : forceDark || htmlDark;
-  /** data-mode:auto 时保留 Browse 强制深色;显式覆盖时直给 */
-  const modeAttr = scheme === "auto" ? (forceDark ? "dark" : undefined) : scheme;
+  const darkPalette = scheme === "light" ? false : scheme === "dark" ? true : htmlDark;
+  /** data-mode:auto 交给 html.dark CSS 变量;显式覆盖时直给 */
+  const modeAttr = scheme === "auto" ? undefined : scheme;
   const toggleScheme = () => {
     setScheme(darkPalette ? "light" : "dark");
   };
@@ -685,11 +815,10 @@ export function SheetView({
             className="min-h-0 flex-1 select-none overflow-auto bg-[var(--sv-surface)] outline-none [scrollbar-gutter:stable]"
             data-testid="sheet-grid"
           >
-            {/* sticky 头:列字母+列名一体,行号列横向冻结;角格=全选 */}
-            <div
-              className="sticky top-0 z-10 border-b border-[var(--sv-line-strong)] bg-[var(--sv-surface)]"
-              style={{ left: 0 }}
-            >
+            {/* sticky 头:列字母+列名一体,行号列横向冻结;角格=全选。
+                宽度随列内容展开（w-max）且不窄于视口，随内容横向滚动——不能给外层
+                容器加 left:0，否则整排列头会被横向钉住、与滚动后的数据列错位。 */}
+            <div className="sticky top-0 z-10 w-max min-w-full border-b border-[var(--sv-line-strong)] bg-[var(--sv-surface)]">
               <div className="grid" style={{ gridTemplateColumns: colsTpl, height: HEADER_H }}>
                 <button
                   type="button"
@@ -754,6 +883,9 @@ export function SheetView({
                         <button
                           type="button"
                           onClick={() => selectRow(g)}
+                          data-sheet-cell
+                          data-r={g}
+                          data-c={0}
                           style={{ lineHeight: `${rowH}px` }}
                           className={cn(
                             "sticky left-0 z-[1] border-r border-[var(--sv-line-strong)] text-center font-mono text-[11.5px] text-[var(--sv-faint)] transition-colors group-hover:bg-[var(--sv-hover)]",
@@ -772,6 +904,9 @@ export function SheetView({
                           return (
                             <div
                               key={c}
+                              data-sheet-cell
+                              data-r={g}
+                              data-c={c}
                               onMouseDown={(e) => onCellDown(g, c, e)}
                               onMouseEnter={(e) => onCellEnter(g, c, e)}
                               onContextMenu={() => onCellContextMenu(g, c)}

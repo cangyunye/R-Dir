@@ -5,12 +5,14 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { PreviewCenter } from "./PreviewCenter";
-import { previewData } from "@/lib/api";
+import { previewData, sheetInfo, sheetRead } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   previewData: vi.fn().mockResolvedValue(null),
+  sheetInfo: vi.fn().mockResolvedValue(null),
+  sheetRead: vi.fn().mockResolvedValue(null),
 }));
 
 /** jsdom 无 ResizeObserver：抓回调手动触发，配合 clientWidth/Height 桩模拟容器尺寸 */
@@ -80,6 +82,28 @@ describe("PreviewCenter（v0.54 居中大窗）", () => {
     setup();
     const panel = screen.getByTestId("preview-center");
     expect(panel).toHaveStyle({ width: "501px", height: "792px" });
+  });
+
+  it("表格改 16:9 宽屏：容器 1200×900、chrome 84 → 面板 1080×692（不再套 A4 纸页）", async () => {
+    vi.mocked(sheetInfo).mockResolvedValue({
+      format: "xlsx",
+      sheets: [{ name: "数据", hidden: false }],
+    });
+    vi.mocked(sheetRead).mockResolvedValue({
+      startRow: 0,
+      startCol: 0,
+      totalRows: 1,
+      totalCols: 1,
+      truncated: false,
+      cells: [[{ t: "s", v: "A" }]],
+    });
+    setup({
+      entry: entry({ name: "a.xlsx", path: "/mock/home/a.xlsx", extension: "xlsx" }),
+    });
+    const panel = screen.getByTestId("preview-center");
+    expect(panel).toHaveStyle({ width: "1080px", height: "692px" });
+    // 等表格摘要/首窗落定，避免 act 外的异步 setState 噪声
+    await screen.findByTestId("preview-sheet");
   });
 
   it("expanded=false：面板隐藏（aria-hidden + pointer-events-none），包裹层仍在量测", () => {

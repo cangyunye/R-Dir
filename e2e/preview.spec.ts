@@ -443,14 +443,15 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     // 回到表格条目仍是 sheet
     await page.getByTestId("browse-mode").locator('button[title="销售数据.xlsx"]').click();
     await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "sheet");
-    // 配色切换:浏览内默认深色(forceDark),点切换钮变浅色,再点回深色
+    // 配色跟随应用主题:浏览内不再强制深色（浅色应用 → auto，无 data-mode）
     const sheetRoot = page.getByTestId("browse-mode").getByTestId("preview-sheet");
     const themeToggle = page.getByTestId("browse-mode").getByTestId("sheet-theme-toggle");
+    await expect(sheetRoot).not.toHaveAttribute("data-mode", "dark");
+    // 手动覆盖:浅 → 深 → 浅（覆盖只在本轮主题内有效，S7 验证切主题回归 auto）
+    await themeToggle.click();
     await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
     await themeToggle.click();
     await expect(sheetRoot).toHaveAttribute("data-mode", "light");
-    await themeToggle.click();
-    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
     await page.keyboard.press("Escape");
   });
 
