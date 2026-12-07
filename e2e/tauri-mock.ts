@@ -130,6 +130,7 @@ export async function installTauriMock(page: Page): Promise<void> {
         { name: "销售数据.xlsx", size: 20480 },
         { name: "汇总.xlsx", size: 10240 },
         { name: "文档.docx", size: 30720 },
+        { name: "员工.csv", size: 1024 },
       ],
       "sftp://u@127.0.0.1:22/remote": [
         { name: "deploy.sh", size: 512 },
@@ -294,6 +295,14 @@ export async function installTauriMock(page: Page): Promise<void> {
       // 销售数据.xlsx：Sheet1(表头+2 行,含浮点/日期/日期时间/布尔/错误) + 汇总 + 隐藏废稿
       sheet_info: (a) => {
         const p = String(a.path ?? "");
+        // v0.56 分隔文本：伪工作表名 = 文件 stem，并附带实际解码（前端状态栏展示）
+        if (p === "/mock/sheets/员工.csv") {
+          return {
+            format: "csv",
+            sheets: [{ name: "员工", hidden: false }],
+            encoding: "GBK",
+          };
+        }
         if (!p.endsWith(".xlsx")) return null;
         if (p === "/mock/sheets/汇总.xlsx") {
           return { format: "xlsx", sheets: [{ name: "合计", hidden: false }] };
@@ -312,9 +321,25 @@ export async function installTauriMock(page: Page): Promise<void> {
         const sheet = String(a.sheet ?? "");
         const rowStart = Number(a.rowStart ?? 0);
         const rowEnd = Number(a.rowEnd ?? 499);
-        if (!p.endsWith(".xlsx")) return null;
         const S = (v) => ({ t: "s", v });
         const F = (v) => ({ t: "f", v });
+        // v0.56 CSV：全字符串（真实后端保留原始文本，不推断类型）
+        if (p === "/mock/sheets/员工.csv") {
+          const rows = [
+            [S("姓名"), S("部门")],
+            [S("张三"), S("研发")],
+            [S("李四"), S("财务")],
+          ];
+          return {
+            startRow: 0,
+            startCol: 0,
+            totalRows: rows.length,
+            totalCols: rows[0].length,
+            cells: rows.slice(rowStart, rowEnd + 1),
+            truncated: false,
+          };
+        }
+        if (!p.endsWith(".xlsx")) return null;
         const all =
           p === "/mock/sheets/汇总.xlsx"
             ? [[S("区域"), S("合计金额")], [S("华东"), F(9876.5)]]
@@ -1183,22 +1208,24 @@ export async function installTauriMock(page: Page): Promise<void> {
         if (!FS[dest].some((f) => f.name === name)) FS[dest].push({ name, size: 42 });
         return `${dest}/${name}`;
       },
-      // ---- SFTP 下载（v0.22.0 拖拽对称覆盖回归）：overwrite=false 时同名自动 " (n)" ----
+      // ---- SFTP 下载（v0.22.0 拖拽对称覆盖回归）：overwrite=false 时同名自动 " (n)"；
+      // 粘贴冲突裁决可传 name（改名落点，撞名不再追加序号）----
       sftp_download_to: (a) => {
         const localDir = String(a.localDir ?? "");
         const path = String(a.path ?? "");
         const overwrite = !!a.overwrite;
-        downloads.push({ path, localDir, overwrite });
-        const name = path.split("/").filter(Boolean).pop() ?? "download";
+        const custom = a.name == null ? null : String(a.name);
+        downloads.push({ path, localDir, overwrite, name: custom });
+        const name = custom ?? path.split("/").filter(Boolean).pop() ?? "download";
         FS[localDir] = FS[localDir] ?? [];
         let finalName = name;
-        if (!overwrite) {
+        if (!overwrite && custom == null) {
           let n = 1;
           while (FS[localDir].some((f) => f.name === finalName)) {
             finalName = `${name} (${n})`;
             n += 1;
           }
-        } else {
+        } else if (overwrite) {
           const idx = FS[localDir].findIndex((f) => f.name === name);
           if (idx >= 0) FS[localDir].splice(idx, 1);
         }
@@ -1370,6 +1397,10 @@ export async function installTauriMock(page: Page): Promise<void> {
       "plugin:window|is_maximized": () => false,
     };
 
+    // 「远程 → 本地」粘贴冲突扫描：与远程扫描共用虚拟 FS 判定（dest 为本地
+    // 目录时同样适用），命令名不同、语义一致。
+    handlers.sftp_scan_download_conflicts = handlers.sftp_scan_conflicts;
+
     const callbacks = new Map<number, (data: unknown) => unknown>();
     let nextId = 1;
     /** 记录 opener 打开过的路径，供用例断言"双击用关联程序打开" */
@@ -1389,7 +1420,12 @@ export async function installTauriMock(page: Page): Promise<void> {
     /** sftp_upload 记录（v0.22.2 拖拽上传回归用） */
     const uploads: { local: string; dest: string; name: string }[] = [];
     /** sftp_download_to 记录（v0.22.0 拖拽覆盖对称回归用） */
-    const downloads: { path: string; localDir: string; overwrite: boolean }[] = [];
+    const downloads: {
+      path: string;
+      localDir: string;
+      overwrite: boolean;
+      name: string | null;
+    }[] = [];
     /** v0.31 服务器导出/导入调用记录 */
     const sftpExport: { target: string; hasKey: boolean }[] = [];
     const sftpImport: { filePath: string; hasKey: boolean }[] = [];

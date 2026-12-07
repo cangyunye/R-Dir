@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
-import { SheetView, autoScrollVelocity } from "./SheetView";
+import { SheetView, autoScrollVelocity, previewRowCapFor } from "./SheetView";
 import { sheetInfo, sheetRead } from "@/lib/api";
 import type { SheetCell, SheetData, SheetInfo } from "@/lib/types";
 
@@ -64,6 +64,17 @@ describe("autoScrollVelocity 拖选自动滚动速度", () => {
     expect(far.dy).toBe(22);
     const edgeOnly = autoScrollVelocity({ x: rect.right - 27.5, y: 150 }, rect);
     expect(edgeOnly.dx).toBeGreaterThan(0);
+  });
+});
+
+describe("previewRowCapFor 预览行/单元格上限", () => {
+  it("窄表 5000 行；宽表按 20 万单元格折算到 500 行窗", () => {
+    expect(previewRowCapFor(0)).toBe(5000);
+    expect(previewRowCapFor(1)).toBe(5000);
+    expect(previewRowCapFor(20)).toBe(5000);
+    expect(previewRowCapFor(64)).toBe(3500); // 200000/64 = 3125 → 7 窗
+    expect(previewRowCapFor(256)).toBe(1000); // 781 → 2 窗
+    expect(previewRowCapFor(512)).toBe(500); // 390 → 1 窗
   });
 });
 
@@ -328,5 +339,63 @@ describe("SheetView 表格预览(v0.55)", () => {
         value: original,
       });
     }
+  });
+
+  it("v0.56 分隔文本：状态栏显示实际编码；数字文本右对齐但保留前导零", async () => {
+    mockInfo.mockResolvedValue({
+      format: "csv",
+      sheets: [{ name: "data", hidden: false }],
+      encoding: "GBK",
+    });
+    mockRead.mockResolvedValue({
+      startRow: 0,
+      startCol: 0,
+      totalRows: 3,
+      totalCols: 2,
+      truncated: false,
+      cells: [
+        [S("名称"), S("金额")],
+        [S("中文"), S("1234.50")],
+        [S("编号"), S("00123")],
+      ],
+    });
+    render(<SheetView path="/mock/data.csv" className="h-full" />);
+    await waitFor(() => expect(screen.getByTestId("sheet-encoding")).toBeTruthy());
+    expect(screen.getByTestId("sheet-encoding").textContent).toContain("CSV");
+    expect(screen.getByTestId("sheet-encoding").textContent).toContain("GBK");
+    // 页签 = 文件 stem（伪工作表）
+    expect(screen.getByTestId("sheet-tabs").textContent).toContain("data");
+    // 数字外观右对齐（仅展示）；前导零编号保持原样、不右对齐
+    await waitFor(() => expect(screen.getByText("1234.50")).toBeTruthy());
+    expect(screen.getByText("1234.50").className).toContain("text-right");
+    expect(screen.getByText("1234.50").className).toContain("tabular-nums");
+    expect(screen.getByText("00123").className).not.toContain("text-right");
+  });
+
+  it("预览行数上限：达到 5000 行停止续载并提示外部打开", async () => {
+    const onOpenExternal = vi.fn();
+    mockRead.mockResolvedValue({
+      startRow: 0,
+      startCol: 0,
+      totalRows: 6000,
+      totalCols: 1,
+      truncated: false,
+      cells: Array.from({ length: 5000 }, (_, i) => [S(`R${i}`)]),
+    });
+    render(
+      <SheetView
+        path="/mock/big.csv"
+        className="h-full"
+        onOpenExternal={onOpenExternal}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-dims").textContent).toContain("5000/6000"),
+    );
+    expect(screen.getByTestId("sheet-cap-banner").textContent).toContain("仅预览前 5000 行");
+    // 到顶后不再显示「滚动到底部自动续载」
+    expect(screen.queryByTestId("sheet-autoload-banner")).toBeNull();
+    fireEvent.click(screen.getByTestId("sheet-cap-open-external"));
+    expect(onOpenExternal).toHaveBeenCalledWith("/mock/big.csv");
   });
 });

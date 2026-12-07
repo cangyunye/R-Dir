@@ -101,7 +101,12 @@ export function PreviewBody({
       return entry.size > PREVIEW_SHEET_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
-        <SheetView path={entry.path} className="h-full w-full" onToast={onToast} />
+        <SheetView
+          path={entry.path}
+          className="h-full w-full"
+          onToast={onToast}
+          onOpenExternal={onOpenExternal}
+        />
       );
     case "doc":
       return <DocCard entry={entry} />;

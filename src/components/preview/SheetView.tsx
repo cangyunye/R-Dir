@@ -1,12 +1,14 @@
 /**
  * 表格预览(v0.55,交互与配色对齐 table_view_demo 原型):xlsx/xlsm/xlsb/xls/ods 只读展示,
+ * v0.56 起 csv/tsv/tab 分隔文本复用同一视图（后端自动 UTF-8/GBK 解码与分隔符嗅探）；
  * 仅表格内容(样式/图表不解析)。
  *
  * 配色:自带浅/深两套固定调色板(index.css `.sheet-view` CSS 变量,与调色盘主题解耦)——
  * 浅色默认,html.dark 自动切深色;浏览模式(黑壳)内同样跟随应用深浅主题,不强制深色。
  *
- * 数据面:sheet_info 拿表名/隐藏标记(零解析),sheet_read 按 500 行窗懒加载,
- * 滚动近底自动续载(过滤态暂停续载,避免搜索时列表跳动);行列数随首窗返回。
+ * 数据面:sheet_info 拿表名/隐藏标记(xlsx 零解析;分隔文本顺带探测实际编码),
+ * sheet_read 按 500 行窗懒加载,滚动近底自动续载(过滤态暂停续载,避免搜索时列表跳动);
+ * 预览上限 5000 行（10 个窗），到顶停止续载并提示外部打开，避免大表全量进内存。
  *
  * 交互面(demo 原型口径):
  * - sticky 头:列字母+列名一体;角格=全选;列头点击=选整列;行号点击=选整行;
@@ -23,6 +25,7 @@ import {
   Check,
   ClipboardCopy,
   Copy,
+  ExternalLink,
   Grid2X2,
   Moon,
   Search,
@@ -59,6 +62,13 @@ import { useT } from "@/lib/LanguageProvider";
 
 /** 首窗/续载行数(后端防御上限 2000) */
 const WINDOW_ROWS = 500;
+/** 预览行数上限：10 个 500 行窗（约 5000 行）。达到后停止续载，避免大表全量进内存；
+ *  只是预览定位，完整内容走「外部打开」。 */
+const PREVIEW_ROW_WINDOWS = 10;
+const PREVIEW_ROW_CAP = WINDOW_ROWS * PREVIEW_ROW_WINDOWS;
+/** 宽表保护：即便行数没到 5000，预览最多约 20 万个单元格（256 列时约 1000 行），
+ *  避免宽表在 5000 行上限下把前端内存吃满。 */
+const PREVIEW_CELL_CAP = 200_000;
 /** 展示与复制共用的列数封顶(后端硬上限 512) */
 const MAX_COLS = 256;
 /** 行号槽宽(px) */
@@ -101,6 +111,14 @@ interface Sel {
   focus: { r: number; c: number };
 }
 
+/** 实际预览行上限：窄表 5000 行；宽表按约 20 万单元格折算到 500 行窗。 */
+export function previewRowCapFor(cols: number): number {
+  if (cols <= 0) return PREVIEW_ROW_CAP;
+  const rowsByCells = Math.max(WINDOW_ROWS, Math.floor(PREVIEW_CELL_CAP / cols));
+  const windows = Math.max(1, Math.ceil(rowsByCells / WINDOW_ROWS));
+  return Math.min(PREVIEW_ROW_CAP, windows * WINDOW_ROWS);
+}
+
 function normSel(sel: Sel) {
   return {
     r0: Math.min(sel.anchor.r, sel.focus.r),
@@ -132,11 +150,18 @@ function cellText(cell: SheetCell | undefined): string {
   }
 }
 
+/** 分隔文本的数字外观（纯展示右对齐，不改单元格内容/复制口径）。
+ *  只认规范整数/小数：排除前导零（00123）、正号、千分位、百分号与指数。 */
+function isNumericText(s: string): boolean {
+  return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(s);
+}
+
 /** 类型 → 展示对齐/着色(数字右对齐 tabular-nums,日期族/错误按类型着色) */
-function cellCls(cell: SheetCell | undefined): string {
+function cellCls(cell: SheetCell | undefined, plainNumeric = false): string {
   if (!cell) return "";
   switch (cell.t) {
     case "i": case "f": return "text-right tabular-nums";
+    case "s": return plainNumeric && isNumericText(cell.v) ? "text-right tabular-nums" : "";
     case "d": return "text-emerald-600 dark:text-emerald-400";
     case "dt": case "tm": return "text-teal-600 dark:text-teal-400";
     case "dur": return "text-sky-600 dark:text-sky-400";
@@ -185,11 +210,14 @@ export function SheetView({
   path,
   className,
   onToast,
+  onOpenExternal,
 }: {
   path: string;
   className?: string;
   /** 复制成功等操作反馈(App.flashClipboardTip 下发;缺省静默) */
   onToast?: (text: string) => void;
+  /** 达到预览行数上限时的「外部打开」（缺省只显示提示） */
+  onOpenExternal?: (path: string) => void;
 }) {
   const t = useT();
   const [info, setInfo] = useState<SheetInfo | null>(null);
@@ -221,7 +249,7 @@ export function SheetView({
 
   const fetchWindow = useCallback(
     (sheet: string, fromRow: number) => {
-      if (pendingRef.current) return;
+      if (pendingRef.current || fromRow >= PREVIEW_ROW_CAP) return;
       pendingRef.current = true;
       sheetRead(path, sheet, fromRow, fromRow + WINDOW_ROWS - 1, MAX_COLS)
         .then((d) => {
@@ -314,6 +342,8 @@ export function SheetView({
 
   const rows = data?.cells ?? [];
   const colCount = rows[0]?.length ?? 0;
+  /** 实际预览行上限：窄表 5000 行；宽表按单元格总量折算到 500 行窗（256 列 ≈ 1000 行） */
+  const previewRowCap = useMemo(() => previewRowCapFor(colCount), [colCount]);
   const startRow = data?.startRow ?? 0;
   const startCol = data?.startCol ?? 0;
   /** 表头行不参与数据流(只渲染在 sticky 头+demo 式列名) */
@@ -371,7 +401,7 @@ export function SheetView({
       !filter.trim() &&
       !pendingRef.current &&
       data &&
-      data.cells.length < data.totalRows &&
+      data.cells.length < Math.min(data.totalRows, previewRowCap) &&
       el.scrollTop + el.clientHeight * 2 >= totalFlow * rowH
     ) {
       fetchWindow(activeRef.current!, data.cells.length);
@@ -607,6 +637,8 @@ export function SheetView({
   };
   const active = sel?.focus ?? null;
   const selCols = sel ? normSel(sel) : null;
+  /** 分隔文本（csv/tsv/tab）的数字外观右对齐：字符串值保持原样，只影响展示 */
+  const plainNumeric = info?.encoding !== undefined;
   /** 当前实际配色(菜单门户需要显式复刻 .sheet-view 变量与 data-mode) */
   const darkPalette = scheme === "light" ? false : scheme === "dark" ? true : htmlDark;
   /** data-mode:auto 交给 html.dark CSS 变量;显式覆盖时直给 */
@@ -800,9 +832,38 @@ export function SheetView({
           {t("列数较多，仅展示前 {n} 列", { n: String(MAX_COLS) })}
         </div>
       )}
-      {data && data.cells.length < data.totalRows && !filter.trim() && (
-        <div className="border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]">
-          {t("表格较大，已载入前 {n} 行，滚动到底部自动续载", { n: String(data.cells.length) })}
+      {data &&
+        data.cells.length < data.totalRows &&
+        data.cells.length < previewRowCap &&
+        !filter.trim() && (
+          <div
+            className="border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]"
+            data-testid="sheet-autoload-banner"
+          >
+            {t("表格较大，已载入前 {n} 行，滚动到底部自动续载", { n: String(data.cells.length) })}
+          </div>
+        )}
+      {data && data.totalRows > previewRowCap && data.cells.length >= previewRowCap && (
+        <div
+          className="flex items-center gap-2 border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]"
+          data-testid="sheet-cap-banner"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {t("仅预览前 {n} 行（共 {total} 行），完整内容请用外部应用打开", {
+              n: String(previewRowCap),
+              total: String(data.totalRows),
+            })}
+          </span>
+          {onOpenExternal && (
+            <button
+              type="button"
+              onClick={() => onOpenExternal(path)}
+              className="flex shrink-0 items-center gap-1 rounded border border-[var(--sv-line-strong)] px-1.5 py-0.5 text-[10px] text-[var(--sv-accent)] transition-colors hover:bg-[var(--sv-hover)]"
+              data-testid="sheet-cap-open-external"
+            >
+              <ExternalLink className="h-3 w-3" /> {t("外部打开")}
+            </button>
+          )}
         </div>
       )}
       <ContextMenu>
@@ -819,7 +880,9 @@ export function SheetView({
                 宽度随列内容展开（w-max）且不窄于视口，随内容横向滚动——不能给外层
                 容器加 left:0，否则整排列头会被横向钉住、与滚动后的数据列错位。 */}
             <div className="sticky top-0 z-10 w-max min-w-full border-b border-[var(--sv-line-strong)] bg-[var(--sv-surface)]">
-              <div className="grid" style={{ gridTemplateColumns: colsTpl, height: HEADER_H }}>
+              {/* 必须与数据行同为 text-xs：colsTpl 用 ch 单位，按各自 font-size 解析；
+                  表头继承根节点 16px 而值行 text-xs=12px 会让列宽逐列错位。 */}
+              <div className="grid text-xs" style={{ gridTemplateColumns: colsTpl, height: HEADER_H }}>
                 <button
                   type="button"
                   onClick={selectAll}
@@ -914,7 +977,7 @@ export function SheetView({
                               className={cn(
                                 "min-w-0 truncate border-r border-[var(--sv-line)] px-2 transition-colors last:border-r-0 group-hover:bg-[var(--sv-hover)]",
                                 stripeOf(g, selected),
-                                cellCls(cell),
+                                cellCls(cell, plainNumeric),
                                 selected && "outline-1 -outline-offset-1 outline-[var(--sv-sel-ring)]",
                                 isActive && "outline-2 -outline-offset-2 outline-[var(--sv-sel-ring)]",
                               )}
@@ -962,12 +1025,17 @@ export function SheetView({
             </span>
           )}
           <span>{t("只读预览")}</span>
-          {info && (
-            <span>
-              <Check className="mr-0.5 inline h-2.5 w-2.5" />
-              {t("{n} 个工作表", { n: String(info.sheets.length) })}
-            </span>
-          )}
+          {info &&
+            (info.encoding ? (
+              <span data-testid="sheet-encoding">
+                {info.format.toUpperCase()} · {info.encoding}
+              </span>
+            ) : (
+              <span>
+                <Check className="mr-0.5 inline h-2.5 w-2.5" />
+                {t("{n} 个工作表", { n: String(info.sheets.length) })}
+              </span>
+            ))}
         </span>
       </div>
     </div>

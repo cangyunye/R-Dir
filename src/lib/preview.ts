@@ -31,15 +31,16 @@ export const PREVIEW_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
 export const PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 /** 压缩包查看（v0.54）：小 zip 内嵌预览栏，超过开浏览窗口的体积分界 */
 export const ARCHIVE_INLINE_MAX_BYTES = 16 * 1024 * 1024;
-/** 表格预览字节上限：calamine 把工作簿整体读入内存，前端预守卫（后端 100MB 硬上限） */
+/** 表格预览字节上限：calamine 把工作簿整体读入内存、分隔文本也整读解码，前端预守卫（后端 100MB 硬上限） */
 export const PREVIEW_SHEET_MAX_BYTES = 50 * 1024 * 1024;
 
-/** v0.55 表格预览扩展名（calamine 支持面；numbers 是 Apple 格式不支持，仍走 doc 卡，
- *  csv/tsv 在下方 TEXT_PREVIEW_EXTS 按原文预览优先级更高） */
-const SHEET_PREVIEW_EXTS = new Set(["xlsx", "xlsm", "xlsb", "xls", "ods"]);
+/** 表格预览扩展名：v0.55 calamine（xlsx/xlsm/xlsb/xls/ods），v0.56 补 csv/tsv/tab
+ *  分隔文本（同一套 SheetInfo/SheetData 协议、自动 UTF-8/GBK 解码与分隔符嗅探）。
+ *  numbers 是 Apple 格式不支持，仍走 doc 卡。 */
+const SHEET_PREVIEW_EXTS = new Set(["xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv", "tab"]);
 
 /** filekind 未归入 text/code、但按文本读才有意义的扩展名（小写、不带点）。
- *  csv/tsv 在 filekind 里是 sheet（图标用），预览按原文比 QuickLook 缩略图更有用。 */
+ *  csv/tsv/tab 自 v0.56 起走表格预览（不再在此列；右键「以文本打开」仍保留）。 */
 const TEXT_PREVIEW_EXTS = new Set([
   // 文档 / 标记
   "text", "markdown", "mdx", "rst", "adoc", "asciidoc", "org", "tex", "bib", "nfo",
@@ -52,7 +53,7 @@ const TEXT_PREVIEW_EXTS = new Set([
   "pl", "pm", "tcl", "r", "jl", "ex", "exs", "erl", "hs", "ml", "scala", "clj", "groovy",
   "gradle", "kts", "cs", "fs", "nim", "cr", "m", "mm", "asm", "s",
   // 数据 / 序列化 / 工程文件
-  "csv", "tsv", "jsonc", "json5", "jsonl", "ndjson", "ipynb", "proto", "graphql", "gql",
+  "jsonc", "json5", "jsonl", "ndjson", "ipynb", "proto", "graphql", "gql",
   "tf", "tfvars", "hcl", "cue", "nix", "xaml", "resx", "csproj", "fsproj", "vbproj", "sln",
   "props", "targets", "nuspec", "pom", "xsd", "xsl", "xslt", "dtd", "htm", "xhtml", "rss",
   "atom", "opml", "wsdl", "url", "webloc", "ics", "vcf", "eml", "po", "pot", "strings",

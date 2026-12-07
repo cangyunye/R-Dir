@@ -436,7 +436,7 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect(page.getByTitle("左转90°")).toHaveCount(0);
     await expect(page.getByTitle("相册面板")).toHaveCount(0);
     // 缩略图条保留(表格也能切换):直接点条目切换,免排序位置假设
-    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 3/);
+    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 4/);
     await page.getByTestId("browse-mode").locator('button[title="文档.docx"]').click();
     await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "doc");
     await expect(page.getByTitle("左转90°")).toHaveCount(0);
@@ -511,6 +511,35 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     // 密度切换（紧凑/舒适）保持可用
     await page.getByRole("button", { name: "紧凑" }).click();
     await expect(page.getByRole("button", { name: "紧凑" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("S9 CSV 走表格预览：伪页签/数据行/状态栏显示实际编码", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/员工.csv"]`).click();
+    const sheet = page.getByTestId("preview-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toContainText("张三");
+    await expect(page.getByTestId("sheet-dims")).toContainText("3/3 行");
+    await expect(page.getByTestId("sheet-tabs")).toContainText("员工");
+    // v0.56 分隔文本状态栏：格式 + 实际解码（GBK 夹具）
+    await expect(page.getByTestId("sheet-encoding")).toContainText("CSV");
+    await expect(page.getByTestId("sheet-encoding")).toContainText("GBK");
+  });
+
+  test("S10 表头列与数据列严格对齐（ch 字号一致回归）", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const sheet = page.getByTestId("preview-sheet");
+    await expect(sheet).toContainText("SO-001");
+    // 取最后一列（偏移最大）对比：表头 grid 和数据行 grid 必须用同一字号解析 ch
+    const header = await page.locator('[data-colhead="3"]').boundingBox();
+    const cell = await page.locator('[data-sheet-cell][data-r="1"][data-c="3"]').boundingBox();
+    expect(header).not.toBeNull();
+    expect(cell).not.toBeNull();
+    expect(Math.abs(header!.x - cell!.x), "列起点").toBeLessThanOrEqual(1);
+    expect(Math.abs(header!.width - cell!.width), "列宽").toBeLessThanOrEqual(1);
   });
 
   test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {

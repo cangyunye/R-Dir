@@ -64,7 +64,7 @@ const CODE_EXTS = new Set([
   "yml", "xml", "html", "css", "scss", "sql", "lua", "dart", "zig", "vue",
 ]);
 const DOC_EXTS = new Set(["doc", "docx", "odt", "rtf", "pages"]);
-const SHEET_EXTS = new Set(["xls", "xlsx", "xlsm", "xlsb", "csv", "ods", "numbers"]);
+const SHEET_EXTS = new Set(["xls", "xlsx", "xlsm", "xlsb", "csv", "tsv", "tab", "ods", "numbers"]);
 const SLIDE_EXTS = new Set(["ppt", "pptx", "odp", "key"]);
 const TEXT_EXTS = new Set(["txt", "md", "log", "ini", "conf", "env", "gitignore"]);
 const PDF_EXTS = new Set(["pdf"]);
@@ -136,7 +136,7 @@ export function isArchiveExt(ext: string): boolean {
  * 右键「用 VSCode 打开」等编辑器快捷项的准入判定（v0.55）：只放行文本 / 代码 /
  * 未知类型与目录（目录 = 作为工作区）；图片、音视频、压缩包、PDF、可执行文件以及
  * Office 二进制文档（doc/docx/xls/xlsx/ppt/pptx…）一律隐藏——交给文本编辑器只会
- * 得到乱码。CSV / SVG 虽被 filekind 归到 sheet / image，内容本身是纯文本，按例外放行。
+ * 得到乱码。CSV / TSV / Tab / SVG 虽被 filekind 归到 sheet / image，内容本身是纯文本，按例外放行。
  */
 const TEXT_EDITOR_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
   "folder",
@@ -146,7 +146,7 @@ const TEXT_EDITOR_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
   "file",
 ]);
 
-const TEXT_EDITOR_EXT_EXCEPTIONS = new Set(["csv", "svg"]);
+const TEXT_EDITOR_EXT_EXCEPTIONS = new Set(["csv", "tsv", "tab", "svg"]);
 
 export function canOpenAsText(entry: {
   is_dir: boolean;

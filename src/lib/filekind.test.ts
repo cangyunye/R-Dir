@@ -83,9 +83,11 @@ describe("canOpenAsText（右键编辑器快捷项过滤，v0.55）", () => {
     }
   });
 
-  it("CSV / SVG 被归到 sheet / image，但内容为纯文本仍放行", () => {
-    expect(fileKindOf(mk(false, "csv"))).toBe("sheet");
-    expect(canOpenAsText(mk(false, "csv"))).toBe(true);
+  it("CSV / TSV / Tab / SVG 被归到 sheet / image，但内容为纯文本仍放行", () => {
+    for (const ext of ["csv", "tsv", "tab"]) {
+      expect(fileKindOf(mk(false, ext))).toBe("sheet");
+      expect(canOpenAsText(mk(false, ext))).toBe(true);
+    }
     expect(fileKindOf(mk(false, "svg"))).toBe("image");
     expect(canOpenAsText(mk(false, "svg"))).toBe(true);
   });

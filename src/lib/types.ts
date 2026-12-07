@@ -423,9 +423,11 @@ export interface SheetMeta {
 }
 
 export interface SheetInfo {
-  /** xlsx | xls | xlsb | ods */
+  /** xlsx | xls | xlsb | ods | csv | tsv */
   format: string;
   sheets: SheetMeta[];
+  /** 分隔文本实际解码（UTF-8 / GBK / UTF-16LE …）；二进制工作簿缺省 */
+  encoding?: string;
 }
 
 /** 行窗读取结果；startRow/startCol 为用区首行/首列（绝对坐标,行号/列字母由此起算） */

@@ -36,7 +36,9 @@ describe("browseKindOf(v0.55 浏览模式分型)", () => {
     expect(browseKindOf(entry({ name: "a.mp4", extension: "mp4" }))).toBe("video");
     expect(browseKindOf(entry({ name: "a.mp3", extension: "mp3" }))).toBe("audio");
     expect(browseKindOf(entry({ name: "a.txt", extension: "txt" }))).toBe("text");
-    expect(browseKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("sheet");
+    expect(browseKindOf(entry({ name: "a.tsv", extension: "tsv" }))).toBe("sheet");
+    expect(browseKindOf(entry({ name: "a.tab", extension: "tab" }))).toBe("sheet");
     expect(browseKindOf(entry({ name: "a.docx", extension: "docx" }))).toBe("doc");
     expect(browseKindOf(entry({ name: "a.pdf", extension: "pdf" }))).toBe("doc");
     expect(browseKindOf(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe("sheet");
@@ -65,8 +67,8 @@ describe("previewKindOf", () => {
     }
   });
 
-  it("v0.30 补充的纯文本扩展名（ini 同族配置 / csv / 脚本 / 字幕 / 工程文件）→ text", () => {
-    for (const ext of ["cfg", "properties", "reg", "csv", "tsv", "bat", "ps1", "srt", "lock", "patch", "csproj", "jsonc"]) {
+  it("v0.30 补充的纯文本扩展名（ini 同族配置 / 脚本 / 字幕 / 工程文件）→ text", () => {
+    for (const ext of ["cfg", "properties", "reg", "bat", "ps1", "srt", "lock", "patch", "csproj", "jsonc"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
   });
@@ -91,14 +93,14 @@ describe("previewKindOf", () => {
     expect(previewKindOf(entry({ name: "a.svg", extension: "svg" }))).toBe("image");
   });
 
-  it("v0.55 表格预览：calamine 支持面 → sheet；csv/tsv 仍按原文文本；numbers 不支持走 doc", () => {
-    for (const ext of ["xlsx", "xlsm", "xlsb", "xls", "ods"]) {
+  it("表格预览：calamine 工作簿 + v0.56 csv/tsv/tab 分隔文本 → sheet；numbers 不支持走 doc", () => {
+    for (const ext of ["xlsx", "xlsm", "xlsb", "xls", "ods", "csv", "tsv", "tab"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("sheet");
     }
-    expect(previewKindOf(entry({ name: "a.csv", extension: "csv" }))).toBe("text");
     expect(previewKindOf(entry({ name: "a.numbers", extension: "numbers" }))).toBe("doc");
     // 表格参与图文浏览模式收录（info/text-probe 之外的都收录）
     expect(isPreviewable(entry({ name: "a.xlsx", extension: "xlsx" }))).toBe(true);
+    expect(isPreviewable(entry({ name: "a.csv", extension: "csv" }))).toBe(true);
   });
 
   it("PDF/Office → doc", () => {

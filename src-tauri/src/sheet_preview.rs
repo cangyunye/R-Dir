@@ -1,17 +1,25 @@
 //! 表格预览(v0.55):calamine 只读解析 xlsx/xlsm/xlsb/xls/ods,仅取表格内容。
+//! v0.56:CSV / TSV / Tab 分隔文本也走同一套 SheetInfo/SheetData 协议,复用前端表格视图。
 //!
 //! 不解析样式/公式链/图表;单元格以 {t, v} 标签对返回
 //! (t ∈ empty|s|i|f|b|d|dt|tm|dur|err,与前端 sheet-serialize.ts 的 SheetCell 一致),
 //! 日期/时长经 chrono 特性转 ISO 文本;错误值映射 Excel 风格(#REF! 等)。
 //! 日期 vs 日期时间的区分:Excel 只有序列数,无法从值本身区分——时间部分为零按纯日期(d)处理。
 //! 大表守卫:文件 ≤ 100MB;sheet_read 按行窗分页(单窗 ≤ 2000 行),列数封顶 max_cols(≤ 512)。
+//! 分隔文本先按 UTF-8(去 BOM)严格解码,失败回退 GBK(encoding_rs),默认 UTF-8;
+//! 分隔符在 .csv 下按前 32 条记录嗅探(逗号/Tab/分号/竖线),.tsv/.tab 固定 Tab。
 //! 路由约定:非本地绝对路径 / 不支持的扩展名 → Ok(None)(numbers 是 Apple 格式,不支持,前端走 doc 卡)。
 
 use calamine::{open_workbook_auto, Data, Reader, SheetVisible, Sheets};
 use chrono::Timelike as _;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
+
+use crate::text_diff::{decode_auto, NonUtf8};
 
 /// 表格文件大小上限:calamine 把工作簿整体读入内存,100MB 是防御上限(前端 50MB 预守卫)。
 const MAX_SHEET_BYTES: u64 = 100 * 1024 * 1024;
@@ -19,6 +27,11 @@ const MAX_SHEET_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_WINDOW_ROWS: u32 = 2000;
 /// 单次返回列数上限
 const MAX_WINDOW_COLS: u32 = 512;
+/// 分隔文本行索引块：每 500 行记一个起始字节偏移，窗口跳转最多回扫 499 行。
+const ROW_INDEX_BLOCK: usize = 500;
+/// 分隔文本解析缓存：最多 4 个文件 / 约 64MB 解码文本 + 偏移，超出按 LRU 淘汰。
+const DELIMITED_CACHE_MAX_ENTRIES: usize = 4;
+const DELIMITED_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// 支持解析的扩展名 → 格式标识
 fn sheet_format(ext: &str) -> Option<&'static str> {
@@ -28,6 +41,308 @@ fn sheet_format(ext: &str) -> Option<&'static str> {
         "xlsb" => Some("xlsb"),
         "ods" => Some("ods"),
         _ => None,
+    }
+}
+
+/// 分隔文本扩展名 → (格式标识, 默认分隔符)
+fn delimited_format(ext: &str) -> Option<(&'static str, u8)> {
+    match ext {
+        "csv" => Some(("csv", b',')),
+        "tsv" | "tab" => Some(("tsv", b'\t')),
+        _ => None,
+    }
+}
+
+/// 分隔文本解析缓存条目：解码文本 + 全文件统计 + 每 500 行的起始字节偏移。
+/// 缓存按（路径, mtime, 长度）失效；偏移让翻页只回扫不足一个块（≤499 行）。
+struct CachedDelimited {
+    path: String,
+    modified: Option<SystemTime>,
+    len: u64,
+    text: String,
+    encoding: &'static str,
+    delimiter: u8,
+    total_rows: usize,
+    max_cols: usize,
+    row_offsets: Vec<u32>,
+}
+
+impl CachedDelimited {
+    fn approx_bytes(&self) -> usize {
+        self.text.len() + self.row_offsets.len() * std::mem::size_of::<u32>()
+    }
+}
+
+static DELIMITED_CACHE: LazyLock<Mutex<VecDeque<Arc<CachedDelimited>>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+fn delimited_cache_get(
+    path: &str,
+    modified: Option<SystemTime>,
+    len: u64,
+) -> Option<Arc<CachedDelimited>> {
+    let mut cache = DELIMITED_CACHE.lock().ok()?;
+    let idx = cache
+        .iter()
+        .position(|e| e.path == path && e.len == len && e.modified == modified)?;
+    let entry = cache.remove(idx)?;
+    cache.push_back(entry.clone());
+    Some(entry)
+}
+
+fn delimited_cache_put(entry: Arc<CachedDelimited>) {
+    let Ok(mut cache) = DELIMITED_CACHE.lock() else {
+        return;
+    };
+    // 同路径旧版本（改过文件）先清掉；同 key 的并发重复插入也顺手去重。
+    cache.retain(|e| e.path != entry.path);
+    cache.push_back(entry);
+    while cache.len() > DELIMITED_CACHE_MAX_ENTRIES {
+        cache.pop_front();
+    }
+    while cache.len() > 1
+        && cache.iter().map(|e| e.approx_bytes()).sum::<usize>() > DELIMITED_CACHE_MAX_BYTES
+    {
+        cache.pop_front();
+    }
+}
+
+/// 读取/解码/扫描分隔文本：命中缓存直接复用，未命中才整文件解码并建行索引。
+fn load_delimited(path: &Path) -> Result<Arc<CachedDelimited>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("SHEET_OPEN|读取失败: {e}"))?;
+    if !meta.is_file() {
+        return Err("NOT_FILE|路径不是常规文件".into());
+    }
+    let len = meta.len();
+    if len > MAX_SHEET_BYTES {
+        return Err(format!(
+            "SHEET_TOO_LARGE|表格超过 {}MB 上限",
+            MAX_SHEET_BYTES / 1024 / 1024
+        ));
+    }
+    let modified = meta.modified().ok();
+    let key = path.to_string_lossy().to_string();
+    if let Some(hit) = delimited_cache_get(&key, modified, len) {
+        return Ok(hit);
+    }
+
+    let bytes = std::fs::read(path).map_err(|e| format!("SHEET_OPEN|读取失败: {e}"))?;
+    let decoded = decode_auto(bytes, NonUtf8::GbkOrLossy)
+        .ok_or_else(|| "SHEET_PARSE|疑似二进制文件，无法按表格读取".to_string())?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let delimiter = delimiter_of(&ext, &decoded.text);
+    let (total_rows, max_cols, row_offsets) = scan_all(&decoded.text, delimiter);
+    let entry = Arc::new(CachedDelimited {
+        path: key,
+        modified,
+        len,
+        text: decoded.text,
+        encoding: decoded.encoding,
+        delimiter,
+        total_rows,
+        max_cols,
+        row_offsets,
+    });
+    delimited_cache_put(entry.clone());
+    Ok(entry)
+}
+
+/// 分隔文本伪表名：文件 stem（无扩展名），空则回退 CSV/TSV。
+fn delimited_sheet_name(path: &Path, format: &str) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format.to_uppercase())
+}
+
+/// 扫描一条记录的结束位置与字段数。引号只在字段起始处开启；引号内分隔符/换行不生效，
+/// 连续两个双引号视为转义。绝不因畸形引号报错（容忍不规范的 CSV）。
+fn scan_record(bytes: &[u8], mut i: usize, delim: u8) -> (usize, usize) {
+    let n = bytes.len();
+    let mut fields = 0usize;
+    let mut in_quotes = false;
+    let mut at_field_start = true;
+    while i < n {
+        let b = bytes[i];
+        if in_quotes {
+            if b == b'"' {
+                if i + 1 < n && bytes[i + 1] == b'"' {
+                    i += 2;
+                } else {
+                    in_quotes = false;
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' && at_field_start {
+            in_quotes = true;
+            at_field_start = false;
+            i += 1;
+        } else if b == delim {
+            fields += 1;
+            at_field_start = true;
+            i += 1;
+        } else if b == b'\n' {
+            return (i + 1, fields + 1);
+        } else if b == b'\r' {
+            i += 1;
+            if i < n && bytes[i] == b'\n' {
+                i += 1;
+            }
+            return (i, fields + 1);
+        } else {
+            at_field_start = false;
+            i += 1;
+        }
+    }
+    (i, fields + 1)
+}
+
+/// 扫描全文件：总记录数 + 最大字段数（不分配字段内容）+ 每 ROW_INDEX_BLOCK 行的
+/// 起始字节偏移（用于翻页快速跳转；1M 行只占约 8KB）。
+fn scan_all(text: &str, delim: u8) -> (usize, usize, Vec<u32>) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut rows = 0usize;
+    let mut max_cols = 0usize;
+    let mut row_offsets: Vec<u32> = Vec::new();
+    while i < bytes.len() {
+        if rows % ROW_INDEX_BLOCK == 0 {
+            row_offsets.push(i as u32);
+        }
+        let (next, cols) = scan_record(bytes, i, delim);
+        if next <= i {
+            break;
+        }
+        rows += 1;
+        max_cols = max_cols.max(cols);
+        i = next;
+    }
+    (rows, max_cols, row_offsets)
+}
+
+/// 解析一条记录的字段内容（去引号、还原连续双引号转义）。只在命中窗口时调用，跳过行不分配。
+fn parse_record_fields(text: &str, mut i: usize, delim: u8) -> (usize, Vec<String>) {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut fields: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut at_field_start = true;
+    while i < n {
+        let b = bytes[i];
+        if in_quotes {
+            if b == b'"' {
+                if i + 1 < n && bytes[i + 1] == b'"' {
+                    field.push('"');
+                    i += 2;
+                } else {
+                    in_quotes = false;
+                    i += 1;
+                }
+            } else {
+                let start = i;
+                while i < n && bytes[i] != b'"' {
+                    i += 1;
+                }
+                field.push_str(&text[start..i]);
+            }
+            continue;
+        }
+        if b == b'"' && at_field_start {
+            in_quotes = true;
+            at_field_start = false;
+            i += 1;
+        } else if b == delim {
+            fields.push(std::mem::take(&mut field));
+            at_field_start = true;
+            i += 1;
+        } else if b == b'\n' {
+            fields.push(std::mem::take(&mut field));
+            return (i + 1, fields);
+        } else if b == b'\r' {
+            fields.push(std::mem::take(&mut field));
+            i += 1;
+            if i < n && bytes[i] == b'\n' {
+                i += 1;
+            }
+            return (i, fields);
+        } else {
+            let start = i;
+            while i < n
+                && bytes[i] != delim
+                && bytes[i] != b'\n'
+                && bytes[i] != b'\r'
+                && !(bytes[i] == b'"' && at_field_start)
+            {
+                i += 1;
+            }
+            field.push_str(&text[start..i]);
+            at_field_start = false;
+        }
+    }
+    fields.push(field);
+    (i, fields)
+}
+
+/// 前 limit 条记录的字段数（分隔符嗅探用）。
+fn sample_field_counts(text: &str, delim: u8, limit: usize) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < bytes.len() && out.len() < limit {
+        let (next, cols) = scan_record(bytes, i, delim);
+        if next <= i {
+            break;
+        }
+        out.push(cols);
+        i = next;
+    }
+    out
+}
+
+/// .csv 分隔符嗅探：候选器各解析前 32 条记录，取「字段数最一致且列数最多」者；
+/// 全为单列时默认逗号。.tsv/.tab 不嗅探，固定 Tab。
+fn sniff_delimiter(text: &str) -> u8 {
+    const CANDIDATES: [u8; 4] = [b',', b'\t', b';', b'|'];
+    let mut best = b',';
+    let mut best_score = (0usize, 0usize);
+    for delim in CANDIDATES {
+        let counts = sample_field_counts(text, delim, 32);
+        if counts.is_empty() {
+            continue;
+        }
+        let mut best_mode = 1usize;
+        let mut best_freq = 0usize;
+        for &n in &counts {
+            let freq = counts.iter().filter(|&&x| x == n).count();
+            if (freq, n) > (best_freq, best_mode) {
+                best_freq = freq;
+                best_mode = n;
+            }
+        }
+        // 先看列数（mode），再看一致性（freq）：单列候选即便每行都一致，
+        // 也不能压过真正能分出 3 列的逗号（否则带引号换行的 CSV 会被嗅成 1 列）。
+        if (best_mode > 1 && (best_mode, best_freq) > best_score) {
+            best_score = (best_mode, best_freq);
+            best = delim;
+        }
+    }
+    best
+}
+
+fn delimiter_of(ext: &str, text: &str) -> u8 {
+    match ext {
+        "tsv" | "tab" => b'\t',
+        _ => sniff_delimiter(text),
     }
 }
 
@@ -95,7 +410,12 @@ fn cell_of(d: &Data) -> Cell {
 /// 时长格式化:总秒数 → [H]H:MM:SS(小时可超 24,与 Excel [hh]:mm:ss 一致)
 fn format_duration(td: chrono::Duration) -> String {
     let secs = td.num_seconds().max(0);
-    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
 /// 工作表摘要。只含表名与隐藏标记——行列数不在 info 阶段取(calamine 0.39 无轻量
@@ -107,13 +427,16 @@ pub struct SheetMeta {
     pub hidden: bool,
 }
 
-/// 工作簿信息
+/// 工作簿信息（v0.56 起也覆盖 csv/tsv/tab 分隔文本）
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SheetInfo {
-    /// xlsx | xls | xlsb | ods
+    /// xlsx | xls | xlsb | ods | csv | tsv
     pub format: String,
     pub sheets: Vec<SheetMeta>,
+    /// 分隔文本实际采用的解码（UTF-8 / GBK / UTF-16LE …）；二进制工作簿为 None
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 /// 行窗读取结果:cells 覆盖绝对行 [row_start, row_end) 与用区交集,列数封顶 max_cols。
@@ -144,6 +467,9 @@ fn sheet_info_blocking(path: String) -> Result<Option<SheetInfo>, String> {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    if let Some((format, _)) = delimited_format(&ext) {
+        return delimited_info_blocking(p, format);
+    }
     let Some(format) = sheet_format(&ext) else {
         return Ok(None);
     };
@@ -169,6 +495,88 @@ fn sheet_info_blocking(path: String) -> Result<Option<SheetInfo>, String> {
     Ok(Some(SheetInfo {
         format: format.to_string(),
         sheets,
+        encoding: None,
+    }))
+}
+
+/// 分隔文本摘要：单个伪工作表（文件 stem），附带实际解码名（v0.56）。
+fn delimited_info_blocking(p: &Path, format: &str) -> Result<Option<SheetInfo>, String> {
+    // 解码 + 全文件扫描顺带预热缓存：随后 sheet_read 首窗直接复用。
+    let entry = load_delimited(p)?;
+    Ok(Some(SheetInfo {
+        format: format.to_string(),
+        sheets: vec![SheetMeta {
+            name: delimited_sheet_name(p, format),
+            hidden: false,
+        }],
+        encoding: Some(entry.encoding.to_string()),
+    }))
+}
+
+/// 分隔文本按行窗读取：全文件扫描得到总行数/最大列数，跳过前置记录，只解析命中窗口。
+/// 所有行补齐到窗口列宽（短行补空单元），避免首行偏短时 CSS 网格错位。
+fn delimited_read_blocking(
+    p: &Path,
+    row_start: u32,
+    row_end: u32,
+    max_cols: u32,
+) -> Result<Option<SheetData>, String> {
+    let entry = load_delimited(p)?;
+    let requested = max_cols.clamp(1, MAX_WINDOW_COLS) as usize;
+    let c_hi = entry.max_cols.min(requested);
+    let truncated = entry.max_cols > requested;
+    let start = row_start as usize;
+    let end = row_start.saturating_add(MAX_WINDOW_ROWS - 1).min(row_end) as usize;
+
+    let bytes = entry.text.as_bytes();
+    // 先跳到最近的行索引块（每 500 行），再最多回扫 499 行到目标窗口。
+    let (mut i, mut row) = if start < entry.total_rows {
+        match entry.row_offsets.get(start / ROW_INDEX_BLOCK) {
+            Some(&off) => (off as usize, (start / ROW_INDEX_BLOCK) * ROW_INDEX_BLOCK),
+            None => (0usize, 0usize),
+        }
+    } else {
+        (bytes.len(), start)
+    };
+    while row < start && i < bytes.len() {
+        let (next, _) = scan_record(bytes, i, entry.delimiter);
+        if next <= i {
+            break;
+        }
+        i = next;
+        row += 1;
+    }
+
+    let mut cells: Vec<Vec<Cell>> = Vec::new();
+    while row <= end && i < bytes.len() {
+        let (next, mut fields) = parse_record_fields(&entry.text, i, entry.delimiter);
+        if next <= i {
+            break;
+        }
+        fields.truncate(c_hi);
+        let mut row_cells: Vec<Cell> = fields
+            .into_iter()
+            .map(|s| {
+                if s.is_empty() {
+                    Cell::Empty
+                } else {
+                    Cell::S(s)
+                }
+            })
+            .collect();
+        row_cells.resize(c_hi, Cell::Empty);
+        cells.push(row_cells);
+        i = next;
+        row += 1;
+    }
+
+    Ok(Some(SheetData {
+        start_row: 0,
+        start_col: 0,
+        total_rows: entry.total_rows.min(u32::MAX as usize) as u32,
+        total_cols: entry.max_cols.min(u32::MAX as usize) as u32,
+        cells,
+        truncated,
     }))
 }
 
@@ -188,6 +596,9 @@ fn sheet_read_blocking(
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    if delimited_format(&ext).is_some() {
+        return delimited_read_blocking(p, row_start, row_end, max_cols);
+    }
     if sheet_format(&ext).is_none() {
         return Ok(None);
     }
@@ -226,13 +637,18 @@ fn sheet_read_blocking(
 
     // 行窗夹到用区内;行数/列数防御性封顶
     let r_lo = row_start.max(start.0);
-    let r_hi = row_end.min(row_start.saturating_add(MAX_WINDOW_ROWS - 1)).min(end.0);
+    let r_hi = row_end
+        .min(row_start.saturating_add(MAX_WINDOW_ROWS - 1))
+        .min(end.0);
     let max_cols = max_cols.clamp(1, MAX_WINDOW_COLS);
     let c_hi = start.1.saturating_add(max_cols - 1).min(end.1);
     let truncated = c_hi < end.1;
 
     let win = range.range((r_lo, start.1), (r_hi, c_hi));
-    let cells: Vec<Vec<Cell>> = win.rows().map(|row| row.iter().map(cell_of).collect()).collect();
+    let cells: Vec<Vec<Cell>> = win
+        .rows()
+        .map(|row| row.iter().map(cell_of).collect())
+        .collect();
     Ok(Some(SheetData {
         start_row: start.0,
         start_col: start.1,
@@ -260,9 +676,11 @@ pub async fn sheet_read(
     row_end: u32,
     max_cols: u32,
 ) -> Result<Option<SheetData>, String> {
-    tauri::async_runtime::spawn_blocking(move || sheet_read_blocking(path, sheet, row_start, row_end, max_cols))
-        .await
-        .map_err(|e| format!("表格任务失败: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        sheet_read_blocking(path, sheet, row_start, row_end, max_cols)
+    })
+    .await
+    .map_err(|e| format!("表格任务失败: {e}"))?
 }
 
 #[cfg(test)]
@@ -377,7 +795,8 @@ l2</t></is></c>
     }
 
     fn fixture_path(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rdir-sheet-test-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rdir-sheet-test-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("demo.xlsx");
         write_fixture_xlsx(&p);
@@ -447,18 +866,149 @@ l2</t></is></c>
         // 不支持的扩展名 → Ok(None)
         let txt = dir.join("a.txt");
         std::fs::write(&txt, b"hi").unwrap();
-        assert!(sheet_info_blocking(txt.to_string_lossy().to_string()).unwrap().is_none());
-        assert!(sheet_read_blocking(txt.to_string_lossy().to_string(), "s".into(), 0, 9, 16)
+        assert!(sheet_info_blocking(txt.to_string_lossy().to_string())
             .unwrap()
             .is_none());
+        assert!(
+            sheet_read_blocking(txt.to_string_lossy().to_string(), "s".into(), 0, 9, 16)
+                .unwrap()
+                .is_none()
+        );
         // 相对路径 → Ok(None)
-        assert!(sheet_info_blocking("relative/demo.xlsx".into()).unwrap().is_none());
+        assert!(sheet_info_blocking("relative/demo.xlsx".into())
+            .unwrap()
+            .is_none());
         // 表名不存在 → SHEET_NOT_FOUND
         let p = fixture_path("bad");
         let err = sheet_read_blocking(p.to_string_lossy().to_string(), "不存在".into(), 0, 9, 16)
             .unwrap_err();
         assert!(err.starts_with("SHEET_NOT_FOUND|"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    /// 分隔文本夹具：独立临时目录 + 原始字节（便于构造 GBK）。
+    fn fixture_text(tag: &str, name: &str, bytes: &[u8]) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rdir-text-sheet-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn csv_utf8_quotes_crlf_and_info() {
+        let text = "姓名,金额,备注\r\n张三,1234.50,\"含,逗号\"\r\n李四,980,\"第一行\n第二行\"\r\n";
+        let p = fixture_text("csv-utf8", "员工.csv", text.as_bytes());
+        let info = sheet_info_blocking(p.to_string_lossy().to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.format, "csv");
+        assert_eq!(info.encoding.as_deref(), Some("UTF-8"));
+        assert_eq!(info.sheets.len(), 1);
+        assert_eq!(info.sheets[0].name, "员工");
+
+        let data = sheet_read_blocking(p.to_string_lossy().to_string(), "员工".into(), 0, 499, 256)
+            .unwrap()
+            .unwrap();
+        assert_eq!((data.total_rows, data.total_cols), (3, 3));
+        assert!(!data.truncated);
+        assert_eq!(
+            data.cells[0],
+            vec![
+                Cell::S("姓名".into()),
+                Cell::S("金额".into()),
+                Cell::S("备注".into())
+            ]
+        );
+        assert_eq!(
+            data.cells[1],
+            vec![
+                Cell::S("张三".into()),
+                Cell::S("1234.50".into()),
+                Cell::S("含,逗号".into())
+            ]
+        );
+        // 引号内换行保留为单元格内容
+        assert_eq!(data.cells[2][2], Cell::S("第一行\n第二行".into()));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn csv_gbk_fallback_and_semicolon_sniff() {
+        let (bytes, _, _) = encoding_rs::GBK.encode("名称;数值\n中文;1\n");
+        let p = fixture_text("csv-gbk", "gbk.csv", &bytes);
+        let info = sheet_info_blocking(p.to_string_lossy().to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.encoding.as_deref(), Some("GBK"));
+        let data = sheet_read_blocking(p.to_string_lossy().to_string(), "gbk".into(), 0, 9, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!((data.total_rows, data.total_cols), (2, 2));
+        assert_eq!(data.cells[0][0], Cell::S("名称".into()));
+        assert_eq!(data.cells[1][0], Cell::S("中文".into()));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn csv_window_pad_leading_zeros_and_tsv() {
+        // 首行 2 列、后续出现 3 列：所有行补齐到 3 列；编号保留前导零
+        let p = fixture_text("csv-pad", "pad.csv", b"a,b\n1,00123\n4,5,6\n");
+        let data = sheet_read_blocking(p.to_string_lossy().to_string(), "pad".into(), 1, 2, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!((data.total_rows, data.total_cols), (3, 3));
+        assert_eq!(data.cells.len(), 2);
+        assert_eq!(
+            data.cells[0],
+            vec![Cell::S("1".into()), Cell::S("00123".into()), Cell::Empty]
+        );
+        assert_eq!(data.cells[1].len(), 3);
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+
+        // .tsv 固定 Tab：字段里的逗号不参与分列
+        let p = fixture_text("tsv-fixed", "fixed.tsv", b"a\tb\tc\n1,5\t2\t3\n");
+        let data = sheet_read_blocking(p.to_string_lossy().to_string(), "fixed".into(), 0, 9, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!(data.total_cols, 3);
+        assert_eq!(data.cells[1][0], Cell::S("1,5".into()));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn csv_block_index_windows_and_cache_invalidation() {
+        let mut text = String::from("id,val\n");
+        for i in 0..1205 {
+            text.push_str(&format!("R{i},{i}\n"));
+        }
+        let p = fixture_text("csv-index", "index.csv", text.as_bytes());
+        let path = p.to_string_lossy().to_string();
+
+        // 精确块边界（1000 = 2×500）：直接跳到块偏移，首行应是 R999
+        let data = sheet_read_blocking(path.clone(), "index".into(), 1000, 1499, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!((data.total_rows, data.total_cols), (1206, 2));
+        assert_eq!(data.cells.len(), 206);
+        assert_eq!(data.cells[0][0], Cell::S("R999".into()));
+
+        // 块内回扫（750 = 500 + 250）：行号仍按绝对坐标
+        let mid = sheet_read_blocking(path.clone(), "index".into(), 750, 760, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!(mid.cells[0][0], Cell::S("R749".into()));
+        assert_eq!(mid.cells.len(), 11);
+
+        // 改写文件（长度变化）→ 缓存键失效，重读新内容
+        std::fs::write(&p, b"id,val\nNEW,1\n").unwrap();
+        let fresh = sheet_read_blocking(path, "index".into(), 0, 9, 16)
+            .unwrap()
+            .unwrap();
+        assert_eq!(fresh.total_rows, 2);
+        assert_eq!(fresh.cells[1][0], Cell::S("NEW".into()));
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 }
