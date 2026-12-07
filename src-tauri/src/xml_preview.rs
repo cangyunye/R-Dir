@@ -269,7 +269,11 @@ fn parse_text(text: &str) -> (Option<XmlNode>, usize, bool, Option<XmlIssue>, u3
                 let name = reference.as_ref();
                 if let Ok(Some(character)) = reference.resolve_char_ref() {
                     let mut buffer = [0u8; 4];
-                    append_capped(&mut current.text, character.encode_utf8(&mut buffer), &mut current.truncated);
+                    append_capped(
+                        &mut current.text,
+                        character.encode_utf8(&mut buffer),
+                        &mut current.truncated,
+                    );
                     continue;
                 }
                 let replacement = match name {
@@ -282,13 +286,20 @@ fn parse_text(text: &str) -> (Option<XmlNode>, usize, bool, Option<XmlIssue>, u3
                 };
                 if replacement.is_empty() {
                     // 未知实体不展开（不处理 DTD），保留原文，避免实体膨胀。
-                    append_capped(&mut current.text, &format!("&{name};"), &mut current.truncated);
+                    append_capped(
+                        &mut current.text,
+                        &format!("&{name};"),
+                        &mut current.truncated,
+                    );
                 } else {
                     append_capped(&mut current.text, replacement, &mut current.truncated);
                 }
             }
             Ok(Event::Eof) => break,
-            Ok(Event::Comment(_)) | Ok(Event::Decl(_)) | Ok(Event::PI(_)) | Ok(Event::DocType(_)) => {}
+            Ok(Event::Comment(_))
+            | Ok(Event::Decl(_))
+            | Ok(Event::PI(_))
+            | Ok(Event::DocType(_)) => {}
             Err(error) => {
                 issue = Some(XmlIssue {
                     kind: "parse".into(),
@@ -426,7 +437,11 @@ mod tests {
         let outline = xml_outline_blocking(path.to_string_lossy().to_string())
             .unwrap()
             .unwrap();
-        assert!(outline.issue.is_none(), "unexpected issue: {:?}", outline.issue);
+        assert!(
+            outline.issue.is_none(),
+            "unexpected issue: {:?}",
+            outline.issue
+        );
         outline
     }
 
@@ -445,7 +460,13 @@ mod tests {
         let root = outline.root.expect("root");
         assert_eq!(root.tag, "manifest");
         assert_eq!(root.line, 2);
-        assert_eq!(root.attrs[0], XmlAttr { name: "package".into(), value: "com.example".into() });
+        assert_eq!(
+            root.attrs[0],
+            XmlAttr {
+                name: "package".into(),
+                value: "com.example".into()
+            }
+        );
         assert_eq!(root.children[0].tag, "application");
         assert_eq!(root.children[0].children[0].tag, "activity");
         assert_eq!(root.children[0].children[0].line, 4);
@@ -472,7 +493,8 @@ mod tests {
 
     #[test]
     fn container_whitespace_is_trimmed() {
-        let outline = parse_ok("<root>\n  <a>  hello   world  </a>\n  <b>\n    <c/>\n  </b>\n</root>");
+        let outline =
+            parse_ok("<root>\n  <a>  hello   world  </a>\n  <b>\n    <c/>\n  </b>\n</root>");
         let root = outline.root.unwrap();
         assert_eq!(root.text, "");
         assert_eq!(root.children[0].text, "hello world");
@@ -525,7 +547,9 @@ mod tests {
 
     #[test]
     fn non_absolute_returns_none() {
-        assert!(xml_outline_blocking("relative.xml".into()).unwrap().is_none());
+        assert!(xml_outline_blocking("relative.xml".into())
+            .unwrap()
+            .is_none());
     }
 
     #[test]

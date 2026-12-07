@@ -23,11 +23,11 @@ mod remote_temp;
 mod search;
 mod sheet_preview;
 mod sizestat;
-mod xml_preview;
 mod text_diff;
 mod themes;
 mod thumbs;
 mod volumes;
+mod xml_preview;
 
 mod nfs_backend;
 #[cfg(feature = "nfs-sidecar")]
