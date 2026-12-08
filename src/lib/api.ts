@@ -400,6 +400,10 @@ export interface ShellModeStatusView {
 
 export const shellModeStatus = () => invoke<ShellModeStatusView>("shell_mode_status");
 
+/** v0.60 托盘菜单文案（随界面语言切换；Rust 侧重建议程菜单） */
+export const shellModeSetTrayLabels = (openLabel: string, quitLabel: string) =>
+  invoke<void>("shell_mode_set_tray_labels", { openLabel, quitLabel });
+
 /** 设为默认文件管理器（HKCU Directory/Drive open 动词，免管理员） */
 export const defaultManagerEnable = () => invoke<void>("default_manager_enable");
 

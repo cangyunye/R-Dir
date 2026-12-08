@@ -236,8 +236,33 @@ fn emit_shell_mode_changed(app: &tauri::AppHandle) {
     let _ = app.emit("shell-mode://changed", ());
 }
 
+/// v0.60 托盘菜单文案（由前端语言包同步；空串 = 用中文默认）
+#[derive(Default)]
+struct TrayLabels {
+    open: std::sync::Mutex<String>,
+    quit: std::sync::Mutex<String>,
+}
+
+#[cfg(target_os = "windows")]
+fn tray_label(app: &tauri::AppHandle, open: bool, fallback: &str) -> String {
+    app.try_state::<TrayLabels>()
+        .and_then(|state| {
+            let slot = if open { &state.open } else { &state.quit };
+            slot.lock().ok().map(|v| v.clone())
+        })
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 #[cfg(target_os = "windows")]
 fn ensure_tray(app: &tauri::AppHandle) {
+    let open = tray_label(app, true, "打开 R-Dir");
+    let quit = tray_label(app, false, "退出");
+    ensure_tray_with_labels(app, &open, &quit);
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_tray_with_labels(app: &tauri::AppHandle, open_label: &str, quit_label: &str) {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::Emitter;
@@ -245,10 +270,10 @@ fn ensure_tray(app: &tauri::AppHandle) {
     if app.tray_by_id("shell-mode").is_some() {
         return;
     }
-    let Ok(open) = MenuItem::with_id(app, "open", "打开 R-Dir", true, None::<&str>) else {
+    let Ok(open) = MenuItem::with_id(app, "open", open_label, true, None::<&str>) else {
         return;
     };
-    let Ok(quit) = MenuItem::with_id(app, "quit", "退出", true, None::<&str>) else {
+    let Ok(quit) = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>) else {
         return;
     };
     let Ok(menu) = Menu::with_items(app, &[&open, &quit]) else {
@@ -282,6 +307,33 @@ fn ensure_tray(app: &tauri::AppHandle) {
     let _ = builder.build(app);
 }
 
+/// 更新托盘菜单文案；托盘已存在时重建（语言切换不频繁，重建最省事）
+#[cfg(target_os = "windows")]
+fn apply_tray_labels(app: &tauri::AppHandle, open: &str, quit: &str) {
+    let open = if open.trim().is_empty() {
+        "打开 R-Dir"
+    } else {
+        open
+    };
+    let quit = if quit.trim().is_empty() {
+        "退出"
+    } else {
+        quit
+    };
+    if let Some(state) = app.try_state::<TrayLabels>() {
+        if let Ok(mut v) = state.open.lock() {
+            *v = open.to_string();
+        }
+        if let Ok(mut v) = state.quit.lock() {
+            *v = quit.to_string();
+        }
+    }
+    if app.tray_by_id("shell-mode").is_some() {
+        let _ = app.remove_tray_by_id("shell-mode");
+        ensure_tray_with_labels(app, open, quit);
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn register_win_e(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -306,6 +358,29 @@ fn unregister_win_e(app: &tauri::AppHandle) {
 }
 
 /// 默认文件管理器 / Win+E / 自启状态（hotkeyRegistered 为本次运行实时值）
+/// 同步托盘菜单文案（语言切换时由前端调用）
+#[tauri::command]
+async fn shell_mode_set_tray_labels(
+    app: tauri::AppHandle,
+    open_label: String,
+    quit_label: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            apply_tray_labels(&handle, &open_label, &quit_label);
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, open_label, quit_label);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn shell_mode_status(app: tauri::AppHandle) -> shellmode::ShellModeStatus {
     let mut status = shellmode::status();
@@ -3670,7 +3745,9 @@ pub fn run() {
         }
         return;
     }
-    let mut builder = tauri::Builder::default().manage(AppState::default());
+    let mut builder = tauri::Builder::default()
+        .manage(AppState::default())
+        .manage(TrayLabels::default());
     // v0.46 系统打开转发：冷启动 argv（Explorer 右键 / CLI / Finder Open With）入队，
     // 前端挂载后 launch_paths_take 拉取；二次实例与 macOS odoc 走 open://paths 事件
     let launch_paths = LaunchPaths::default();
@@ -3823,6 +3900,7 @@ pub fn run() {
         shell_integration_register,
         shell_integration_unregister,
         shell_mode_status,
+        shell_mode_set_tray_labels,
         default_manager_enable,
         default_manager_disable,
         win_e_enable,

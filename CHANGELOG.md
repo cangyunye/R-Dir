@@ -11,13 +11,13 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 > 新特性：Windows 默认文件管理器与 Win+E 接管（HKCU，免管理员）——文件夹/驱动器 open 动词指向 R-Dir、DisabledHotkeys 释放 Win+E 并由全局热键接管、登录自启驻留托盘；所有原始注册表值先备份，设置页一键还原，卸载时自动恢复。
 
 - **默认文件管理器（A 层）**——写入 `HKCU\Software\Classes\Directory\shell\open\command` 与 `Drive\shell\open\command`，从「运行」框、其他应用 ShellExecute、右键「打开」等入口打开目录/驱动器时进入 R-Dir（单实例转发为新标签）。不触碰 `Folder`，避免影响「此电脑 / 控制面板」等虚拟文件夹；Explorer 内部双击导航与任务栏图标仍由 Explorer 处理。
-- **Win+E 接管（B 层）**——向 `HKCU\...\Explorer\Advanced\DisabledHotkeys` 追加 `E`（保留用户已有字母），由 `tauri-plugin-global-shortcut` 注册 `Super+E`：按下显示并聚焦主窗。同时写 `HKCU\...\Run` 的 `R-Dir` 项（`"<exe>" --background`），登录后隐藏启动并驻留托盘；关闭窗口 = 隐藏到托盘，保证热键随进程常驻。托盘菜单：打开 R-Dir / 退出。
+- **Win+E 接管（B 层）**——向 `HKCU\...\Explorer\Advanced\DisabledHotkeys` 追加 `E`（保留用户已有字母），由 `tauri-plugin-global-shortcut` 注册 `Super+E`：按下显示并聚焦主窗。同时写 `HKCU\...\Run` 的 `R-Dir` 项（`"<exe>" --background`），登录后隐藏启动并驻留托盘；关闭窗口 = 隐藏到托盘，保证热键随进程常驻。托盘菜单：打开 R-Dir / 退出（文案随界面语言切换）。
 - **完整备份与还原**——原注册表值（存在性 + 原始值）存入 `HKCU\Software\R-Dir\ShellMode`；设置页开关可随时逐值还原，`R-Dir.exe --restore-shell` 作为恢复入口（在 Tauri / WebView2 初始化之前执行，WebView2 损坏时也能恢复），NSIS 的 `PREUNINSTALL` 在删除文件前调用同一恢复流程。便携版移动目录后启动时按 AppliedExe 自动修复注册表路径。
 - **默认值**——Win+E 接管默认开启（登录自启后以 `--background` 最小化到托盘）；默认文件管理器（文件夹 open 动词）默认关闭。首次启动只应用一次，用户手动关闭后不再自动打开（`HKCU\Software\R-Dir\Defaults` 的 `WinEDecided` 标记；卸载时随 `Software\R-Dir` 一并清理）。
 - **设置页（设置 → 系统集成）**——新增「默认文件管理器」卡片：两个开关、状态文案（已接管 / 未启用 / 被其他程序接管 / 旧路径 / 热键未注册）、重试注册热键、刷新，以及二次确认后「重启资源管理器」（释放/收回 Win+E 所需）。
 - **错误与权限**——新增错误码 `SHELLMODE_FAILED` / `HOTKEY_CONFLICT` / `EXPLORER_RESTART_FAILED`（按 `terr()` 契约翻译）；capability 增加 `core:window:allow-hide`；网络/平台无关逻辑保持非 Windows 返回「不支持」。
 - **依赖**——`tauri` 启用 `tray-icon` feature；新增 `tauri-plugin-global-shortcut = "=2.3.2"`（锁定在兼容 tauri 2.11 的版本，避免整体升级到 2.13 引起无关锁文件变动）。
-- **i18n**——本轮新增中文键随 `@rdir/l10n` 下一批 extract/coverage 同步（缺失时回退中文原文）。
+- **i18n**——`@rdir/l10n` 升至 **v0.6.24**：v0.6.23 补默认文件管理器 / Win+E 的 23 strings + 3 个错误码（`SHELLMODE_FAILED` / `HOTKEY_CONFLICT` / `EXPLORER_RESTART_FAILED`）× 6 语言，v0.6.24 补托盘「打开 R-Dir」；托盘菜单文案随界面语言切换（`LanguageProvider` 同步 Rust 侧菜单）。
 - **测试**——新增 `shellmode` 单测：DisabledHotkeys 列表增删/去重/大小写、状态序列化、Windows 下默认文件管理器写入/还原往返；cargo check 通过（默认 feature）。
 - **活动窗格提示（A 方案）**——多窗格时活动窗格不再用「列表四边 1px inset ring + 整窗格投影/上移」，改为路径栏底部 2px 强调色下划线（向右渐隐）：围合描边被头部与分割条遮住后只剩左+下两条边、像输入框，且与拖放 / 同步比对的彩色环撞语义；新提示只占头部、不压内容，按素/雅动画级别淡入淡出，单窗格不显示。
 

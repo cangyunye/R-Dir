@@ -5,6 +5,8 @@
  */
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import dePack from "@rdir/l10n/packs/de.json";
+import { shellModeSetTrayLabels } from "./api";
+import { isTauri } from "./ipc";
 import enPack from "@rdir/l10n/packs/en.json";
 import esPack from "@rdir/l10n/packs/es.json";
 import jaPack from "@rdir/l10n/packs/ja.json";
@@ -73,7 +75,12 @@ export function LanguageProvider({
     [language, onLanguageChange, pack],
   );
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return (
+    <I18nContext.Provider value={value}>
+      <TrayLabelsSync />
+      {children}
+    </I18nContext.Provider>
+  );
 }
 
 /** 取完整 i18n 上下文（当前语言 + 切换回调 + 绑定当前包的 t/terr） */
@@ -84,4 +91,14 @@ export function useI18n(): I18nContextValue {
 /** 取绑定当前语言包的 t（文案迁移主入口） */
 export function useT() {
   return useI18n().t;
+}
+
+/** v0.60 托盘菜单文案随语言切换（托盘由 Rust 创建，这里只同步文案） */
+function TrayLabelsSync() {
+  const t = useT();
+  useEffect(() => {
+    if (!isTauri()) return;
+    void shellModeSetTrayLabels(t("打开 R-Dir"), t("退出")).catch(() => {});
+  }, [t]);
+  return null;
 }
