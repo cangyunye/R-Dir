@@ -18,6 +18,13 @@
   WriteRegStr HKCU "Software\Classes\*\shell\OpenWithRDir\command" "" '"$INSTDIR\R-Dir.exe" "%1"'
 !macroend
 
+; v0.60 卸载前还原默认文件管理器 / Win+E / 登录自启（此时 exe 仍在）。
+; --restore-shell 在 Tauri / WebView2 初始化之前执行：写回备份注册表、
+; 拉起 explorer 后直接退出，不依赖 WebView2（卸载场景更稳）。
+!macro NSIS_HOOK_PREUNINSTALL
+  ExecWait '"$INSTDIR\R-Dir.exe" --restore-shell'
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegKey HKCU "Software\Classes\Directory\shell\OpenWithRDir"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\OpenWithRDir"

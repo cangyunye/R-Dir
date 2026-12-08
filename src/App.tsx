@@ -142,6 +142,7 @@ import {
   compressItems,
   extractArchive,
   launchPathsTake,
+  shellModeStatus,
   createShortcuts,
   gitStatusBrief,
   gitCheckoutBranch,
@@ -848,6 +849,8 @@ export default function App() {
   const [splashFading, setSplashFading] = useState(false);
   /** 退出询问：拦截窗口关闭，询问是否保存会话布局（v0.3.0） */
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
+  /** v0.60 Win+E 常驻：开启后关闭窗口隐藏到托盘而不是退出 */
+  const residentModeRef = useRef(false);
   /** v0.20 命令面板（Ctrl+K / Ctrl+Shift+P） */
   const [paletteOpen, setPaletteOpen] = useState(false);
   // 界面字体：13px=100%，根元素 zoom 整体缩放（与窗口级 Ctrl+滚轮缩放相乘叠加）
@@ -2795,6 +2798,11 @@ useEffect(() => {
     getCurrentWindow()
       .onCloseRequested((e) => {
         e.preventDefault();
+        // v0.60 Win+E 常驻：关闭 = 隐藏到托盘，避免热键随进程退出而失效
+        if (residentModeRef.current) {
+          void getCurrentWindow().hide();
+          return;
+        }
         setCloseDialogOpen(true);
       })
       .then((fn) => {
@@ -2805,6 +2813,29 @@ useEffect(() => {
       });
     return () => {
       unlisten?.();
+    };
+  }, []);
+
+  // v0.60 常驻模式状态（Win+E 开启时关闭窗口隐藏到托盘）；设置页切换后经事件刷新
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    const refresh = () => {
+      shellModeStatus()
+        .then((s) => {
+          if (disposed) return;
+          residentModeRef.current = s.supported && s.winE;
+        })
+        .catch(() => {});
+    };
+    refresh();
+    let un: (() => void) | undefined;
+    void listen("shell-mode://changed", refresh).then((u) => {
+      un = u;
+    });
+    return () => {
+      disposed = true;
+      un?.();
     };
   }, []);
 

@@ -56,6 +56,14 @@ import {
   shellIntegrationStatus,
   shellIntegrationUnregister,
   type ShellIntegrationStatusView,
+  shellModeStatus,
+  defaultManagerEnable,
+  defaultManagerDisable,
+  winEEnable,
+  winEDisable,
+  winERetry,
+  restartExplorer,
+  type ShellModeStatusView,
 } from "@/lib/api";
 import type { AnimLevel, MenuConfig, TagScheme } from "@/lib/persist";
 import {
@@ -737,6 +745,98 @@ export function SettingsDialog({
       setShellBusy(false);
     }
   }, [shellStatus, shellBusy, t]);
+
+  // v0.60 默认文件管理器 / Win+E 接管（HKCU，免管理员）
+  const [shellMode, setShellMode] = useState<ShellModeStatusView | null>(null);
+  const [shellModeBusy, setShellModeBusy] = useState(false);
+  const [shellModeMsg, setShellModeMsg] = useState<string | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const refreshShellMode = useCallback(() => {
+    shellModeStatus()
+      .then(setShellMode)
+      .catch(() =>
+        // 读取失败（如 web 模式）按不支持处理，避免一直停在「正在读取…」
+        setShellMode({
+          supported: false,
+          defaultManager: false,
+          winE: false,
+          autostart: false,
+          staleExe: null,
+          conflict: false,
+          hotkeyRegistered: false,
+        }),
+      );
+  }, []);
+  useEffect(() => {
+    if (open) refreshShellMode();
+  }, [open, shellModeBusy, refreshShellMode]);
+
+  const handleDefaultManagerToggle = useCallback(async () => {
+    if (!shellMode?.supported || shellModeBusy) return;
+    setShellModeBusy(true);
+    setShellModeMsg(null);
+    try {
+      if (shellMode.defaultManager) {
+        await defaultManagerDisable();
+        setShellModeMsg(t("已取消默认文件管理器。"));
+      } else {
+        await defaultManagerEnable();
+        setShellModeMsg(t("已设为默认文件管理器。"));
+      }
+    } catch (e) {
+      setShellModeMsg(terr(String(e)));
+    } finally {
+      setShellModeBusy(false);
+    }
+  }, [shellMode, shellModeBusy, t]);
+
+  const handleWinEToggle = useCallback(async () => {
+    if (!shellMode?.supported || shellModeBusy) return;
+    setShellModeBusy(true);
+    setShellModeMsg(null);
+    try {
+      if (shellMode.winE) {
+        await winEDisable();
+        setShellModeMsg(t("已取消 Win+E 接管；重启资源管理器后 Win+E 还给 Explorer。"));
+      } else {
+        await winEEnable();
+        setShellModeMsg(t("已启用；若热键未生效，请重启资源管理器后重试。"));
+      }
+    } catch (e) {
+      setShellModeMsg(terr(String(e)));
+    } finally {
+      setShellModeBusy(false);
+    }
+  }, [shellMode, shellModeBusy, t]);
+
+  const handleWinERetry = useCallback(async () => {
+    if (shellModeBusy) return;
+    setShellModeBusy(true);
+    setShellModeMsg(null);
+    try {
+      await winERetry();
+      setShellModeMsg(t("Win+E 已接管。"));
+    } catch (e) {
+      setShellModeMsg(terr(String(e)));
+    } finally {
+      setShellModeBusy(false);
+    }
+  }, [shellModeBusy, t]);
+
+  const handleRestartExplorer = useCallback(async () => {
+    if (shellModeBusy) return;
+    setConfirmRestart(false);
+    setShellModeBusy(true);
+    setShellModeMsg(null);
+    try {
+      await restartExplorer();
+      setShellModeMsg(t("资源管理器已重启。"));
+    } catch (e) {
+      setShellModeMsg(terr(String(e)));
+    } finally {
+      setShellModeBusy(false);
+    }
+  }, [shellModeBusy, t]);
 
   /** 更改远程临时目录：系统目录选择对话框（取消不动） */
   const handlePickRemoteTempDir = useCallback(async () => {
@@ -1974,6 +2074,113 @@ export function SettingsDialog({
                       : t("macOS：文件右键「打开方式 → R-Dir」、目录 / 文件拖到 Dock 图标，即可在 R-Dir 中打开（已运行则新建标签）。Windows 安装版安装时自动注册，此处可随时开关。")}
                   </p>
                   {shellMsg && <p className="mt-1 text-[11px] text-foreground">{shellMsg}</p>}
+
+                  {/* v0.60 默认文件管理器 / Win+E（HKCU，免管理员） */}
+                  <div className="mt-4">
+                    <div className="sec-t mb-1.5 text-[11px] font-medium text-muted-foreground">{t("默认文件管理器")}</div>
+                    <div className="overflow-hidden rounded-md border bg-card">
+                      {shellMode === null ? (
+                        <div className="px-3 py-2.5 text-xs text-muted-foreground">{t("正在读取…")}</div>
+                      ) : shellMode.supported ? (
+                        <>
+                          <label
+                            role="switch"
+                            aria-checked={shellMode.defaultManager}
+                            className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                            onClick={() => void handleDefaultManagerToggle()}
+                          >
+                            <span>
+                              {t("设为打开文件夹的默认程序")}
+                              {shellModeBusy && (
+                                <span className="ml-1 text-[10px] text-muted-foreground">{t("处理中…")}</span>
+                              )}
+                            </span>
+                            <SwitchVisual checked={shellMode.defaultManager} />
+                          </label>
+                          <div className="border-t px-3 py-2 text-[11px] text-muted-foreground">
+                            {shellMode.conflict && !shellMode.defaultManager
+                              ? t("当前 open 动词由其他程序接管，未自动覆盖。")
+                              : shellMode.staleExe
+                                ? t("注册表仍指向旧路径：{path}（重新启用即可修复）", { path: shellMode.staleExe })
+                                : shellMode.defaultManager
+                                  ? t("已接管「运行」框、其他应用等入口的文件夹打开。")
+                                  : t("未启用。启用后从「运行」框、其他应用打开目录会进入 R-Dir。")}
+                          </div>
+
+                          <label
+                            role="switch"
+                            aria-checked={shellMode.winE}
+                            className="flex cursor-pointer items-center justify-between gap-3 border-t px-3 py-2.5 text-xs"
+                            onClick={() => void handleWinEToggle()}
+                          >
+                            <span>{t("接管 Win+E（需常驻托盘）")}</span>
+                            <SwitchVisual checked={shellMode.winE} />
+                          </label>
+                          <div className="border-t px-3 py-2 text-[11px] text-muted-foreground">
+                            {shellMode.winE
+                              ? shellMode.hotkeyRegistered
+                                ? t("Win+E 已接管；关闭窗口将隐藏到托盘，保证热键始终可用。")
+                                : t("注册表已写入，但热键尚未注册：请重启资源管理器后重试。")
+                              : t("启用后写登录自启（--background），关闭窗口隐藏到托盘，保证 Win+E 始终可用。")}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2">
+                            {confirmRestart ? (
+                              <>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t("会关闭所有已打开的资源管理器窗口，确定？")}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRestartExplorer()}
+                                  className="rounded border px-2 py-1 text-[11px] text-foreground transition-colors hover:bg-accent"
+                                >
+                                  {t("确定重启")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRestart(false)}
+                                  className="rounded border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                >
+                                  {t("取消")}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRestart(true)}
+                                className="flex items-center gap-1 rounded border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              >
+                                <RefreshCw className="h-3 w-3" /> {t("重启资源管理器")}
+                              </button>
+                            )}
+                            {shellMode.winE && !shellMode.hotkeyRegistered && (
+                              <button
+                                type="button"
+                                onClick={() => void handleWinERetry()}
+                                className="rounded border px-2 py-1 text-[11px] text-foreground transition-colors hover:bg-accent"
+                              >
+                                {t("重试注册热键")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={refreshShellMode}
+                              className="ml-auto rounded border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                            >
+                              {t("刷新")}
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="px-3 py-2.5 text-xs text-muted-foreground">{t("仅 Windows 支持。")}</div>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      {t("只写当前用户注册表（HKCU），无需管理员。Win+E 接管默认开启（登录后最小化到托盘），默认文件管理器默认关闭；后者接管的是 ShellExecute 入口（运行框、其他应用、右键打开），资源管理器内部双击导航与任务栏图标仍由 Explorer 处理。便携版移动目录后首次启动会自动修复路径；删除程序前请先关闭这两项。")}
+                    </p>
+                    {shellModeMsg && <p className="mt-1 text-[11px] text-foreground">{shellModeMsg}</p>}
+                  </div>
                 </div>
             </div>
 

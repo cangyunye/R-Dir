@@ -44,6 +44,7 @@ mod plugins;
 #[cfg(feature = "share")]
 mod share;
 mod shellint;
+mod shellmode;
 mod shortcut;
 /// v0.43 web 服务（rdir-web bin 专用，web feature 门控）
 #[cfg(feature = "web")]
@@ -213,6 +214,200 @@ fn shell_integration_register(label: String) -> Result<(), String> {
 #[tauri::command]
 fn shell_integration_unregister() -> Result<(), String> {
     shellint::unregister()
+}
+
+// ==================== v0.60 默认文件管理器 / Win+E 接管 ====================
+
+/// Win+E 全局热键（Windows 专用；仅 DisabledHotkeys 释放后注册才会成功）
+#[cfg(target_os = "windows")]
+const WIN_E_ACCEL: &str = "Super+E";
+
+#[cfg(target_os = "windows")]
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn emit_shell_mode_changed(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("shell-mode://changed", ());
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_tray(app: &tauri::AppHandle) {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::Emitter;
+
+    if app.tray_by_id("shell-mode").is_some() {
+        return;
+    }
+    let Ok(open) = MenuItem::with_id(app, "open", "打开 R-Dir", true, None::<&str>) else {
+        return;
+    };
+    let Ok(quit) = MenuItem::with_id(app, "quit", "退出", true, None::<&str>) else {
+        return;
+    };
+    let Ok(menu) = Menu::with_items(app, &[&open, &quit]) else {
+        return;
+    };
+    let mut builder = TrayIconBuilder::with_id("shell-mode")
+        .tooltip("R-Dir")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main_window(app),
+            "quit" => {
+                show_main_window(app);
+                let _ = app.emit("app-exit-requested", ());
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    let _ = builder.build(app);
+}
+
+#[cfg(target_os = "windows")]
+fn register_win_e(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    if app.global_shortcut().is_registered(WIN_E_ACCEL) {
+        return Ok(());
+    }
+    app.global_shortcut()
+        .on_shortcut(WIN_E_ACCEL, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                show_main_window(app);
+            }
+        })
+        .map_err(|e| format!("HOTKEY_CONFLICT|注册 Win+E 失败：{e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn unregister_win_e(app: &tauri::AppHandle) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    if app.global_shortcut().is_registered(WIN_E_ACCEL) {
+        let _ = app.global_shortcut().unregister(WIN_E_ACCEL);
+    }
+}
+
+/// 默认文件管理器 / Win+E / 自启状态（hotkeyRegistered 为本次运行实时值）
+#[tauri::command]
+fn shell_mode_status(app: tauri::AppHandle) -> shellmode::ShellModeStatus {
+    let mut status = shellmode::status();
+    #[cfg(target_os = "windows")]
+    {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        status.hotkey_registered = app.global_shortcut().is_registered(WIN_E_ACCEL);
+    }
+    status
+}
+
+/// 设为默认文件管理器（HKCU Directory/Drive open 动词，免管理员）
+#[tauri::command]
+fn default_manager_enable(app: tauri::AppHandle) -> Result<(), String> {
+    shellmode::enable_default_manager(&shellmode::exe_path())?;
+    emit_shell_mode_changed(&app);
+    Ok(())
+}
+
+/// 取消默认文件管理器（按备份逐值还原）
+#[tauri::command]
+fn default_manager_disable(app: tauri::AppHandle) -> Result<(), String> {
+    shellmode::disable_default_manager()?;
+    emit_shell_mode_changed(&app);
+    Ok(())
+}
+
+/// 接管 Win+E：写 DisabledHotkeys + 登录自启，并尝试注册 Super+E
+///
+/// 注意：托盘/热键 API 内部经 run_on_main_thread + 阻塞等待实现，**不能在主线程调用**
+/// （同步命令与 setup 都在主线程），因此统一放到 spawn_blocking。
+#[tauri::command]
+async fn win_e_enable(app: tauri::AppHandle) -> Result<(), String> {
+    shellmode::enable_win_e(&shellmode::exe_path())?;
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            ensure_tray(&handle);
+            // 注册失败不回滚：DisabledHotkeys 已写入，重启资源管理器后可重试
+            let _ = register_win_e(&handle);
+        })
+        .await;
+    }
+    emit_shell_mode_changed(&app);
+    Ok(())
+}
+
+/// 取消 Win+E：注销热键、还原注册表、移除托盘（先把窗口显示出来）
+#[tauri::command]
+async fn win_e_disable(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            unregister_win_e(&handle);
+            show_main_window(&handle);
+            let _ = handle.remove_tray_by_id("shell-mode");
+        })
+        .await;
+    }
+    shellmode::disable_win_e()?;
+    emit_shell_mode_changed(&app);
+    Ok(())
+}
+
+/// 重启资源管理器后重试注册 Win+E
+#[tauri::command]
+async fn win_e_retry(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || register_win_e(&handle))
+            .await
+            .map_err(|e| format!("HOTKEY_CONFLICT|{e}"))??;
+        emit_shell_mode_changed(&app);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("HOTKEY_CONFLICT|仅 Windows 支持".into())
+    }
+}
+
+/// 重启资源管理器（释放/收回 Win+E 后自动重试注册）
+#[tauri::command]
+async fn restart_explorer(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(shellmode::restart_explorer_blocking)
+        .await
+        .map_err(|e| format!("EXPLORER_RESTART_FAILED|{e}"))??;
+    #[cfg(target_os = "windows")]
+    {
+        if shellmode::status().win_e {
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || register_win_e(&handle))
+                .await
+                .map_err(|e| format!("HOTKEY_CONFLICT|{e}"))??;
+        }
+    }
+    emit_shell_mode_changed(&app);
+    Ok(())
 }
 
 /// v0.46 创建快捷方式（快捷链接右键组）：Windows `.lnk` / unix 符号链接；
@@ -3465,6 +3660,16 @@ fn set_app_user_model_id(id: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // v0.60 卸载/恢复：在 Tauri/WebView2 初始化之前还原注册表并拉起 explorer。
+    // 放在最前面，确保 WebView2 损坏时也能恢复（卸载钩子依赖此入口）。
+    if std::env::args().any(|a| a == "--restore-shell") {
+        #[cfg(target_os = "windows")]
+        {
+            shellmode::restore_all();
+            shellmode::start_explorer();
+        }
+        return;
+    }
     let mut builder = tauri::Builder::default().manage(AppState::default());
     // v0.46 系统打开转发：冷启动 argv（Explorer 右键 / CLI / Finder Open With）入队，
     // 前端挂载后 launch_paths_take 拉取；二次实例与 macOS odoc 走 open://paths 事件
@@ -3534,6 +3739,33 @@ pub fn run() {
         volumes::spawn_watcher(sink.clone());
         // 打开目录内容监视（v0.26.1）：程序外新增/删除文件推送 fs://changed，窗体即时刷新
         fs_watch::spawn_fs_watcher(sink);
+        // v0.60 默认文件管理器 / Win+E：便携版路径修复、恢复托盘与热键、后台启动
+        #[cfg(target_os = "windows")]
+        {
+            shellmode::auto_repair();
+            // v0.60 默认值：Win+E 接管默认开启；默认文件管理器（A）保持默认关闭。
+            // 只应用一次，用户手动关闭后不再自动打开。
+            let _ = shellmode::apply_defaults(&shellmode::exe_path());
+            let mode = shellmode::status();
+            let background = std::env::args().any(|a| a == "--background");
+            if mode.win_e || background {
+                // 托盘/热键 API 内部 run_on_main_thread + 阻塞等待，不能在 setup（主线程）调用；
+                // 子线程排队的任务会在事件循环启动后由主线程执行。
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    if mode.win_e {
+                        ensure_tray(&handle);
+                        let _ = register_win_e(&handle);
+                    }
+                    if background {
+                        ensure_tray(&handle);
+                        if let Some(w) = handle.get_webview_window("main") {
+                            let _ = w.hide();
+                        }
+                    }
+                });
+            }
+        }
         Ok(())
     });
     // 注意：tauri Builder::invoke_handler 是“覆盖”语义（后调覆盖先调），
@@ -3590,6 +3822,13 @@ pub fn run() {
         shell_integration_status,
         shell_integration_register,
         shell_integration_unregister,
+        shell_mode_status,
+        default_manager_enable,
+        default_manager_disable,
+        win_e_enable,
+        win_e_disable,
+        win_e_retry,
+        restart_explorer,
         create_shortcuts,
         #[cfg(feature = "index")]
         index_status,
@@ -3773,6 +4012,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        // v0.60 Win+E 接管：DisabledHotkeys 释放系统热键后由本插件注册 Super+E
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // v0.46 单实例：二次启动聚焦主窗并转发路径（Explorer 右键 / CLI 双开；macOS 走
         // Unix socket 单例）。Finder 的 odoc 打开不经二次进程，走下方 RunEvent::Opened
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

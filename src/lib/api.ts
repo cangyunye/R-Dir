@@ -387,6 +387,37 @@ export const shellIntegrationRegister = (label: string) =>
 /** 注销 Explorer 右键集成 */
 export const shellIntegrationUnregister = () => invoke<void>("shell_integration_unregister");
 
+/** v0.60 默认文件管理器 / Win+E 接管状态（仅 Windows 有真值） */
+export interface ShellModeStatusView {
+  supported: boolean;
+  defaultManager: boolean;
+  winE: boolean;
+  autostart: boolean;
+  staleExe: string | null;
+  conflict: boolean;
+  hotkeyRegistered: boolean;
+}
+
+export const shellModeStatus = () => invoke<ShellModeStatusView>("shell_mode_status");
+
+/** 设为默认文件管理器（HKCU Directory/Drive open 动词，免管理员） */
+export const defaultManagerEnable = () => invoke<void>("default_manager_enable");
+
+/** 取消默认文件管理器（按备份逐值还原） */
+export const defaultManagerDisable = () => invoke<void>("default_manager_disable");
+
+/** 接管 Win+E（写 DisabledHotkeys + 登录自启，并尝试注册 Super+E） */
+export const winEEnable = () => invoke<void>("win_e_enable");
+
+/** 取消 Win+E（注销热键、还原注册表、移除托盘） */
+export const winEDisable = () => invoke<void>("win_e_disable");
+
+/** 重启资源管理器后重试注册 Win+E */
+export const winERetry = () => invoke<void>("win_e_retry");
+
+/** 重启资源管理器（关闭所有已打开的资源管理器窗口） */
+export const restartExplorer = () => invoke<void>("restart_explorer");
+
 /** 压缩选中条目到 target_dir（zip / tar / tgz，仅打包）；返回生成文件路径 */
 export const compressItems = async (
   paths: string[],
