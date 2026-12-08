@@ -5,12 +5,14 @@ import {
   Clipboard,
   Crosshair,
   ExternalLink,
+  EyeOff,
   File,
   FileSearch,
   FileX,
   Film,
   Folder,
   FolderSearch,
+  FolderTree,
   Image as ImageIcon,
   Layers,
   ListFilter,
@@ -19,8 +21,10 @@ import {
   Minimize2,
   Package,
   Pencil,
+  Regex,
   Search,
   SearchX,
+  Server,
   Trash2,
   X,
   Zap,
@@ -31,6 +35,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -121,12 +126,15 @@ function ToggleChip({
   color,
   label,
   title,
+  icon,
   onClick,
 }: {
   on: boolean;
   color: ChipColor;
   label: string;
   title: string;
+  /** OD 风格的功能图标；亮灯仍由左侧灯珠 + 彩色描边表达 */
+  icon?: ReactNode;
   onClick: () => void;
 }) {
   const s = CHIP_ON[color];
@@ -149,6 +157,11 @@ function ToggleChip({
           on ? s.led : "bg-border",
         )}
       />
+      {icon ? (
+        <span className="shrink-0" aria-hidden>
+          {icon}
+        </span>
+      ) : null}
       {label}
     </button>
   );
@@ -198,17 +211,42 @@ function DepthSelect({ value, onChange }: { value: number | null; onChange: (v: 
  * 图片 / 视频 / 程序。「文件」= 所有非文件夹，三类扩展名类型是它的快捷子集。
  * fd 与全盘索引在 Rust 侧 500 条截断前过滤（isDir + exts 白名单，filekind 同源），
  * 当前层前端过滤——三引擎语义一致。类型选择不持久化，每次打开重置为「全部」。 */
-const SEARCH_TYPE_OPTIONS: ReadonlyArray<{ value: SearchType; key: string; icon: typeof Folder }> = [
-  { value: "all", key: "全部", icon: ListFilter },
-  { value: "folder", key: "文件夹", icon: Folder },
-  { value: "file", key: "文件", icon: File },
-  { value: "image", key: "图片", icon: ImageIcon },
-  { value: "video", key: "视频", icon: Film },
-  { value: "app", key: "程序", icon: Package },
+const SEARCH_TYPE_OPTIONS: ReadonlyArray<{ value: SearchType; icon: typeof Folder }> = [
+  { value: "all", icon: ListFilter },
+  { value: "folder", icon: Folder },
+  { value: "file", icon: File },
+  { value: "image", icon: ImageIcon },
+  { value: "video", icon: Film },
+  { value: "app", icon: Package },
 ];
 
-function typeOptionOf(value: SearchType) {
-  return SEARCH_TYPE_OPTIONS.find((o) => o.value === value) ?? SEARCH_TYPE_OPTIONS[0];
+/** 类型图标沿用结果行/菜单的图标配色 */
+const TYPE_ICON_TINT: Record<SearchType, string> = {
+  all: "text-muted-foreground",
+  folder: "text-folder",
+  file: "text-muted-foreground",
+  image: "text-emerald-400",
+  video: "text-violet-400",
+  app: "text-amber-400",
+};
+
+/** 类型名：key 以 t() 字面量集中在此（变量传参 extract-keys 扫不到，
+ * 此前「全部 / 视频 / 程序」三键因此漏进语言包）；下拉与状态行共用。 */
+function searchTypeLabel(value: SearchType, t: (key: string) => string): string {
+  switch (value) {
+    case "folder":
+      return t("文件夹");
+    case "file":
+      return t("文件");
+    case "image":
+      return t("图片");
+    case "video":
+      return t("视频");
+    case "app":
+      return t("程序");
+    default:
+      return t("全部");
+  }
 }
 
 function TypeSelect({ value, onChange }: { value: SearchType; onChange: (v: SearchType) => void }) {
@@ -228,15 +266,23 @@ function TypeSelect({ value, onChange }: { value: SearchType; onChange: (v: Sear
           )}
         >
           <ListFilter className="h-3 w-3" />
-          {value === "all" ? t("类型") : t("类型：{t}", { t: t(typeOptionOf(value).key) })}
+          {value === "all" ? t("类型") : t("类型：{t}", { t: searchTypeLabel(value, t) })}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-32">
+      <DropdownMenuContent align="start" className="min-w-[200px]">
+        <DropdownMenuLabel className="text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground">
+          {t("搜索类型")}
+        </DropdownMenuLabel>
         {SEARCH_TYPE_OPTIONS.map((o) => (
-          <DropdownMenuItem key={o.value} onSelect={() => onChange(o.value)}>
-            <Check className={cn("h-3.5 w-3.5", o.value === value ? "opacity-100" : "opacity-0")} />
-            <o.icon className="h-3.5 w-3.5 text-muted-foreground" />
-            {t(o.key)}
+          <DropdownMenuItem key={o.value} onSelect={() => onChange(o.value)} className="gap-2">
+            <o.icon className={cn("h-3.5 w-3.5", TYPE_ICON_TINT[o.value])} />
+            <span>{searchTypeLabel(o.value, t)}</span>
+            <Check
+              className={cn(
+                "ml-auto h-3.5 w-3.5 text-primary",
+                o.value === value ? "opacity-100" : "opacity-0",
+              )}
+            />
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -256,8 +302,10 @@ function SearchField({
 }) {
   const t = useT();
   return (
-    <div className="flex h-9 items-center gap-2 rounded-lg border border-input bg-muted/40 px-2.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
-      {icon}
+    <div className="group flex h-10 items-center gap-2 rounded-xl border border-input bg-gradient-to-b from-card/70 to-input px-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] transition-[border-color,box-shadow,background-color] focus-within:border-ring/60 focus-within:from-card focus-within:to-card focus-within:ring-[3px] focus-within:ring-ring/20">
+      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground transition-colors group-focus-within:bg-primary/15 group-focus-within:text-primary">
+        {icon}
+      </span>
       {input}
       {onClear && (
         <button
@@ -265,11 +313,14 @@ function SearchField({
           onClick={onClear}
           title={t("清空")}
           aria-label={t("清空")}
-          className="shrink-0 rounded p-0.5 text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       )}
+      <kbd className="hidden h-[18px] shrink-0 items-center rounded-[5px] border border-border bg-card px-1.5 font-mono text-[10.5px] leading-none text-muted-foreground sm:inline-flex">
+        {isMac ? "⌘F" : "Ctrl F"}
+      </kbd>
     </div>
   );
 }
@@ -621,6 +672,16 @@ export function SearchPanel({
         toggleFull();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) {
+        if (renaming || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+        if (!isTopModalLayer("searchPanel")) return;
+        const input = mode === "name" ? nameInputRef.current : contentInputRef.current;
+        if (!input) return;
+        e.preventDefault();
+        input.focus();
+        input.select();
+        return;
+      }
       if (e.key !== "Escape" || e.defaultPrevented || renaming) return;
       // feat/search-drag：拖拽会话中 Esc = 取消拖拽而非关面板——会话自己的 window
       // 捕获监听（见下）已 stopPropagation 先行消费，这里双保险兜底
@@ -637,7 +698,7 @@ export function SearchPanel({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [renaming, onClose, toggleFull]);
+  }, [renaming, onClose, toggleFull, mode]);
 
   // ─── 搜索结果拖拽（feat/search-drag）───
   // 拖动会话 UI 状态：非 null = 拖动中 → 面板整体 invisible（不卸载：控制器/落点 UI
@@ -1180,6 +1241,7 @@ export function SearchPanel({
                 <ToggleChip
                   on={fdEnabled}
                   color="blue"
+                  icon={<FolderTree className="h-3 w-3" />}
                   label={t("递归")}
                   title={t("递归搜索子目录（fd 引擎，尊重 .gitignore）")}
                   onClick={() => {
@@ -1192,6 +1254,7 @@ export function SearchPanel({
                 <ToggleChip
                   on={idxEnabled}
                   color="teal"
+                  icon={<Server className="h-3 w-3" />}
                   label={t("全盘")}
                   title={t("全盘索引检索（Everything 级瞬时返回；需在 设置 → 插件 开启，索引范围可在 设置 → 全盘索引 配置）")}
                   onClick={() => {
@@ -1204,6 +1267,7 @@ export function SearchPanel({
                 <ToggleChip
                   on={nameHidden}
                   color="green"
+                  icon={<EyeOff className="h-3 w-3" />}
                   label={t("隐藏")}
                   title={t("包含隐藏文件 / 目录（. 开头）")}
                   onClick={() => setNameHidden((v) => !v)}
@@ -1228,6 +1292,7 @@ export function SearchPanel({
                 >
                   {nameMode === "regex" ? t(".* 正则") : t("✱ 通配")}
                 </button>
+                <span className="h-4 w-px shrink-0 bg-border" aria-hidden />
                 <TypeSelect value={nameType} onChange={setNameType} />
                 {fdEnabled && <DepthSelect value={maxDepth} onChange={setMaxDepth} />}
               </div>
@@ -1237,7 +1302,7 @@ export function SearchPanel({
                   nameMode === "glob" ? t("通配符") : t("正则"),
                   nameHidden ? t("含隐藏") : t("跳过隐藏"),
                   nameCase ? t("区分大小写") : t("不区分大小写"),
-                  ...(nameType !== "all" ? [t("类型：{t}", { t: t(typeOptionOf(nameType).key) })] : []),
+                  ...(nameType !== "all" ? [t("类型：{t}", { t: searchTypeLabel(nameType, t) })] : []),
                   fdEnabled ? t("尊重 .gitignore") : idxEnabled ? t("范围：全部索引卷") : t("共 {n} 项", { n: entries.length }),
                   ...(fdEnabled
                     ? [maxDepth == null ? t("深度不限") : t("深度：{n} 层", { n: maxDepth })]
@@ -1290,6 +1355,7 @@ export function SearchPanel({
                 <ToggleChip
                   on={recursive}
                   color="blue"
+                  icon={<FolderTree className="h-3 w-3" />}
                   label={t("递归")}
                   title={t("递归搜索子目录内容")}
                   onClick={() => setRecursive((v) => !v)}
@@ -1297,6 +1363,7 @@ export function SearchPanel({
                 <ToggleChip
                   on={cHidden}
                   color="green"
+                  icon={<EyeOff className="h-3 w-3" />}
                   label={t("隐藏")}
                   title={t("包含隐藏文件 / 目录（. 开头）")}
                   onClick={() => setCHidden((v) => !v)}
@@ -1311,7 +1378,8 @@ export function SearchPanel({
                 <ToggleChip
                   on={cRegex}
                   color="purple"
-                  label={t(".* 正则")}
+                  icon={<Regex className="h-3 w-3" />}
+                  label={t("正则")}
                   title={t("查询词按正则解析（默认字面量匹配）")}
                   onClick={() => setCRegex((v) => !v)}
                 />
