@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { installTauriMock } from "./tauri-mock";
 
 const HOME = "/mock/home";
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 /**
  * i18n 英文冒烟（v0.38）：rfm.language=en 预置后加载应用，
@@ -73,6 +74,20 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.getByText("6 items")).toBeVisible();
     await expect(page.getByTitle("Back")).toBeVisible();
     await expect(page.getByTitle("Parent folder")).toBeVisible();
+  });
+
+  test("搜索面板：类型下拉为英文（搜索类型补译回归）", async ({ page }) => {
+    await page.keyboard.press(`${MOD}+KeyF`);
+    const chip = page.locator('button[aria-label="Search type"]');
+    await expect(chip).toHaveText("Type");
+    await chip.click();
+    const menu = page.getByRole("menu");
+    for (const label of ["All", "Folder", "File", "Pictures", "Videos", "Programs"]) {
+      await expect(menu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+    }
+    // 「全部 / 视频 / 程序」此前是变量传参 key，语言包漏译，界面回落中文
+    await menu.getByRole("menuitem", { name: "Videos", exact: true }).click();
+    await expect(chip).toHaveText("Type: Videos");
   });
 
   test("语言持久化：重载后仍是英文", async ({ page }) => {
