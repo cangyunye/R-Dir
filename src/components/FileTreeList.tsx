@@ -118,7 +118,6 @@ export function FileTreeList({
   renaming,
   onRenameCommit,
   onRenameCancel,
-  isActive,
   onActivate,
   zoom,
   onZoomChange,
@@ -218,7 +217,6 @@ export function FileTreeList({
   renaming: RenameState | null;
   onRenameCommit: (path: string, name: string) => void;
   onRenameCancel: () => void;
-  isActive: boolean;
   onActivate: () => void;
   zoom: number;
   onZoomChange: (zoom: number) => void;
@@ -692,7 +690,6 @@ export function FileTreeList({
       }}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-shadow",
-        isActive ? "shadow-[inset_0_0_0_1px_var(--ring)]" : "shadow-[inset_0_0_0_1px_transparent]",
         dragTarget && "shadow-[inset_0_0_0_2px_color-mix(in_oklch,var(--primary)_70%,transparent)]",
       )}
       onClick={onActivate}

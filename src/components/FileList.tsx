@@ -146,7 +146,6 @@ export function FileList({
   renaming,
   onRenameCommit,
   onRenameCancel,
-  isActive,
   onActivate,
   zoom,
   onZoomChange,
@@ -257,7 +256,6 @@ export function FileList({
   renaming: RenameState | null;
   onRenameCommit: (path: string, name: string) => void;
   onRenameCancel: () => void;
-  isActive: boolean;
   onActivate: () => void;
   /** v0.8 窗口级缩放（0.5–2.0）与 Ctrl+滚轮回调 */
   zoom: number;
@@ -811,7 +809,6 @@ export function FileList({
       }}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background transition-shadow",
-        isActive ? "shadow-[inset_0_0_0_1px_var(--ring)]" : "shadow-[inset_0_0_0_1px_transparent]",
         dragTarget && "shadow-[inset_0_0_0_2px_color-mix(in_oklch,var(--primary)_70%,transparent)]",
       )}
       onClick={onActivate}

@@ -66,7 +66,6 @@ export function TagView({
   aliases,
   customQuick,
   onExit,
-  isActive,
 }: {
   tagId: string;
   fileTags: FileTags;
@@ -89,7 +88,6 @@ export function TagView({
   aliases?: EntryAliases;
   customQuick: string[];
   onExit: () => void;
-  isActive: boolean;
 }) {
   // v0.28.0 自定义标签也在查找范围（否则新标签视图横幅回落原始 id）
   const allTagDefs = tagsProp ?? TAG_DEFS;
@@ -384,10 +382,7 @@ export function TagView({
 
   return (
     <div
-      className={cn(
-        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
-        isActive && "shadow-[inset_0_0_0_1px_var(--ring)]",
-      )}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
       // --tag 供后代 Tailwind 任意值（悬停色底/左色标/卡片光晕）取用；
       // --tag-ink 是洗色底上的文字色（混入前景色，随主题自动翻转明暗）
       style={

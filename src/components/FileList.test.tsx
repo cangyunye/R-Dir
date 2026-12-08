@@ -91,7 +91,6 @@ function makeProps(overrides: Partial<FileListProps> = {}) {
     renaming: null,
     onRenameCommit: noop,
     onRenameCancel: noop,
-    isActive: true,
     onActivate: noop,
     zoom: 1,
     onZoomChange: noop,

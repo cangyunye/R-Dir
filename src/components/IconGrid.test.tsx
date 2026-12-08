@@ -91,7 +91,6 @@ function makeProps(overrides: Partial<IconGridProps> = {}) {
     showHidden: false,
     showExtensions: true,
     renaming: null,
-    isActive: true,
     onActivate: noop,
     zoom: 1,
     onBack: noop,

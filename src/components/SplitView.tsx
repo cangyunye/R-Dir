@@ -191,7 +191,7 @@ export interface PaneHandlers {
 function PaneHead({
   path,
   isActive,
-  closable,
+  multiPane,
   viewMode,
   swapActive,
   swapOver,
@@ -203,7 +203,7 @@ function PaneHead({
 }: {
   path: string;
   isActive: boolean;
-  closable: boolean;
+  multiPane: boolean;
   viewMode: ViewMode;
   /** 本窗格正被拖动（源） */
   swapActive: boolean;
@@ -313,8 +313,13 @@ function PaneHead({
             e.currentTarget.dispatchEvent(dragEv("dragend", s.dt));
           }}
           className={cn(
-            "flex h-7 shrink-0 items-center gap-0.5 border-b bg-sidebar px-1.5 text-xs select-none",
+            "relative flex h-7 shrink-0 items-center gap-0.5 border-b bg-sidebar px-1.5 text-xs select-none",
+            // v0.61 多窗格时活动窗格 = 路径栏底部 2px 强调色下划线（向右渐隐）。
+            // 取代列表四边的 1px inset ring：围合描边像输入框，双窗格里还会只剩左+下两条边。
+            // 单窗格没有歧义，不画线（与 closable/multiPane 同一来源）。
+            "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-linear-to-r after:from-primary after:to-primary/30 after:opacity-0 after:content-[''] after:[transition:opacity_var(--rdir-anim-dur)_linear]",
             isActive ? "text-foreground" : "text-muted-foreground",
+            isActive && multiPane && "after:opacity-100",
             swapActive && "opacity-60",
             swapOver && "bg-primary/10",
           )}
@@ -392,7 +397,7 @@ function PaneHead({
               </button>
             ))}
           </div>
-          {closable && (
+          {multiPane && (
             <button
               type="button"
               title={t("关闭窗格")}
@@ -450,7 +455,7 @@ function PaneHead({
             <Info className="mr-2 h-4 w-4" /> {t("属性（当前目录）")}
           </ContextMenuItem>
         )}
-        {closable && (
+        {multiPane && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={onClose}>
@@ -538,7 +543,7 @@ const PaneView = memo(function PaneView({
       data-pane-swap-root={pane.id}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-1 flex-col bg-background transition-shadow",
-        isActive && highlight && "shadow-[0_4px_18px_rgba(15,23,42,0.10)] dark:shadow-[0_4px_18px_rgba(0,0,0,0.45)] -translate-y-[1px]",
+        // 活动态只由 PaneHead 下划线表达，整窗格不再加投影/位移（A 方案）
         swapOver && "shadow-[inset_0_0_0_2px_color-mix(in_oklch,var(--primary)_75%,transparent)]",
       )}
     >
@@ -572,14 +577,13 @@ const PaneView = memo(function PaneView({
           aliases={h.entryAliases}
           customQuick={customQuick}
           onExit={() => onExitTag(pane.id)}
-          isActive={isActive}
         />
       ) : (
         <>
           <PaneHead
             path={pane.path}
             isActive={isActive}
-            closable={highlight}
+            multiPane={highlight}
             viewMode={pane.viewMode}
             swapActive={swapActive}
             swapOver={swapOver}
@@ -656,7 +660,6 @@ const PaneView = memo(function PaneView({
         renaming={renaming}
         onRenameCommit={h.onRenameCommit}
         onRenameCancel={h.onRenameCancel}
-        isActive={isActive}
         onActivate={() => h.onActivate(pane.id)}
         zoom={pane.zoom}
         onZoomChange={(z) => h.onZoomChange(pane.id, z)}
@@ -746,7 +749,6 @@ const PaneView = memo(function PaneView({
         renaming={renaming}
         onRenameCommit={h.onRenameCommit}
         onRenameCancel={h.onRenameCancel}
-        isActive={isActive}
         onActivate={() => h.onActivate(pane.id)}
         zoom={pane.zoom}
         onZoomChange={(z) => h.onZoomChange(pane.id, z)}
@@ -840,7 +842,6 @@ const PaneView = memo(function PaneView({
             showHidden={showHidden}
             showExtensions={showExtensions}
             renaming={renaming}
-            isActive={isActive}
             onActivate={() => h.onActivate(pane.id)}
             zoom={pane.zoom}
             onBack={h.onBack}

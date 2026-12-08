@@ -19,6 +19,7 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 - **依赖**——`tauri` 启用 `tray-icon` feature；新增 `tauri-plugin-global-shortcut = "=2.3.2"`（锁定在兼容 tauri 2.11 的版本，避免整体升级到 2.13 引起无关锁文件变动）。
 - **i18n**——本轮新增中文键随 `@rdir/l10n` 下一批 extract/coverage 同步（缺失时回退中文原文）。
 - **测试**——新增 `shellmode` 单测：DisabledHotkeys 列表增删/去重/大小写、状态序列化、Windows 下默认文件管理器写入/还原往返；cargo check 通过（默认 feature）。
+- **活动窗格提示（A 方案）**——多窗格时活动窗格不再用「列表四边 1px inset ring + 整窗格投影/上移」，改为路径栏底部 2px 强调色下划线（向右渐隐）：围合描边被头部与分割条遮住后只剩左+下两条边、像输入框，且与拖放 / 同步比对的彩色环撞语义；新提示只占头部、不压内容，按素/雅动画级别淡入淡出，单窗格不显示。
 
 ## v0.59.0 (2026-12-08)
 
