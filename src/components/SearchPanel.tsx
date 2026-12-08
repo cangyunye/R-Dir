@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   Clipboard,
+  Clock,
   Crosshair,
   ExternalLink,
   EyeOff,
@@ -13,6 +17,7 @@ import {
   Folder,
   FolderSearch,
   FolderTree,
+  Funnel,
   Image as ImageIcon,
   Layers,
   ListFilter,
@@ -20,6 +25,8 @@ import {
   Maximize2,
   Minimize2,
   Package,
+  PanelRight,
+  PanelRightClose,
   Pencil,
   Regex,
   Search,
@@ -47,6 +54,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { NativeFileIcon } from "@/components/NativeFileIcon";
+import { PreviewBody } from "@/components/preview/PreviewBody";
 import { RenameInput } from "@/components/RenameInput";
 import { DragGhostCards } from "@/components/DragGhost";
 import { useModalLayer } from "@/hooks/useModalLayer";
@@ -70,13 +78,38 @@ import { useT } from "@/lib/LanguageProvider";
 import { terr } from "@/lib/i18n";
 import { isMac } from "@/lib/keymap";
 import {
+  loadRecentSearches,
   loadSearchExclude,
   loadSearchFullscreen,
+  loadSearchGroup,
   loadSearchMaxDepth,
+  loadSearchSort,
+  saveRecentSearches,
   saveSearchExclude,
   saveSearchFullscreen,
+  saveSearchGroup,
   saveSearchMaxDepth,
+  saveSearchSort,
 } from "@/lib/persist";
+import { formatSize, formatTime } from "@/lib/format";
+import {
+  DEFAULT_SEARCH_SORT,
+  groupSearchRows,
+  sortSearchRows,
+  type SearchSort,
+  type SearchSortKey,
+} from "@/lib/search-sort";
+import {
+  filterActive,
+  matchesSearchFilter,
+  sizeRange,
+  timeRange,
+  DEFAULT_SEARCH_FILTER,
+  type SearchFilter,
+  type SizeFilter,
+  type TimeFilter,
+} from "@/lib/search-filter";
+import { pushRecentSearch } from "@/lib/search-history";
 import { globToRegExp } from "@/lib/batch-rename";
 import type { FileEntry, FindEntry, IndexHit, IndexStatusView, SearchMatch } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -290,6 +323,290 @@ function TypeSelect({ value, onChange }: { value: SearchType; onChange: (v: Sear
   );
 }
 
+/** 排序键名：t() 字面量集中在此（变量传参 extract-keys 扫不到） */
+function sortLabel(key: SearchSortKey, t: (key: string) => string): string {
+  switch (key) {
+    case "name":
+      return t("名称");
+    case "size":
+      return t("大小");
+    case "modified":
+      return t("修改时间");
+    default:
+      return t("路径");
+  }
+}
+
+/** 排序下拉（v0.59）：路径 / 名称 / 大小 / 修改时间 + 升降序；目录始终在前。
+ * 大小、修改时间对 fd / 全盘索引 / 当前层三种结果同源展示，排序也共用一套比较器。 */
+const SORT_OPTIONS: ReadonlyArray<SearchSortKey> = ["path", "name", "size", "modified"];
+
+function SortSelect({ value, onChange }: { value: SearchSort; onChange: (v: SearchSort) => void }) {
+  const t = useT();
+  const isDefault =
+    value.key === DEFAULT_SEARCH_SORT.key && value.dir === DEFAULT_SEARCH_SORT.dir;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-search-sort=""
+          aria-label={t("排序方式")}
+          title={t("结果排序（目录始终在前）")}
+          className={cn(
+            "flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
+            isDefault
+              ? "border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+              : "border-sky-500/60 bg-sky-500/10 text-sky-600 dark:text-sky-400",
+          )}
+        >
+          <ArrowUpDown className="h-3 w-3" />
+          {isDefault ? t("排序") : t("排序：{k}", { k: sortLabel(value.key, t) })}
+          {value.dir === "asc" ? (
+            <ArrowUp className="h-3 w-3 opacity-70" aria-hidden />
+          ) : (
+            <ArrowDown className="h-3 w-3 opacity-70" aria-hidden />
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[200px]">
+        <DropdownMenuLabel className="text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground">
+          {t("排序方式")}
+        </DropdownMenuLabel>
+        {SORT_OPTIONS.map((k) => (
+          <DropdownMenuItem key={k} onSelect={() => onChange({ ...value, key: k })} className="gap-2">
+            <Check
+              className={cn(
+                "h-3.5 w-3.5 text-primary",
+                value.key === k ? "opacity-100" : "opacity-0",
+              )}
+            />
+            <span>{sortLabel(k, t)}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        {(["asc", "desc"] as const).map((dir) => (
+          <DropdownMenuItem
+            key={dir}
+            onSelect={() => onChange({ ...value, dir })}
+            className="gap-2"
+          >
+            <Check
+              className={cn(
+                "h-3.5 w-3.5 text-primary",
+                value.dir === dir ? "opacity-100" : "opacity-0",
+              )}
+            />
+            {dir === "asc" ? (
+              <ArrowUp className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ArrowDown className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+            <span>{dir === "asc" ? t("升序") : t("降序")}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 筛选标签：t() 字面量集中在此（extract-keys 只扫字面量） */
+function sizeLabel(v: SizeFilter, t: (key: string) => string): string {
+  switch (v) {
+    case "empty":
+      return t("空文件");
+    case "small":
+      return t("小文件（≤ 1 MB）");
+    case "medium":
+      return t("中文件（1–100 MB）");
+    case "large":
+      return t("大文件（> 100 MB）");
+    default:
+      return t("不限");
+  }
+}
+
+function timeLabel(v: TimeFilter, t: (key: string) => string): string {
+  switch (v) {
+    case "today":
+      return t("今天");
+    case "week":
+      return t("最近 7 天");
+    case "month":
+      return t("最近 30 天");
+    case "year":
+      return t("今年");
+    case "older":
+      return t("更早");
+    default:
+      return t("不限");
+  }
+}
+
+const SIZE_OPTIONS: ReadonlyArray<SizeFilter> = ["any", "empty", "small", "medium", "large"];
+const TIME_OPTIONS: ReadonlyArray<TimeFilter> = ["any", "today", "week", "month", "year", "older"];
+
+/** 大小 / 时间筛选下拉（v0.59）：与三种引擎共用一套区间语义；目录不参与大小筛选。 */
+function FilterSelect({
+  value,
+  onChange,
+}: {
+  value: SearchFilter;
+  onChange: (v: SearchFilter) => void;
+}) {
+  const t = useT();
+  const active = filterActive(value);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          data-search-filter=""
+          aria-label={t("筛选")}
+          title={t("按大小 / 修改时间筛选（目录不参与大小筛选）")}
+          className={cn(
+            "flex h-6 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors",
+            active
+              ? "border-sky-500/60 bg-sky-500/10 text-sky-600 dark:text-sky-400"
+              : "border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+          )}
+        >
+          <Funnel className="h-3 w-3" />
+          {t("筛选")}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[230px]">
+        <DropdownMenuLabel className="text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground">
+          {t("大小")}
+        </DropdownMenuLabel>
+        {SIZE_OPTIONS.map((o) => (
+          <DropdownMenuItem
+            key={o}
+            onSelect={() => onChange({ ...value, size: o })}
+            className="gap-2"
+          >
+            <Check
+              className={cn(
+                "h-3.5 w-3.5 text-primary",
+                value.size === o ? "opacity-100" : "opacity-0",
+              )}
+            />
+            <span>{sizeLabel(o, t)}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[10.5px] font-semibold tracking-[0.06em] text-muted-foreground">
+          {t("修改时间")}
+        </DropdownMenuLabel>
+        {TIME_OPTIONS.map((o) => (
+          <DropdownMenuItem
+            key={o}
+            onSelect={() => onChange({ ...value, time: o })}
+            className="gap-2"
+          >
+            <Check
+              className={cn(
+                "h-3.5 w-3.5 text-primary",
+                value.time === o ? "opacity-100" : "opacity-0",
+              )}
+            />
+            <span>{timeLabel(o, t)}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          disabled={!active}
+          onSelect={() => onChange(DEFAULT_SEARCH_FILTER)}
+          className="gap-2"
+        >
+          <X className="h-3.5 w-3.5" />
+          {t("清除筛选")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** 空态最近搜索（v0.59）：点击回填查询；清除立即落盘。 */
+function RecentSearches({
+  items,
+  onPick,
+  onClear,
+}: {
+  items: string[];
+  onPick: (query: string) => void;
+  onClear: () => void;
+}) {
+  const t = useT();
+  if (!items.length) return null;
+  return (
+    <div className="mt-3 flex w-full max-w-md flex-col gap-1.5" data-search-recent="">
+      <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+        <Clock className="h-3 w-3" />
+        <span className="font-medium">{t("最近搜索")}</span>
+        <button
+          type="button"
+          onClick={onClear}
+          className="ml-auto rounded px-1 py-0.5 text-[10px] text-muted-foreground/80 hover:bg-accent hover:text-foreground"
+        >
+          {t("清除最近搜索")}
+        </button>
+      </div>
+      <div className="flex max-h-24 flex-wrap gap-1 overflow-auto">
+        {items.map((q) => (
+          <button
+            key={q}
+            type="button"
+            onClick={() => onPick(q)}
+            title={q}
+            className="max-w-full truncate rounded-md border bg-card px-2 py-1 text-[11px] text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {q}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 全屏右侧预览（v0.59）：复用 PreviewBody，选中即看，减少「打开—关闭」往返。 */
+function SearchPreview({
+  entry,
+  onOpenFile,
+  onToast,
+  onClose,
+}: {
+  entry: FileEntry;
+  onOpenFile: (path: string) => void;
+  onToast: (text: string) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  return (
+    <aside
+      data-search-preview=""
+      className="flex w-[38%] min-w-[280px] max-w-[560px] shrink-0 flex-col border-l bg-muted/10"
+    >
+      <div className="flex shrink-0 items-center gap-1.5 border-b px-2.5 py-1.5">
+        <NativeFileIcon entry={entry} size={14} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">{entry.name}</span>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t("关闭预览")}
+          title={t("关闭预览")}
+          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <PreviewBody entry={entry} onOpenExternal={onOpenFile} onToast={onToast} />
+      </div>
+    </aside>
+  );
+}
+
 /** 主输入容器（v0.46 IntelliJ 式）：左侧引导图标 + 无边框输入 + 聚焦外圈；onClear 清空按钮 */
 function SearchField({
   icon,
@@ -357,12 +674,49 @@ function Highlight({ text, query }: { text: string; query: string }) {
   );
 }
 
+/** 结果行右端元数据（v0.59）：大小 + 修改时间，等宽数字右对齐。
+ * 目录大小不做递归统计（统一显示 —）；mtime 未知（0/null）也显示 —。 */
+function RowMeta({
+  isDir,
+  size,
+  mtime,
+}: {
+  isDir: boolean;
+  size?: number | null;
+  mtime?: number | null;
+}) {
+  const ms = mtime != null && mtime > 0 ? mtime : null;
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-3 pl-2 text-[10px] tabular-nums text-muted-foreground/80">
+      <span className="w-12 text-right">{isDir || size == null ? "—" : formatSize(size)}</span>
+      <span className="w-[86px] text-right">{formatTime(ms)}</span>
+    </span>
+  );
+}
+
+/** 同目录分组头（v0.59）：sticky 吸附在滚动区顶部，显示目录与条数。 */
+function SearchGroupHeader({ dir, count }: { dir: string; count: number }) {
+  return (
+    <div
+      data-search-group=""
+      className="sticky top-0 z-10 flex items-center gap-1.5 border-b bg-background/95 px-2.5 py-1 backdrop-blur-sm"
+    >
+      <Folder className="h-3 w-3 shrink-0 text-folder" />
+      <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">
+        {dir}
+      </span>
+      <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/70">{count}</span>
+    </div>
+  );
+}
+
 /** 一条搜索结果：单击选中、双击打开（文件走系统关联程序，目录进入）、右键定位/打开/重命名/复制路径；
  *  feat/search-drag 起可左键拖动（draggable + onDragStart 分流三路载体，见 SearchPanel.startSearchDrag） */
 function ResultRow({
   path,
   relPath,
   isDir,
+  searchKey,
   selected,
   entry,
   onActivate,
@@ -377,6 +731,8 @@ function ResultRow({
   path: string;
   relPath: string;
   isDir: boolean;
+  /** 键盘导航定位锚（v0.59）：内容 tab 同一 path 多行，需 path:line 级唯一键 */
+  searchKey: string;
   selected: boolean;
   /** 本行条目元数据（拖拽会话的拖影回查用；各渲染处已合成 FileEntry） */
   entry: FileEntry;
@@ -401,6 +757,7 @@ function ResultRow({
     return (
       <div
         data-search-path={path}
+        data-search-key={searchKey}
         className="flex w-full items-center gap-1.5 px-2 py-1"
       >
         <RenameInput initial={renaming.name} isDir={isDir} onCommit={renaming.onCommit} onCancel={renaming.onCancel} />
@@ -413,6 +770,7 @@ function ResultRow({
         <button
           type="button"
           data-search-path={path}
+          data-search-key={searchKey}
           draggable={!!onStartDrag}
           onDragStart={onStartDrag ? (e) => onStartDrag(e, path, entry) : undefined}
           onClick={onActivate}
@@ -632,7 +990,8 @@ export function SearchPanel({
   useModalLayer("searchPanel", 50, true);
   const [mode, setMode] = useState("name");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  /** 选中行（v0.59 起 key 级：内容 tab 同一文件可能有多行命中，选中以 path:line 定位） */
+  const [selected, setSelected] = useState<{ key: string; path: string } | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const contentInputRef = useRef<HTMLInputElement>(null);
   // v0.47 全屏化（⌘↩ / Ctrl+↩ 或标题栏按钮；仅面板打开期间有意义，布局偏好持久化）
@@ -739,7 +1098,7 @@ export function SearchPanel({
           setFdResults((rs) => rs.filter((r) => !gone.has(r.path)));
           setIdxResults((rs) => rs.filter((h) => !gone.has(h.path)));
           setCResults((rs) => rs.filter((m) => !gone.has(m.path)));
-          setSelected((sel) => (sel && gone.has(sel) ? null : sel));
+          setSelected((sel) => (sel && gone.has(sel.path) ? null : sel));
         }
       }),
     [],
@@ -896,11 +1255,11 @@ export function SearchPanel({
     [beginPointerDrag, sourcePaneId],
   );
 
-  /** 单击选中（拖拽收尾的合成 click 抑制后照常工作） */
+  /** 单击选中（拖拽收尾的合成 click 抑制后照常工作）；key 用于键盘导航滚动定位 */
   const rowActivate = useCallback(
-    (path: string) => () => {
+    (key: string, path: string) => () => {
       if (suppressClickRef.current) return;
-      setSelected(path);
+      setSelected({ key, path });
     },
     [],
   );
@@ -947,6 +1306,11 @@ export function SearchPanel({
         }
       : null;
 
+  // 切 tab 清空选中：内容 tab 的行键是 path:line，与文件名 tab 的 path 键不互通
+  useEffect(() => {
+    setSelected(null);
+  }, [mode]);
+
   // 外部命令：切换 tab + 聚焦对应输入框
   useEffect(() => {
     if (!cmd) return;
@@ -965,6 +1329,29 @@ export function SearchPanel({
   const [nameMode, setNameMode] = useState<"regex" | "glob">("regex");
   // 类型过滤（feat/search-filetype）：全部/文件夹/文件/图片/视频/程序；不持久化，打开即重置
   const [nameType, setNameType] = useState<SearchType>("all");
+  // v0.59 结果排序：路径/名称/大小/修改时间 + 升降序，持久化（面板每次打开沿用上次）
+  const [sort, setSort] = useState<SearchSort>(() => loadSearchSort());
+  useEffect(() => {
+    saveSearchSort(sort);
+  }, [sort]);
+  // v0.59 大小 / 时间筛选（不持久化：与类型下拉一致，每次打开重置）
+  const [filter, setFilter] = useState<SearchFilter>(() => ({ ...DEFAULT_SEARCH_FILTER }));
+  // v0.59 按目录分组（fd / 全盘索引结果），持久化
+  const [group, setGroup] = useState(() => loadSearchGroup());
+  useEffect(() => {
+    saveSearchGroup(group);
+  }, [group]);
+  // v0.59 全屏预览开关
+  const [previewOn, setPreviewOn] = useState(true);
+  // v0.59 最近搜索：关闭面板时把当前查询写入历史（避免每个键入前缀都入库）
+  const [recent, setRecent] = useState(() => ({
+    name: loadRecentSearches("name"),
+    content: loadRecentSearches("content"),
+  }));
+  // v0.59 查询耗时（仅异步引擎；本地当前层过滤不展示毫秒）
+  const [fdMs, setFdMs] = useState<number | null>(null);
+  const [idxMs, setIdxMs] = useState<number | null>(null);
+  const [cMs, setCMs] = useState<number | null>(null);
   const [fdResults, setFdResults] = useState<FindEntry[]>([]);
   const [fdLoading, setFdLoading] = useState(false);
   const [fdError, setFdError] = useState<string | null>(null);
@@ -1007,6 +1394,24 @@ export function SearchPanel({
   const [cError, setCError] = useState<string | null>(null);
   const cTimer = useRef<number | null>(null);
   const cSeq = useRef(0);
+  // 关闭面板时把当前查询写入最近搜索（渲染期同步 ref，卸载清理里读取最新值）
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const cQueryRef = useRef(cQuery);
+  cQueryRef.current = cQuery;
+  const recentRef = useRef(recent);
+  recentRef.current = recent;
+  useEffect(
+    () => () => {
+      const next = {
+        name: pushRecentSearch(recentRef.current.name, queryRef.current),
+        content: pushRecentSearch(recentRef.current.content, cQueryRef.current),
+      };
+      saveRecentSearches("name", next.name);
+      saveRecentSearches("content", next.content);
+    },
+    [],
+  );
   const t = useT();
 
   // 递归搜索深度（fd / 内容递归共用）：null = 不限；持久化到 localStorage，面板每次打开重读
@@ -1033,13 +1438,86 @@ export function SearchPanel({
         test = (n) => (nameCase ? n : n.toLowerCase()).includes(lq);
       }
     }
-    return entries
+    const matched = entries
       .filter((e) => (nameHidden ? true : !e.name.startsWith(".")))
       .filter((e) => matchesSearchType(e, nameType))
-      .filter((e) => test(e.name))
-      .sort((a, b) => Number(b.is_dir) - Number(a.is_dir))
-      .slice(0, 200);
-  }, [entries, query, nameHidden, nameCase, nameMode, nameType]);
+      .filter((e) => matchesSearchFilter(e, filter))
+      .filter((e) => test(e.name));
+    // 排序在 slice 前生效：按大小/时间排序时不会先截掉 200 条再排序
+    return sortSearchRows(matched, sort, (e) => ({
+      path: e.path,
+      name: e.name,
+      isDir: e.is_dir,
+      size: e.size,
+      mtime: e.modified,
+    })).slice(0, 200);
+  }, [entries, query, nameHidden, nameCase, nameMode, nameType, sort, filter]);
+
+  // fd / 全盘结果排序 + 按目录分组（v0.59）：共用比较器（目录在前、未知值最后、路径兜底）；
+  // 分组时组间按目录名升序，组内仍按当前排序键，键盘导航顺序与渲染顺序保持一致。
+  const useGroups = group && (fdEnabled || idxEnabled);
+  const groupLabel = (d: string) => {
+    const s = d.replace(/[\\/]+$/, "");
+    return s || d;
+  };
+  const fdNameOf = (e: FindEntry) => e.rel_path.split(/[\\/]/).pop() ?? e.rel_path;
+  const fdDirOf = (e: FindEntry) => {
+    const name = fdNameOf(e);
+    const rel = e.rel_path.slice(0, e.rel_path.length - name.length);
+    return groupLabel(rel || dir);
+  };
+  const idxGroups = useMemo(
+    () =>
+      useGroups
+        ? groupSearchRows(idxResults, sort, (h) => ({
+            path: h.path,
+            name: h.name,
+            isDir: h.is_dir,
+            size: h.size,
+            mtime: h.mtime,
+          }), (h) => groupLabel(dirOf(h.path)))
+        : null,
+    [useGroups, idxResults, sort],
+  );
+  const fdGroups = useMemo(
+    () =>
+      useGroups
+        ? groupSearchRows(fdResults, sort, (e) => ({
+            path: e.path,
+            name: fdNameOf(e),
+            isDir: e.is_dir,
+            size: e.size,
+            mtime: e.mtime,
+          }), fdDirOf)
+        : null,
+    [useGroups, fdResults, sort, dir],
+  );
+  const sortedFdResults = useMemo(
+    () =>
+      fdGroups
+        ? fdGroups.flatMap((g) => g.rows)
+        : sortSearchRows(fdResults, sort, (e) => ({
+            path: e.path,
+            name: fdNameOf(e),
+            isDir: e.is_dir,
+            size: e.size,
+            mtime: e.mtime,
+          })),
+    [fdGroups, fdResults, sort],
+  );
+  const sortedIdxResults = useMemo(
+    () =>
+      idxGroups
+        ? idxGroups.flatMap((g) => g.rows)
+        : sortSearchRows(idxResults, sort, (h) => ({
+            path: h.path,
+            name: h.name,
+            isDir: h.is_dir,
+            size: h.size,
+            mtime: h.mtime,
+          })),
+    [idxGroups, idxResults, sort],
+  );
 
   // fd 快速检索：防抖 250ms，后台线程执行
   useEffect(() => {
@@ -1047,6 +1525,7 @@ export function SearchPanel({
     const q = query.trim();
     if (!fdEnabled || !q) {
       setFdResults([]);
+      setFdMs(null);
       setFdLoading(false);
       setFdError(null);
       return;
@@ -1057,9 +1536,26 @@ export function SearchPanel({
     fdTimer.current = window.setTimeout(async () => {
       try {
         const { isDir, exts } = searchTypeParams(nameType);
-        const res = await findFiles(q, dir, nameHidden, maxDepth, nameMode === "glob", nameCase, isDir, exts);
+        const size = sizeRange(filter.size);
+        const time = timeRange(filter.time);
+        const t0 = performance.now();
+        const res = await findFiles(
+          q,
+          dir,
+          nameHidden,
+          maxDepth,
+          nameMode === "glob",
+          nameCase,
+          isDir,
+          exts,
+          size.min ?? null,
+          size.max ?? null,
+          time.after ?? null,
+          time.before ?? null,
+        );
         if (seq !== fdSeq.current) return;
         setFdResults(res);
+        setFdMs(Math.max(1, Math.round(performance.now() - t0)));
       } catch (e) {
         if (seq !== fdSeq.current) return;
         setFdError(terr(String(e)));
@@ -1071,7 +1567,7 @@ export function SearchPanel({
     return () => {
       if (fdTimer.current) window.clearTimeout(fdTimer.current);
     };
-  }, [query, fdEnabled, dir, nameHidden, nameMode, nameCase, maxDepth, nameType]);
+  }, [query, fdEnabled, dir, nameHidden, nameMode, nameCase, maxDepth, nameType, filter]);
 
   // 全盘索引检索：防抖 250ms；查询走内存倒排（亚毫秒级），忽略面板锚定目录（全盘）
   useEffect(() => {
@@ -1079,6 +1575,7 @@ export function SearchPanel({
     const q = query.trim();
     if (!idxEnabled || !q) {
       setIdxResults([]);
+      setIdxMs(null);
       setIdxLoading(false);
       setIdxError(null);
       return;
@@ -1089,9 +1586,25 @@ export function SearchPanel({
     idxTimer.current = window.setTimeout(async () => {
       try {
         const { isDir, exts } = searchTypeParams(nameType);
-        const res = await indexSearch(q, nameCase, nameMode === "glob", nameMode === "regex", isDir, exts, nameHidden);
+        const size = sizeRange(filter.size);
+        const time = timeRange(filter.time);
+        const t0 = performance.now();
+        const res = await indexSearch(
+          q,
+          nameCase,
+          nameMode === "glob",
+          nameMode === "regex",
+          isDir,
+          exts,
+          nameHidden,
+          size.min ?? null,
+          size.max ?? null,
+          time.after ?? null,
+          time.before ?? null,
+        );
         if (seq !== idxSeq.current) return;
         setIdxResults(res);
+        setIdxMs(Math.max(1, Math.round(performance.now() - t0)));
       } catch (e) {
         if (seq !== idxSeq.current) return;
         setIdxError(terr(String(e)));
@@ -1103,7 +1616,7 @@ export function SearchPanel({
     return () => {
       if (idxTimer.current) window.clearTimeout(idxTimer.current);
     };
-  }, [query, idxEnabled, nameCase, nameMode, nameHidden, nameType]);
+  }, [query, idxEnabled, nameCase, nameMode, nameHidden, nameType, filter]);
 
   // 内容搜索：防抖 250ms，后台线程执行
   useEffect(() => {
@@ -1111,6 +1624,7 @@ export function SearchPanel({
     const q = cQuery.trim();
     if (!q) {
       setCResults([]);
+      setCMs(null);
       setCLoading(false);
       setCError(null);
       return;
@@ -1120,9 +1634,11 @@ export function SearchPanel({
     const seq = ++cSeq.current;
     cTimer.current = window.setTimeout(async () => {
       try {
+        const t0 = performance.now();
         const res = await searchContent(q, dir, recursive, caseSensitive, cHidden, cRegex, maxDepth, excludeGlobs);
         if (seq !== cSeq.current) return;
         setCResults(res);
+        setCMs(Math.max(1, Math.round(performance.now() - t0)));
       } catch (e) {
         if (seq !== cSeq.current) return;
         setCError(terr(String(e)));
@@ -1135,6 +1651,232 @@ export function SearchPanel({
       if (cTimer.current) window.clearTimeout(cTimer.current);
     };
   }, [cQuery, dir, recursive, caseSensitive, cHidden, cRegex, maxDepth, excludeGlobs]);
+
+  // 渲染序列（v0.59 分组）：组头与结果行在同一个数组里，避免 map 内再嵌套一份行 JSX
+  type RenderItem<T> =
+    | { kind: "group"; dir: string; count: number }
+    | { kind: "row"; row: T };
+  const idxRender = useMemo<RenderItem<IndexHit>[]>(() => {
+    if (!idxGroups) return sortedIdxResults.map((row) => ({ kind: "row" as const, row }));
+    return idxGroups.flatMap((g) => [
+      { kind: "group" as const, dir: g.dir, count: g.rows.length },
+      ...g.rows.map((row) => ({ kind: "row" as const, row })),
+    ]);
+  }, [idxGroups, sortedIdxResults]);
+  const fdRender = useMemo<RenderItem<FindEntry>[]>(() => {
+    if (!fdGroups) return sortedFdResults.map((row) => ({ kind: "row" as const, row }));
+    return fdGroups.flatMap((g) => [
+      { kind: "group" as const, dir: g.dir, count: g.rows.length },
+      ...g.rows.map((row) => ({ kind: "row" as const, row })),
+    ]);
+  }, [fdGroups, sortedFdResults]);
+
+  // ─── v0.59 键盘导航 ───
+  // 焦点留在输入框即可 ↑↓ 浏览结果（搜索面板的肌肉记忆）；Enter 打开/进入，Alt+Enter 定位，
+  // Ctrl+C 复制路径。内容 tab 以 path:line 为行键，避免同一文件多行命中被一起选中。
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const navRows = useMemo<{ key: string; path: string; isDir: boolean }[]>(() => {
+    if (mode === "content") {
+      return cResults.map((m) => ({
+        key: `${m.path}:${m.line_number}`,
+        path: m.path,
+        isDir: false,
+      }));
+    }
+    if (idxEnabled) {
+      return idxRender.flatMap((item) =>
+        item.kind === "row"
+          ? [{ key: item.row.path, path: item.row.path, isDir: item.row.is_dir }]
+          : [],
+      );
+    }
+    if (fdEnabled) {
+      return fdRender.flatMap((item) =>
+        item.kind === "row"
+          ? [{ key: item.row.path, path: item.row.path, isDir: item.row.is_dir }]
+          : [],
+      );
+    }
+    return results.map((e) => ({ key: e.path, path: e.path, isDir: e.is_dir }));
+  }, [mode, cResults, idxEnabled, idxRender, fdEnabled, fdRender, results]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || renaming) return;
+      if (!isTopModalLayer("searchPanel") || getSearchDrag()) return;
+      if (
+        document.querySelector(
+          '[data-slot="context-menu-content"],[data-slot="dropdown-menu-content"],[data-radix-popper-content-wrapper]',
+        )
+      )
+        return;
+      // 焦点在其他输入框（排除 glob / 行内重命名）时让位给原生输入行为
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const inSearchInput =
+        target === nameInputRef.current || target === contentInputRef.current;
+      const typingElsewhere =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable) &&
+        !inSearchInput;
+      if (typingElsewhere) return;
+
+      // Ctrl/⌘+C：复制选中结果的绝对路径（输入框内有文本选区时让位）
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "c" || e.key === "C")) {
+        const active = document.activeElement;
+        const inputSelection =
+          active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+            ? active.selectionStart !== active.selectionEnd
+            : false;
+        if (inputSelection || window.getSelection()?.toString()) return;
+        if (!selected) return;
+        e.preventDefault();
+        onCopyPath(selected.path);
+        return;
+      }
+
+      // 光标编辑优先：输入框内 Home/End 是行首/行尾，不劫持
+      if (inSearchInput && (e.key === "Home" || e.key === "End")) return;
+
+      const navKey =
+        e.key === "ArrowDown" ||
+        e.key === "ArrowUp" ||
+        e.key === "PageDown" ||
+        e.key === "PageUp" ||
+        e.key === "Home" ||
+        e.key === "End" ||
+        e.key === "Enter";
+      if (!navKey) return;
+      // 组合键留给应用级快捷键（Ctrl+Enter 已是全屏切换）；仅 Alt+Enter 用于定位
+      if ((e.metaKey || e.ctrlKey || e.shiftKey) && !(e.key === "Enter" && e.altKey)) return;
+      if (e.altKey && e.key !== "Enter") return;
+      if (!navRows.length) return;
+
+      const idx = selected ? navRows.findIndex((r) => r.key === selected.key) : -1;
+
+      if (e.key === "Enter") {
+        // 焦点在按钮/菜单/标签页等原生可激活元素上时让位（如排序 chip、全屏、tab 切换）；
+        // 结果行本身也是 button，但带 data-search-key，仍按「打开选中行」处理
+        const interactive = target?.closest?.(
+          "button,[role='menuitem'],[role='tab'],a,select",
+        );
+        if (interactive && !target?.closest?.("[data-search-key]")) return;
+        if (idx < 0) return;
+        const row = navRows[idx];
+        e.preventDefault();
+        if (e.altKey) onReveal(row.path, row.isDir);
+        else if (row.isDir) onReveal(row.path, true);
+        else onOpenFile(row.path);
+        return;
+      }
+
+      let next = idx;
+      if (e.key === "ArrowDown") next = idx < 0 ? 0 : Math.min(idx + 1, navRows.length - 1);
+      else if (e.key === "ArrowUp") next = idx < 0 ? navRows.length - 1 : Math.max(idx - 1, 0);
+      else if (e.key === "PageDown") next = idx < 0 ? 0 : Math.min(idx + 8, navRows.length - 1);
+      else if (e.key === "PageUp") next = idx < 0 ? navRows.length - 1 : Math.max(idx - 8, 0);
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = navRows.length - 1;
+
+      e.preventDefault();
+      const row = navRows[next];
+      setSelected({ key: row.key, path: row.path });
+      requestAnimationFrame(() => {
+        const el = panelRef.current?.querySelector<HTMLElement>(
+          `[data-search-key="${CSS.escape(row.key)}"]`,
+        );
+        el?.scrollIntoView({ block: "nearest" });
+      });
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [navRows, selected, renaming, onCopyPath, onOpenFile, onReveal]);
+
+  // 状态行右侧计数：全盘 / fd 带耗时（本地当前层过滤不显示毫秒）
+  const activeLoading = idxEnabled ? idxLoading : fdEnabled ? fdLoading : false;
+  const activeError = idxEnabled ? idxError : fdEnabled ? fdError : null;
+  const activeCount = idxEnabled
+    ? sortedIdxResults.length
+    : fdEnabled
+      ? sortedFdResults.length
+      : results.length;
+  const activeMs = idxEnabled ? idxMs : fdEnabled ? fdMs : null;
+  const filterSummary = [
+    filter.size !== "any" ? sizeLabel(filter.size, t) : null,
+    filter.time !== "any" ? timeLabel(filter.time, t) : null,
+  ]
+    .filter((v): v is string => v != null)
+    .join(" / ");
+
+  // 全屏预览用的条目（v0.59）：与结果行合成的 FileEntry 同源，选中项被删除/过滤后自动消失
+  const previewEntry = useMemo<FileEntry | null>(() => {
+    if (!selected) return null;
+    if (mode === "content") {
+      const m = cResults.find(
+        (x) => `${x.path}:${x.line_number}` === selected.key,
+      );
+      if (!m) return null;
+      const name = m.rel_path.split(/[\\/]/).pop() ?? m.rel_path;
+      return {
+        name,
+        path: m.path,
+        is_dir: false,
+        is_symlink: false,
+        size: 0,
+        modified: null,
+        created: null,
+        permissions: "",
+        extension: extensionOf(m.path),
+      };
+    }
+    if (idxEnabled) {
+      const h = idxResults.find((x) => x.path === selected.path);
+      if (!h) return null;
+      return {
+        name: h.name,
+        path: h.path,
+        is_dir: h.is_dir,
+        is_symlink: false,
+        size: h.size,
+        modified: h.mtime > 0 ? h.mtime : null,
+        created: null,
+        permissions: "",
+        extension: extensionOf(h.path),
+      };
+    }
+    if (fdEnabled) {
+      const e = fdResults.find((x) => x.path === selected.path);
+      if (!e) return null;
+      return {
+        name: fdNameOf(e),
+        path: e.path,
+        is_dir: e.is_dir,
+        is_symlink: false,
+        size: e.size,
+        modified: e.mtime > 0 ? e.mtime : null,
+        created: null,
+        permissions: "",
+        extension: extensionOf(e.path),
+      };
+    }
+    return results.find((e) => e.path === selected.path) ?? null;
+  }, [selected, mode, cResults, idxEnabled, idxResults, fdEnabled, fdResults, results]);
+
+  const pickRecent = (tab: "name" | "content", q: string) => {
+    if (tab === "name") {
+      setQuery(q);
+      requestAnimationFrame(() => nameInputRef.current?.focus());
+    } else {
+      setCQuery(q);
+      requestAnimationFrame(() => contentInputRef.current?.focus());
+    }
+  };
+  const clearRecent = (tab: "name" | "content") => {
+    setRecent((prev) => ({ ...prev, [tab]: [] }));
+    saveRecentSearches(tab, []);
+  };
 
   return (
     <>
@@ -1168,6 +1910,7 @@ export function SearchPanel({
         }}
       >
     <div
+      ref={panelRef}
       className={
         full
           ? "flex h-[94vh] w-[94vw] flex-col overflow-hidden rounded-lg border bg-background shadow-xl"
@@ -1184,6 +1927,21 @@ export function SearchPanel({
         >
           {dir}
         </span>
+        {full && (
+          <button
+            type="button"
+            onClick={() => setPreviewOn((v) => !v)}
+            aria-pressed={previewOn}
+            title={previewOn ? t("关闭预览") : t("预览")}
+            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {previewOn ? (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRight className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleFull}
@@ -1294,22 +2052,45 @@ export function SearchPanel({
                 </button>
                 <span className="h-4 w-px shrink-0 bg-border" aria-hidden />
                 <TypeSelect value={nameType} onChange={setNameType} />
+                <FilterSelect value={filter} onChange={setFilter} />
+                <SortSelect value={sort} onChange={setSort} />
+                {(fdEnabled || idxEnabled) && (
+                  <ToggleChip
+                    on={group}
+                    color="teal"
+                    icon={<Folder className="h-3 w-3" />}
+                    label={t("分组")}
+                    title={t("按目录分组（同目录结果聚合显示）")}
+                    onClick={() => setGroup((v) => !v)}
+                  />
+                )}
                 {fdEnabled && <DepthSelect value={maxDepth} onChange={setMaxDepth} />}
               </div>
-              <p className="truncate text-[11px] text-muted-foreground">
-                {[
-                  fdEnabled ? t("fd 递归中") : idxEnabled ? t("全盘索引中") : t("当前层匹配"),
-                  nameMode === "glob" ? t("通配符") : t("正则"),
-                  nameHidden ? t("含隐藏") : t("跳过隐藏"),
-                  nameCase ? t("区分大小写") : t("不区分大小写"),
-                  ...(nameType !== "all" ? [t("类型：{t}", { t: searchTypeLabel(nameType, t) })] : []),
-                  fdEnabled ? t("尊重 .gitignore") : idxEnabled ? t("范围：全部索引卷") : t("共 {n} 项", { n: entries.length }),
-                  ...(fdEnabled
-                    ? [maxDepth == null ? t("深度不限") : t("深度：{n} 层", { n: maxDepth })]
-                    : []),
-
-                ].join(" · ")}
-                {idxEnabled && <IndexStatusLine />}
+              <p className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="min-w-0 truncate">
+                  {[
+                    fdEnabled ? t("fd 递归中") : idxEnabled ? t("全盘索引中") : t("当前层匹配"),
+                    nameMode === "glob" ? t("通配符") : t("正则"),
+                    nameHidden ? t("含隐藏") : t("跳过隐藏"),
+                    nameCase ? t("区分大小写") : t("不区分大小写"),
+                    ...(nameType !== "all" ? [t("类型：{t}", { t: searchTypeLabel(nameType, t) })] : []),
+                    ...(filterActive(filter) ? [t("筛选：{t}", { t: filterSummary })] : []),
+                    fdEnabled ? t("尊重 .gitignore") : idxEnabled ? t("范围：全部索引卷") : t("共 {n} 项", { n: entries.length }),
+                    ...(fdEnabled
+                      ? [maxDepth == null ? t("深度不限") : t("深度：{n} 层", { n: maxDepth })]
+                      : []),
+                  ].join(" · ")}
+                  {idxEnabled && <IndexStatusLine />}
+                </span>
+                {!activeLoading && !activeError && query.trim() && (
+                  <span
+                    className="shrink-0 tabular-nums text-muted-foreground/80"
+                    data-search-count="name"
+                  >
+                    {t("找到 {n} 条", { n: activeCount })}
+                    {activeMs != null ? ` · ${t("耗时 {n} ms", { n: activeMs })}` : ""}
+                  </span>
+                )}
               </p>
             </>
           ) : (
@@ -1385,12 +2166,28 @@ export function SearchPanel({
                 />
                 {recursive && <DepthSelect value={maxDepth} onChange={setMaxDepth} />}
               </div>
+              <p className="flex items-center justify-end text-[11px] text-muted-foreground">
+                {!cLoading && !cError && cQuery.trim() && (
+                  <span
+                    className="shrink-0 tabular-nums text-muted-foreground/80"
+                    data-search-count="content"
+                  >
+                    {t("找到 {n} 处匹配", { n: cResults.length })}
+                    {cMs != null ? ` · ${t("耗时 {n} ms", { n: cMs })}` : ""}
+                  </span>
+                )}
+              </p>
             </>
           )}
         </div>
 
-        <TabsContent value="name" className="mt-0 min-h-0 flex-1">
-          <ScrollArea className="h-full select-none">
+        <TabsContent
+          value="name"
+          className="mt-0 min-h-0 flex-1"
+          title={t("↑↓ 选择 · Enter 打开 · Alt+Enter 定位")}
+        >
+          <div className="flex h-full min-h-0">
+          <ScrollArea className="h-full min-h-0 flex-1 select-none">
             {idxEnabled ? (
               idxLoading ? (
                 <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
@@ -1402,16 +2199,33 @@ export function SearchPanel({
                   <SearchX className="h-6 w-6" />
                   <span className="break-all">{idxError}</span>
                 </div>
-              ) : idxResults.length === 0 ? (
+              ) : sortedIdxResults.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
                   {query.trim() ? <SearchX className="h-6 w-6" /> : <FolderSearch className="h-6 w-6" />}
                   <span className="text-xs">
                     {query.trim() ? t("无匹配结果") : t("输入关键词全盘检索")}
                   </span>
+                  {!query.trim() && (
+                    <RecentSearches
+                      items={recent.name}
+                      onPick={(q) => pickRecent("name", q)}
+                      onClear={() => clearRecent("name")}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="pb-6">
-                  {idxResults.map((h) => {
+                  {idxRender.map((item) => {
+                    if (item.kind === "group") {
+                      return (
+                        <SearchGroupHeader
+                          key={`g:${item.dir}`}
+                          dir={item.dir}
+                          count={item.count}
+                        />
+                      );
+                    }
+                    const h = item.row;
                     // 索引命中自带 size/mtime 真值（优于 fd 结果的占位 0/null）
                     const fe: FileEntry = {
                       name: h.name,
@@ -1430,9 +2244,10 @@ export function SearchPanel({
                         path={h.path}
                         relPath={h.path}
                         isDir={h.is_dir}
-                        selected={selected === h.path}
+                        searchKey={h.path}
+                        selected={selected?.key === h.path}
                         entry={fe}
-                        onActivate={rowActivate(h.path)}
+                        onActivate={rowActivate(h.path, h.path)}
                         onReveal={onReveal}
                         onOpenFile={onOpenFile}
                         onCopyPath={onCopyPath}
@@ -1443,12 +2258,13 @@ export function SearchPanel({
                         <span className="block w-full px-2.5 py-1">
                           <span className="flex items-center gap-1.5 text-xs">
                             <NativeFileIcon entry={fe} size={13} className="shrink-0" />
-                            <span className="truncate font-medium">
+                            <span className="min-w-0 flex-1 truncate font-medium">
                               <Highlight text={h.name} query={query.trim()} />
                             </span>
+                            <RowMeta isDir={h.is_dir} size={h.size} mtime={h.mtime} />
                           </span>
-                          {/* 所在目录（暗色小字）：全盘路径动辄上百字符，文件名才是主语 */}
-                          {dirOf(h.path) && (
+                          {/* 所在目录（暗色小字）：分组时目录已由组头承担，避免重复 */}
+                          {!useGroups && dirOf(h.path) && (
                             <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/70">
                               {dirOf(h.path)}
                             </span>
@@ -1457,7 +2273,7 @@ export function SearchPanel({
                       </ResultRow>
                     );
                   })}
-                  {idxResults.length >= 500 && (
+                  {sortedIdxResults.length >= 500 && (
                     <div className="flex items-center justify-center gap-1 px-2 py-2 text-[11px] text-muted-foreground">
                       <Zap className="h-3 w-3" /> {t("已显示前 500 条")}
                     </div>
@@ -1475,7 +2291,7 @@ export function SearchPanel({
                   <SearchX className="h-6 w-6" />
                   <span className="break-all">{fdError}</span>
                 </div>
-              ) : fdResults.length === 0 ? (
+              ) : sortedFdResults.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
                   {query.trim() ? (
                     <SearchX className="h-6 w-6" />
@@ -1485,17 +2301,34 @@ export function SearchPanel({
                   <span className="text-xs">
                     {query.trim() ? t("无匹配结果") : t("输入关键词递归检索")}
                   </span>
+                  {!query.trim() && (
+                    <RecentSearches
+                      items={recent.name}
+                      onPick={(q) => pickRecent("name", q)}
+                      onClear={() => clearRecent("name")}
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="pb-6">
-                  {fdResults.map((e) => {
+                  {fdRender.map((item) => {
+                    if (item.kind === "group") {
+                      return (
+                        <SearchGroupHeader
+                          key={`g:${item.dir}`}
+                          dir={item.dir}
+                          count={item.count}
+                        />
+                      );
+                    }
+                    const e = item.row;
                     const fe: FileEntry = {
-                      name: e.rel_path.split(/[\\/]/).pop() ?? e.rel_path,
+                      name: fdNameOf(e),
                       path: e.path,
                       is_dir: e.is_dir,
                       is_symlink: false,
-                      size: 0,
-                      modified: null,
+                      size: e.size,
+                      modified: e.mtime > 0 ? e.mtime : null,
                       created: null,
                       permissions: "",
                       extension: extensionOf(e.path),
@@ -1506,9 +2339,10 @@ export function SearchPanel({
                         path={e.path}
                         relPath={e.rel_path}
                         isDir={e.is_dir}
-                        selected={selected === e.path}
+                        searchKey={e.path}
+                        selected={selected?.key === e.path}
                         entry={fe}
-                        onActivate={rowActivate(e.path)}
+                        onActivate={rowActivate(e.path, e.path)}
                         onReveal={onReveal}
                         onOpenFile={onOpenFile}
                         onCopyPath={onCopyPath}
@@ -1519,23 +2353,26 @@ export function SearchPanel({
                         <span className="block w-full px-2.5 py-1">
                           <span className="flex items-center gap-1.5 text-xs">
                             <NativeFileIcon entry={fe} size={13} className="shrink-0" />
-                            <span className="truncate font-medium">
+                            <span className="min-w-0 flex-1 truncate font-medium">
                               <Highlight text={fe.name} query={query.trim()} />
                             </span>
+                            <RowMeta isDir={e.is_dir} size={e.size} mtime={e.mtime} />
                           </span>
-                          {(() => {
-                            const dir = e.rel_path.slice(0, e.rel_path.length - fe.name.length);
-                            return dir ? (
-                              <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/70">
-                                {dir}
-                              </span>
-                            ) : null;
-                          })()}
+                          {!useGroups &&
+                            (() => {
+                              const dir = e.rel_path.slice(0, e.rel_path.length - fe.name.length);
+                              return dir ? (
+                                <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground/70">
+                                  {dir}
+                                </span>
+                              ) : null;
+                            })()}
+                          {/* 分组时目录由组头承担，行内不再重复 */}
                         </span>
                       </ResultRow>
                     );
                   })}
-                  {fdResults.length >= 500 && (
+                  {sortedFdResults.length >= 500 && (
                     <div className="flex items-center justify-center gap-1 px-2 py-2 text-[11px] text-muted-foreground">
                       <Zap className="h-3 w-3" /> {t("已显示前 500 条")}
                     </div>
@@ -1546,6 +2383,13 @@ export function SearchPanel({
               <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
                 {query ? <SearchX className="h-6 w-6" /> : <FolderSearch className="h-6 w-6" />}
                 <span className="text-xs">{query ? t("无匹配结果") : t("输入关键词开始搜索")}</span>
+                {!query && (
+                  <RecentSearches
+                    items={recent.name}
+                    onPick={(q) => pickRecent("name", q)}
+                    onClear={() => clearRecent("name")}
+                  />
+                )}
               </div>
             ) : (
               <div className="pb-6">
@@ -1555,9 +2399,10 @@ export function SearchPanel({
                     path={e.path}
                     relPath={e.name}
                     isDir={e.is_dir}
-                    selected={selected === e.path}
+                    searchKey={e.path}
+                    selected={selected?.key === e.path}
                     entry={e}
-                    onActivate={rowActivate(e.path)}
+                    onActivate={rowActivate(e.path, e.path)}
                     onReveal={onReveal}
                     onOpenFile={onOpenFile}
                     onCopyPath={onCopyPath}
@@ -1567,17 +2412,32 @@ export function SearchPanel({
                   >
                     <span className="flex w-full items-center gap-2 px-2.5 py-1.5 text-xs">
                       <NativeFileIcon entry={e} size={14} className="shrink-0" />
-                      <span className="truncate">{e.name}</span>
+                      <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                      <RowMeta isDir={e.is_dir} size={e.size} mtime={e.modified} />
                     </span>
                   </ResultRow>
                 ))}
               </div>
             )}
           </ScrollArea>
+          {full && previewOn && previewEntry && (
+            <SearchPreview
+              entry={previewEntry}
+              onOpenFile={onOpenFile}
+              onToast={onError}
+              onClose={() => setSelected(null)}
+            />
+          )}
+          </div>
         </TabsContent>
 
-        <TabsContent value="content" className="mt-0 min-h-0 flex-1">
-          <ScrollArea className="h-full select-none">
+        <TabsContent
+          value="content"
+          className="mt-0 min-h-0 flex-1"
+          title={t("↑↓ 选择 · Enter 打开 · Alt+Enter 定位")}
+        >
+          <div className="flex h-full min-h-0">
+          <ScrollArea className="h-full min-h-0 flex-1 select-none">
             {cLoading ? (
               <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground">
                 <Loader2 className="h-6 w-6 animate-spin" />
@@ -1605,6 +2465,11 @@ export function SearchPanel({
                       <br />
                       {t("默认仅当前层，点亮「递归」深入子目录")}
                     </span>
+                    <RecentSearches
+                      items={recent.content}
+                      onPick={(q) => pickRecent("content", q)}
+                      onClear={() => clearRecent("content")}
+                    />
                   </>
                 )}
               </div>
@@ -1628,9 +2493,10 @@ export function SearchPanel({
                       path={m.path}
                       relPath={m.rel_path}
                       isDir={false}
-                      selected={selected === m.path}
+                      searchKey={`${m.path}:${m.line_number}`}
+                      selected={selected?.key === `${m.path}:${m.line_number}`}
                       entry={fe}
-                      onActivate={rowActivate(m.path)}
+                      onActivate={rowActivate(`${m.path}:${m.line_number}`, m.path)}
                       onReveal={onReveal}
                       onOpenFile={onOpenFile}
                       onCopyPath={onCopyPath}
@@ -1661,6 +2527,15 @@ export function SearchPanel({
               </div>
             )}
           </ScrollArea>
+          {full && previewOn && previewEntry && (
+            <SearchPreview
+              entry={previewEntry}
+              onOpenFile={onOpenFile}
+              onToast={onError}
+              onClose={() => setSelected(null)}
+            />
+          )}
+          </div>
         </TabsContent>
       </Tabs>
     </div>

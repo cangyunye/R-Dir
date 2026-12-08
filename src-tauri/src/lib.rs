@@ -3287,9 +3287,13 @@ async fn find_files(
     case_sensitive: bool,
     is_dir: Option<bool>,
     exts: Option<Vec<String>>,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    after_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Vec<FindEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        find::find_files(
+        find::find_files_filtered(
             &pattern,
             &dir,
             show_hidden,
@@ -3298,6 +3302,10 @@ async fn find_files(
             case_sensitive,
             is_dir,
             exts,
+            min_size,
+            max_size,
+            after_ms,
+            before_ms,
         )
     })
     .await
@@ -3336,6 +3344,10 @@ async fn index_search(
     is_dir: Option<bool>,
     exts: Option<Vec<String>>,
     show_hidden: Option<bool>,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    after_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Vec<indexer::IndexHit>, String> {
     let ix = indexer::ensure(
         &paths::config_dir(&app)?,
@@ -3358,6 +3370,10 @@ async fn index_search(
             is_dir,
             exts,
             show_hidden,
+            min_size,
+            max_size,
+            after_ms,
+            before_ms,
         )
     })
     .await

@@ -22,7 +22,7 @@ use crate::plugins;
 pub use rdir_index::IndexHit;
 use rdir_index::{
     load_snapshot, normalize_exts, roots_fingerprint, save_snapshot, EngineState, Exclusions,
-    FileFilter, MatchMode, Snapshot,
+    FileFilter, HitFilter, MatchMode, Snapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -508,6 +508,31 @@ impl Indexer {
         exts: Option<Vec<String>>,
         show_hidden: bool,
     ) -> Result<Vec<IndexHit>, String> {
+        self.query_filtered(
+            query,
+            case_sensitive,
+            glob,
+            regex,
+            is_dir,
+            exts,
+            show_hidden,
+            HitFilter::default(),
+        )
+    }
+
+    /// 带大小 / 时间筛选的查询（v0.59）：过滤在 MAX_HITS 截断前生效。
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_filtered(
+        &self,
+        query: &str,
+        case_sensitive: bool,
+        glob: bool,
+        regex: bool,
+        is_dir: Option<bool>,
+        exts: Option<Vec<String>>,
+        show_hidden: bool,
+        filter: HitFilter,
+    ) -> Result<Vec<IndexHit>, String> {
         let mode = if glob {
             MatchMode::Glob
         } else if regex {
@@ -518,7 +543,15 @@ impl Indexer {
         let st = self.state.read().unwrap().clone();
         match st.as_ref() {
             None => Ok(Vec::new()),
-            Some(s) => s.query(query, mode, case_sensitive, is_dir, exts, show_hidden),
+            Some(s) => s.query_filtered(
+                query,
+                mode,
+                case_sensitive,
+                is_dir,
+                exts,
+                show_hidden,
+                filter,
+            ),
         }
     }
 
@@ -831,12 +864,16 @@ pub fn search_checked(
     is_dir: Option<bool>,
     exts: Option<Vec<String>>,
     show_hidden: bool,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    after_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Vec<IndexHit>, String> {
     if !plugins::plugin_enabled(plugins_state, "index-search") {
         return Err("INDEX_DISABLED|全盘索引未启用：请在 设置 → 插件 中开启".into());
     }
     indexer.sync_enabled(plugins_state);
-    indexer.query(
+    indexer.query_filtered(
         query,
         case_sensitive,
         glob,
@@ -844,6 +881,12 @@ pub fn search_checked(
         is_dir,
         exts,
         show_hidden,
+        HitFilter {
+            min_size,
+            max_size,
+            after_ms,
+            before_ms,
+        },
     )
 }
 

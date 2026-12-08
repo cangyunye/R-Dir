@@ -536,8 +536,25 @@ export const findFiles = (
   caseSensitive: boolean,
   isDir: boolean | null = null,
   exts: string[] | null = null,
+  minSize: number | null = null,
+  maxSize: number | null = null,
+  afterMs: number | null = null,
+  beforeMs: number | null = null,
 ) =>
-  invoke<FindEntry[]>("find_files", { pattern, dir, showHidden, maxDepth, glob, caseSensitive, isDir, exts });
+  invoke<FindEntry[]>("find_files", {
+    pattern,
+    dir,
+    showHidden,
+    maxDepth,
+    glob,
+    caseSensitive,
+    isDir,
+    exts,
+    minSize,
+    maxSize,
+    afterMs,
+    beforeMs,
+  });
 
 // ==================== 全盘索引（v0.45，默认关闭） ====================
 
@@ -555,6 +572,10 @@ export const indexSearch = (
   isDir: boolean | null = null,
   exts: string[] | null = null,
   showHidden = false,
+  minSize: number | null = null,
+  maxSize: number | null = null,
+  afterMs: number | null = null,
+  beforeMs: number | null = null,
 ) =>
   invoke<IndexHit[]>("index_search", {
     query,
@@ -564,6 +585,10 @@ export const indexSearch = (
     isDir,
     exts,
     showHidden,
+    minSize,
+    maxSize,
+    afterMs,
+    beforeMs,
   });
 
 /** 手动全量重建（后台线程 ≤2s 内响应，构建期间旧索引继续可查） */

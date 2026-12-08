@@ -128,12 +128,16 @@ export interface SearchMatch {
   line: string;
 }
 
-/** fd 快速检索结果 */
+/** fd 快速检索结果（v0.59 起带 size/mtime，结果行展示大小与修改时间） */
 export interface FindEntry {
   path: string;
   /** 相对搜索根目录的展示路径 */
   rel_path: string;
   is_dir: boolean;
+  /** 字节数；目录 / stat 失败为 0 */
+  size: number;
+  /** 修改时间（Unix 毫秒）；stat 失败为 0 */
+  mtime: number;
 }
 
 /** 全盘索引命中（v0.45；size/mtime 来自索引，有真值） */

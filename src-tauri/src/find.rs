@@ -26,6 +26,10 @@ pub struct FindEntry {
     /// 相对搜索根目录的展示路径
     pub rel_path: String,
     pub is_dir: bool,
+    /// 文件字节数；目录 / stat 失败为 0（v0.59 结果行元数据）
+    pub size: u64,
+    /// 修改时间（Unix 毫秒）；stat 失败为 0（v0.59 结果行元数据）
+    pub mtime: i64,
 }
 
 /// 文件名匹配器：正则（fd 默认）或通配符（fd `--glob`，整名匹配）
@@ -43,6 +47,8 @@ impl Matcher {
     }
 }
 
+/// 兼容入口：不启用大小 / 时间筛选（既有单测与内部调用保持原签名）。
+#[allow(clippy::too_many_arguments)]
 pub fn find_files(
     pattern: &str,
     dir: &str,
@@ -52,6 +58,38 @@ pub fn find_files(
     case_sensitive: bool,
     is_dir: Option<bool>,
     exts: Option<Vec<String>>,
+) -> Result<Vec<FindEntry>, String> {
+    find_files_filtered(
+        pattern,
+        dir,
+        show_hidden,
+        max_depth,
+        glob,
+        case_sensitive,
+        is_dir,
+        exts,
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+/// v0.59：带大小 / 时间筛选的检索入口（区间 min 含 / max 不含；时间 Unix 毫秒）。
+#[allow(clippy::too_many_arguments)]
+pub fn find_files_filtered(
+    pattern: &str,
+    dir: &str,
+    show_hidden: bool,
+    max_depth: Option<usize>,
+    glob: bool,
+    case_sensitive: bool,
+    is_dir: Option<bool>,
+    exts: Option<Vec<String>>,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    after_ms: Option<i64>,
+    before_ms: Option<i64>,
 ) -> Result<Vec<FindEntry>, String> {
     let root = Path::new(dir);
     if !root.is_dir() {
@@ -137,10 +175,52 @@ pub fn find_files(
                 continue;
             }
         }
+        // v0.59：命中项补 size/mtime（仅对过滤后的命中 stat，≤ MAX_TOTAL 次）；
+        // 目录大小不递归统计（保持 0），与文件列表「目录大小无意义」一致
+        let meta = entry.metadata().ok();
+        let size = if entry_is_dir {
+            0
+        } else {
+            meta.as_ref().map(|m| m.len()).unwrap_or(0)
+        };
+        let mtime = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+
+        // v0.59 大小 / 时间筛选（截断前生效）：大小筛选只对文件有意义；
+        // 时间筛选按 mtime，未知（0）不命中。语义与前端 search-filter 同源。
+        if min_size.is_some() || max_size.is_some() {
+            if entry_is_dir {
+                continue;
+            }
+            if min_size.is_some_and(|min| size < min) {
+                continue;
+            }
+            if max_size.is_some_and(|max| size >= max) {
+                continue;
+            }
+        }
+        if after_ms.is_some() || before_ms.is_some() {
+            if mtime <= 0 {
+                continue;
+            }
+            if after_ms.is_some_and(|after| mtime < after) {
+                continue;
+            }
+            if before_ms.is_some_and(|before| mtime >= before) {
+                continue;
+            }
+        }
+
         out.push(FindEntry {
             path: path.to_string_lossy().into_owned(),
             rel_path: rel_path(path, root),
             is_dir: entry_is_dir,
+            size,
+            mtime,
         });
     }
     Ok(out)
@@ -373,6 +453,94 @@ mod tests {
         )
         .unwrap();
         assert!(hits.iter().any(|e| e.rel_path == "src/main.rs"));
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn find_meta_size_mtime() {
+        let root = std::env::temp_dir().join("rfm_find_meta");
+        let sub = root.join("docs");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("report.txt"), b"hello v0.59").unwrap();
+        std::fs::write(sub.join("empty.bin"), b"").unwrap();
+
+        let hits = find_files(
+            r".*",
+            root.to_str().unwrap(),
+            false,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let report = hits.iter().find(|e| e.rel_path == "report.txt").unwrap();
+        assert_eq!(report.size, 11, "文件大小应为字节数");
+        assert!(report.mtime > 0, "修改时间应为 Unix 毫秒");
+        // 2020-01-01 之后、且不是「秒」量级（防止误用 as_secs）
+        assert!(report.mtime > 1_577_836_800_000);
+
+        // 目录：大小固定 0（不递归统计），mtime 仍来自自身元数据
+        let docs = hits.iter().find(|e| e.rel_path == "docs").unwrap();
+        assert!(docs.is_dir);
+        assert_eq!(docs.size, 0, "目录大小不做递归统计");
+        assert!(docs.mtime > 0);
+
+        // 0 字节文件是已知大小 0，不是未知
+        let empty = hits
+            .iter()
+            .find(|e| e.rel_path == "docs/empty.bin")
+            .unwrap();
+        assert_eq!(empty.size, 0);
+        assert!(empty.mtime > 0);
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn find_size_time_filters() {
+        let root = std::env::temp_dir().join("rfm_find_filters");
+        std::fs::create_dir_all(root.join("folder")).unwrap();
+        std::fs::write(root.join("empty.bin"), b"").unwrap();
+        std::fs::write(root.join("small.bin"), b"12345").unwrap();
+        std::fs::write(root.join("big.bin"), vec![0u8; 64]).unwrap();
+
+        let run = |min: Option<u64>, max: Option<u64>, after: Option<i64>, before: Option<i64>| {
+            find_files_filtered(
+                r".*\.bin$|folder",
+                root.to_str().unwrap(),
+                false,
+                None,
+                false,
+                false,
+                None,
+                None,
+                min,
+                max,
+                after,
+                before,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|e| e.rel_path)
+            .collect::<Vec<_>>()
+        };
+
+        // 大小区间：min 含 / max 不含；目录不参与大小筛选
+        assert_eq!(run(Some(1), Some(6), None, None), vec!["small.bin"]);
+        assert_eq!(run(Some(0), Some(1), None, None), vec!["empty.bin"]);
+        assert_eq!(run(Some(6), None, None, None), vec!["big.bin"]);
+        assert!(run(Some(0), Some(1000), None, None)
+            .iter()
+            .all(|p| p != "folder"));
+
+        // 时间区间：after 含 / before 不含；未知 mtime（0）不命中
+        assert_eq!(run(None, None, Some(1), None).len(), 4, "时间筛选保留目录");
+        assert!(run(None, None, Some(i64::MAX), None).is_empty());
+        assert!(run(None, None, None, Some(1)).is_empty());
 
         std::fs::remove_dir_all(&root).ok();
     }

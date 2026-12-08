@@ -19,7 +19,7 @@ pub mod snapshot;
 pub mod walk;
 
 pub use arena::{name_offset, EntryMeta, PathArena};
-pub use engine::{EngineState, IndexHit, MatchMode, MAX_HITS};
+pub use engine::{EngineState, HitFilter, IndexHit, MatchMode, MAX_HITS};
 pub use grams::GramIndex;
 pub use snapshot::{load_snapshot, save_snapshot, Snapshot, SNAPSHOT_VERSION};
 pub use walk::{mtime_ms, normalize_exts, walk_all, Exclusions, FileFilter, RawEntry};

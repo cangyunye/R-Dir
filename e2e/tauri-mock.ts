@@ -642,7 +642,11 @@ export async function installTauriMock(page: Page): Promise<void> {
           const i = name.lastIndexOf(".");
           return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
         };
-        const out: { path: string; rel_path: string; is_dir: boolean }[] = [];
+        const out: { path: string; rel_path: string; is_dir: boolean; size: number; mtime: number }[] = [];
+        const minSize = a.minSize == null ? null : Number(a.minSize);
+        const maxSize = a.maxSize == null ? null : Number(a.maxSize);
+        const afterMs = a.afterMs == null ? null : Number(a.afterMs);
+        const beforeMs = a.beforeMs == null ? null : Number(a.beforeMs);
         const walk = (dir: string) => {
           for (const f of FS[dir] ?? []) {
             const p = `${dir}/${f.name}`;
@@ -650,7 +654,29 @@ export async function installTauriMock(page: Page): Promise<void> {
               const isDir = !!f.dir;
               let ok = a.isDir == null || isDir === !!a.isDir;
               if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
-              if (ok) out.push({ path: p, rel_path: p.slice(root.length + 1), is_dir: isDir });
+              // v0.59 结果行元数据：与 Rust FindEntry 同形（目录 size=0，mtime 固定夹具时间）
+              const size = isDir ? 0 : (f.size ?? 0);
+              const mtime = NOW;
+              // v0.59 大小/时间筛选（与 Rust find_files_filtered 同语义）
+              if (ok && (minSize != null || maxSize != null)) {
+                if (isDir) ok = false;
+                else if (minSize != null && size < minSize) ok = false;
+                else if (maxSize != null && size >= maxSize) ok = false;
+              }
+              if (ok && (afterMs != null || beforeMs != null)) {
+                if (mtime <= 0) ok = false;
+                else if (afterMs != null && mtime < afterMs) ok = false;
+                else if (beforeMs != null && mtime >= beforeMs) ok = false;
+              }
+              if (ok) {
+                out.push({
+                  path: p,
+                  rel_path: p.slice(root.length + 1),
+                  is_dir: isDir,
+                  size,
+                  mtime,
+                });
+              }
             }
             if (f.dir && out.length < 500) walk(p);
           }
@@ -681,6 +707,10 @@ export async function installTauriMock(page: Page): Promise<void> {
           return i <= 0 || i + 1 === name.length ? "" : name.slice(i + 1).toLowerCase();
         };
         const out: { path: string; name: string; is_dir: boolean; size: number; mtime: number }[] = [];
+        const minSize = a.minSize == null ? null : Number(a.minSize);
+        const maxSize = a.maxSize == null ? null : Number(a.maxSize);
+        const afterMs = a.afterMs == null ? null : Number(a.afterMs);
+        const beforeMs = a.beforeMs == null ? null : Number(a.beforeMs);
         for (const dir of Object.keys(FS)) {
           for (const f of FS[dir] ?? []) {
             if (!showHidden && f.name.startsWith(".")) continue;
@@ -688,8 +718,21 @@ export async function installTauriMock(page: Page): Promise<void> {
               const isDir = !!f.dir;
               let ok = a.isDir == null || isDir === !!a.isDir;
               if (ok && exts) ok = !isDir && exts.includes(extOf(f.name));
+              // v0.59 元数据 + 大小/时间筛选（与 Rust 索引出口过滤同语义）
+              const size = isDir ? 0 : (f.size ?? 0);
+              const mtime = NOW;
+              if (ok && (minSize != null || maxSize != null)) {
+                if (isDir) ok = false;
+                else if (minSize != null && size < minSize) ok = false;
+                else if (maxSize != null && size >= maxSize) ok = false;
+              }
+              if (ok && (afterMs != null || beforeMs != null)) {
+                if (mtime <= 0) ok = false;
+                else if (afterMs != null && mtime < afterMs) ok = false;
+                else if (beforeMs != null && mtime >= beforeMs) ok = false;
+              }
               if (ok) {
-                out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: isDir, size: 1, mtime: 0 });
+                out.push({ path: `${dir}/${f.name}`, name: f.name, is_dir: isDir, size, mtime });
                 if (out.length >= 500) return out;
               }
             }

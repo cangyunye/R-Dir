@@ -1268,8 +1268,12 @@ async fn c_find_files(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let case_sensitive: bool = arg(args, "caseSensitive")?;
     let is_dir: Option<bool> = opt_arg(args, "isDir")?;
     let exts: Option<Vec<String>> = opt_arg(args, "exts")?;
+    let min_size: Option<u64> = opt_arg(args, "minSize")?;
+    let max_size: Option<u64> = opt_arg(args, "maxSize")?;
+    let after_ms: Option<i64> = opt_arg(args, "afterMs")?;
+    let before_ms: Option<i64> = opt_arg(args, "beforeMs")?;
     tokio::task::spawn_blocking(move || {
-        crate::find::find_files(
+        crate::find::find_files_filtered(
             &pattern,
             &dir,
             show_hidden,
@@ -1278,6 +1282,10 @@ async fn c_find_files(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
             case_sensitive,
             is_dir,
             exts,
+            min_size,
+            max_size,
+            after_ms,
+            before_ms,
         )
     })
     .await
@@ -1371,6 +1379,10 @@ async fn c_index_search(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let is_dir: Option<bool> = opt_arg(args, "isDir")?;
     let exts: Option<Vec<String>> = opt_arg(args, "exts")?;
     let show_hidden: bool = opt_arg(args, "showHidden")?.unwrap_or(false);
+    let min_size: Option<u64> = opt_arg(args, "minSize")?;
+    let max_size: Option<u64> = opt_arg(args, "maxSize")?;
+    let after_ms: Option<i64> = opt_arg(args, "afterMs")?;
+    let before_ms: Option<i64> = opt_arg(args, "beforeMs")?;
     let ix = index_with_ctx(ctx);
     // spawn_blocking 需要owned 数据：插件开关表克隆一份（PluginState.enabled 是 pub 字段）
     let enabled_map = ctx.state.plugins.enabled.lock().unwrap().clone();
@@ -1388,6 +1400,10 @@ async fn c_index_search(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
             is_dir,
             exts,
             show_hidden,
+            min_size,
+            max_size,
+            after_ms,
+            before_ms,
         )
     })
     .await

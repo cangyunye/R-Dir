@@ -9,6 +9,8 @@
 
 import { invoke } from "./ipc";
 import { t, loadLanguage } from "./i18n";
+import { DEFAULT_SEARCH_SORT, type SearchSort } from "./search-sort";
+import { RECENT_SEARCH_MAX } from "./search-history";
 
 /** 磁盘偏好快照：与 prefs.json 字段对齐（v0.14） */
 export interface PrefsDisk {
@@ -511,6 +513,78 @@ export function loadSearchFullscreen(): boolean {
 export function saveSearchFullscreen(v: boolean): void {
   try {
     localStorage.setItem(SEARCH_FULLSCREEN_KEY, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---- v0.59 搜索结果排序（路径/名称/大小/修改时间 + 升降序） ----
+const SEARCH_SORT_KEY = "rfm.search-sort";
+const SEARCH_SORT_KEYS = new Set(["path", "name", "size", "modified"]);
+const SEARCH_SORT_DIRS = new Set(["asc", "desc"]);
+
+/** 读取结果排序偏好；非法/缺失回默认「路径升序」 */
+export function loadSearchSort(): SearchSort {
+  try {
+    const raw = localStorage.getItem(SEARCH_SORT_KEY);
+    if (!raw) return DEFAULT_SEARCH_SORT;
+    const [key, dir] = raw.split(":");
+    if (!SEARCH_SORT_KEYS.has(key) || !SEARCH_SORT_DIRS.has(dir)) {
+      return DEFAULT_SEARCH_SORT;
+    }
+    return { key: key as SearchSort["key"], dir: dir as SearchSort["dir"] };
+  } catch {
+    return DEFAULT_SEARCH_SORT;
+  }
+}
+
+export function saveSearchSort(sort: SearchSort): void {
+  try {
+    localStorage.setItem(SEARCH_SORT_KEY, `${sort.key}:${sort.dir}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---- v0.59 搜索按目录分组（fd / 全盘索引结果） ----
+const SEARCH_GROUP_KEY = "rfm.search-group";
+
+export function loadSearchGroup(): boolean {
+  try {
+    return localStorage.getItem(SEARCH_GROUP_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveSearchGroup(v: boolean): void {
+  try {
+    localStorage.setItem(SEARCH_GROUP_KEY, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---- v0.59 最近搜索（name / content 分 tab，最多 8 条） ----
+const SEARCH_RECENT_PREFIX = "rfm.search-recent-";
+
+export function loadRecentSearches(tab: "name" | "content"): string[] {
+  try {
+    const raw = localStorage.getItem(`${SEARCH_RECENT_PREFIX}${tab}`);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      .slice(0, RECENT_SEARCH_MAX);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentSearches(tab: "name" | "content", list: string[]): void {
+  try {
+    localStorage.setItem(`${SEARCH_RECENT_PREFIX}${tab}`, JSON.stringify(list.slice(0, RECENT_SEARCH_MAX)));
   } catch {
     /* ignore */
   }

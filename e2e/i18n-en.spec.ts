@@ -90,6 +90,58 @@ test.describe("i18n 英文冒烟", () => {
     await expect(chip).toHaveText("Type: Videos");
   });
 
+  test("搜索面板：排序与结果计数为英文（v0.59）", async ({ page }) => {
+    await page.keyboard.press(`${MOD}+KeyF`);
+    const sort = page.locator("[data-search-sort]");
+    await expect(sort).toContainText("Sort");
+    await page.getByPlaceholder("Search file names in current level…").click();
+    await page.keyboard.type("o");
+    await expect(page.locator('[data-search-count="name"]')).toHaveText("5 results");
+
+    await sort.click();
+    const menu = page.getByRole("menu");
+    for (const label of ["Path", "Name", "Size", "Modified"]) {
+      await expect(menu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+    }
+    for (const label of ["Ascending", "Descending"]) {
+      await expect(menu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+    }
+    await menu.getByRole("menuitem", { name: "Size", exact: true }).click();
+    await expect(sort).toContainText("Sort: Size");
+
+    // v0.59 筛选 / 分组 / 最近搜索：菜单与空态为英文
+    const filter = page.locator("[data-search-filter]");
+    await expect(filter).toContainText("Filter");
+    await filter.click();
+    const filterMenu = page.getByRole("menu");
+    for (const label of [
+      "Empty file",
+      "Small (≤ 1 MB)",
+      "Medium (1–100 MB)",
+      "Large (> 100 MB)",
+      "Today",
+      "Last 7 days",
+      "Last 30 days",
+      "This year",
+      "Earlier",
+      "Clear filters",
+    ]) {
+      await expect(filterMenu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+    }
+    await filterMenu.getByRole("menuitem", { name: "Empty file", exact: true }).click();
+    await expect(page.locator('[data-search-count="name"]')).toHaveText("1 results");
+    await filter.click();
+    await page.getByRole("menu").getByRole("menuitem", { name: "Clear filters", exact: true }).click();
+    await expect(page.locator('[data-search-count="name"]')).toHaveText("5 results");
+
+    // 关闭后重开：最近搜索空态为英文
+    await page.keyboard.press("Escape");
+    await page.keyboard.press(`${MOD}+KeyF`);
+    const recent = page.locator("[data-search-recent]");
+    await expect(recent).toContainText("Recent searches");
+    await expect(recent).toContainText("Clear recent searches");
+  });
+
   test("语言持久化：重载后仍是英文", async ({ page }) => {
     await expect(page.getByTitle("App menu")).toBeVisible();
     await page.reload();

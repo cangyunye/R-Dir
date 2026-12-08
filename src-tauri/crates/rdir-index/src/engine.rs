@@ -73,6 +73,45 @@ pub struct IndexHit {
     pub mtime: i64,
 }
 
+/// 查询期出口过滤（v0.59）：大小 / 修改时间筛选，在 MAX_HITS 截断前应用。
+/// 大小区间 min 含 / max 不含；时间区间 after 含 / before 不含（Unix 毫秒）。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HitFilter {
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    pub after_ms: Option<i64>,
+    pub before_ms: Option<i64>,
+}
+
+impl HitFilter {
+    pub fn accept(&self, m: &EntryMeta) -> bool {
+        if self.min_size.is_some() || self.max_size.is_some() {
+            // 目录不递归统计大小：大小筛选下目录一律不命中
+            if m.is_dir {
+                return false;
+            }
+            if self.min_size.is_some_and(|min| m.size < min) {
+                return false;
+            }
+            if self.max_size.is_some_and(|max| m.size >= max) {
+                return false;
+            }
+        }
+        if self.after_ms.is_some() || self.before_ms.is_some() {
+            if m.mtime <= 0 {
+                return false;
+            }
+            if self.after_ms.is_some_and(|after| m.mtime < after) {
+                return false;
+            }
+            if self.before_ms.is_some_and(|before| m.mtime >= before) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// 不可变的索引状态（整体换入换出；持久化经 snapshot::Snapshot，不走 serde derive）
 #[derive(Clone, Debug)]
 pub struct EngineState {
@@ -188,6 +227,29 @@ impl EngineState {
         exts: Option<Vec<String>>,
         show_hidden: bool,
     ) -> Result<Vec<IndexHit>, String> {
+        self.query_filtered(
+            query,
+            mode,
+            case_sensitive,
+            is_dir,
+            exts,
+            show_hidden,
+            HitFilter::default(),
+        )
+    }
+
+    /// 带大小 / 时间筛选的查询（v0.59）：过滤在 MAX_HITS 截断前生效。
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_filtered(
+        &self,
+        query: &str,
+        mode: MatchMode,
+        case_sensitive: bool,
+        is_dir: Option<bool>,
+        exts: Option<Vec<String>>,
+        show_hidden: bool,
+        filter: HitFilter,
+    ) -> Result<Vec<IndexHit>, String> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
@@ -222,6 +284,9 @@ impl EngineState {
                     if !ext_ok(m.is_dir, name, ext_set.as_ref()) {
                         continue;
                     }
+                    if !filter.accept(m) {
+                        continue;
+                    }
                     let matched = if case_sensitive {
                         name.contains(q)
                     } else {
@@ -250,11 +315,17 @@ impl EngineState {
                         is_dir,
                         ext_set.as_ref(),
                         show_hidden,
+                        &filter,
                         &mut hits,
                     ),
-                    None => {
-                        self.scan_linear(&test, is_dir, ext_set.as_ref(), show_hidden, &mut hits)
-                    }
+                    None => self.scan_linear(
+                        &test,
+                        is_dir,
+                        ext_set.as_ref(),
+                        show_hidden,
+                        &filter,
+                        &mut hits,
+                    ),
                 }
             }
             MatchMode::Regex => {
@@ -284,11 +355,17 @@ impl EngineState {
                         is_dir,
                         ext_set.as_ref(),
                         show_hidden,
+                        &filter,
                         &mut hits,
                     ),
-                    None => {
-                        self.scan_linear(&test, is_dir, ext_set.as_ref(), show_hidden, &mut hits)
-                    }
+                    None => self.scan_linear(
+                        &test,
+                        is_dir,
+                        ext_set.as_ref(),
+                        show_hidden,
+                        &filter,
+                        &mut hits,
+                    ),
                 }
             }
         }
@@ -304,6 +381,7 @@ impl EngineState {
         is_dir: Option<bool>,
         ext_set: Option<&HashSet<String>>,
         show_hidden: bool,
+        filter: &HitFilter,
         hits: &mut Vec<u32>,
     ) {
         self.scan_ids(
@@ -312,6 +390,7 @@ impl EngineState {
             is_dir,
             ext_set,
             show_hidden,
+            filter,
             hits,
         );
     }
@@ -324,6 +403,7 @@ impl EngineState {
         is_dir: Option<bool>,
         ext_set: Option<&HashSet<String>>,
         show_hidden: bool,
+        filter: &HitFilter,
         hits: &mut Vec<u32>,
     ) {
         for id in ids {
@@ -338,6 +418,9 @@ impl EngineState {
                 continue;
             }
             if !ext_ok(m.is_dir, name, ext_set) {
+                continue;
+            }
+            if !filter.accept(m) {
                 continue;
             }
             if test(name) {
@@ -1143,5 +1226,93 @@ mod tests {
         );
         assert!(st1.exact_lookup(sub.to_str().unwrap()).is_some());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// v0.59 查询出口筛选：大小只对文件生效、时间未知不命中、组合筛选在截断前一致
+    #[test]
+    fn query_size_time_filter() {
+        let st = state_with(vec![
+            RawEntry {
+                path: "/d/tiny.bin".into(),
+                is_dir: false,
+                size: 0,
+                mtime: 100,
+                dir_mtime: 0,
+            },
+            RawEntry {
+                path: "/d/small.bin".into(),
+                is_dir: false,
+                size: 5,
+                mtime: 200,
+                dir_mtime: 0,
+            },
+            RawEntry {
+                path: "/d/big.bin".into(),
+                is_dir: false,
+                size: 9000,
+                mtime: 300,
+                dir_mtime: 0,
+            },
+            RawEntry {
+                path: "/d/folder".into(),
+                is_dir: true,
+                size: 0,
+                mtime: 300,
+                dir_mtime: 300,
+            },
+            RawEntry {
+                path: "/d/unknown.bin".into(),
+                is_dir: false,
+                size: 4,
+                mtime: 0,
+                dir_mtime: 0,
+            },
+        ]);
+        let run = |filter: HitFilter| {
+            st.query_filtered("*", MatchMode::Glob, false, None, None, false, filter)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.name)
+                .collect::<Vec<_>>()
+        };
+
+        // 大小 1..6：small(5) + unknown(4)；目录与 tiny(0)/big(9000) 不命中
+        assert_eq!(
+            run(HitFilter {
+                min_size: Some(1),
+                max_size: Some(6),
+                ..HitFilter::default()
+            }),
+            vec!["small.bin", "unknown.bin"]
+        );
+
+        // 时间 after=150：small/big/folder；unknown(0) 与 tiny(100) 不命中
+        assert_eq!(
+            run(HitFilter {
+                after_ms: Some(150),
+                ..HitFilter::default()
+            }),
+            vec!["big.bin", "folder", "small.bin"]
+        );
+
+        // before=150：仅 tiny（unknown 的 0 视为未知，不命中）
+        assert_eq!(
+            run(HitFilter {
+                before_ms: Some(150),
+                ..HitFilter::default()
+            }),
+            vec!["tiny.bin"]
+        );
+
+        // 大小 + 时间组合
+        assert_eq!(
+            run(HitFilter {
+                min_size: Some(6),
+                max_size: Some(10_000),
+                after_ms: Some(250),
+                ..HitFilter::default()
+            }),
+            vec!["big.bin"]
+        );
     }
 }
