@@ -198,4 +198,39 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.getByRole("button", { name: "Open externally" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Browse/ })).toBeVisible();
   });
+
+  test("YAML 预览与表格列宽：v0.61/v0.62 新增文案为英文", async ({ page }) => {
+    await page.getByTestId("preview-app-toggle").click();
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill("/mock/config");
+    await addr.press("Enter");
+    await page.locator('[data-path="/mock/config/app.yaml"]').click();
+
+    const yaml = page.getByTestId("preview-yaml");
+    await expect(yaml).toContainText("server");
+    // {format} 结构树 / {format} 预览 / 复制原文
+    await expect(page.getByRole("tree", { name: "YAML structure tree" })).toBeVisible();
+    await expect(yaml.getByRole("button", { name: "Copy raw" })).toBeVisible();
+    await yaml.getByText("server", { exact: true }).click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Copy subtree as JSON" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 表格列宽:手柄提示与右键三项
+    await page.locator("[data-pathbar-edit]").first().click();
+    await addr.fill("/mock/sheets");
+    await addr.press("Enter");
+    await page.locator('[data-path="/mock/sheets/销售数据.xlsx"]').click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    await expect(page.locator('[data-sheet-col-resize="0"]')).toHaveAttribute(
+      "title",
+      "Drag to resize the column (double-click to fit content)",
+    );
+    await page.getByTestId("sheet-grid").getByText("SO-001", { exact: true }).click({ button: "right" });
+    const menu = page.getByTestId("sheet-context-menu");
+    await expect(menu).toBeVisible();
+    for (const name of ["Fit selected columns", "Fit all columns", "Reset all column widths"]) {
+      await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+    }
+  });
 });
