@@ -170,7 +170,9 @@ export interface GitStatusEntry {
   old_path: string | null;
 }
 
-/** 工作区完整状态；已暂存 X≠空格/'?'，未暂存 Y≠空格，未跟踪 X=='?' */
+/** 工作区完整状态；已暂存 X≠空格/'?'，未暂存 Y≠空格，未跟踪 X=='?'。
+ *  path 恒相对仓库根（porcelain 契约）——暂存/恢复/diff 由后端锚到仓库根解析，
+ *  提交面板从仓库子目录打开时也可直接回传 */
 export const gitStatusFull = (dir: string) =>
   invoke<GitStatusEntry[]>("git_status_full", { dir });
 

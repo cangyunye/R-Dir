@@ -502,22 +502,56 @@ fn file_pathspec(path: &str) -> String {
 /// 前端传来的文件路径是绝对路径（entry.path），而 pathspec 相对 `-C` 目录解析：
 /// 绝对且以该目录为前缀时剥成相对（反斜杠归一斜杠；win/mac 前缀比较忽略大小写），
 /// 不在目录下（理论不可达，前端门控）则原样返回。
+/// 前缀切片走 `str::get`：非 ASCII 相对路径（`中文/x`）长度超过前缀时，按字节
+/// 硬切可能落在多字节字符中间 panic。
 fn relative_to_dir(dir: &str, path: &str) -> String {
     let nd = dir.replace('\\', "/");
     let nd = nd.trim_end_matches('/');
     let np = path.replace('\\', "/");
     let prefix = format!("{nd}/");
     let hit = np.len() > prefix.len()
-        && if cfg!(any(windows, target_os = "macos")) {
-            np[..prefix.len()].eq_ignore_ascii_case(&prefix)
-        } else {
-            np.starts_with(&prefix)
-        };
+        && np.get(..prefix.len()).is_some_and(|head| {
+            if cfg!(any(windows, target_os = "macos")) {
+                head.eq_ignore_ascii_case(&prefix)
+            } else {
+                head == prefix
+            }
+        });
     if hit {
         np[prefix.len()..].to_string()
     } else {
         np
     }
+}
+
+/// 剥离浏览目录相对仓库根的 prefix（`rev-parse --show-prefix` 输出，结尾带 `/`）。
+/// 不在该目录树下返回 None。win/mac 大小写不敏感文件系统上目录拼写可能与追踪名
+/// 分歧（testconfigs vs TestConfigs），按平台放宽到 ASCII 大小写比较。
+fn strip_prefix_icase(path: &str, prefix: &str) -> Option<String> {
+    let head = path.get(..prefix.len())?;
+    let hit = if cfg!(any(windows, target_os = "macos")) {
+        head.eq_ignore_ascii_case(prefix)
+    } else {
+        head == prefix
+    };
+    hit.then(|| path[prefix.len()..].to_string())
+}
+
+/// 仓库工作树根（`rev-parse --show-toplevel`）；非仓库返回 None。
+/// 路径类操作（stage/restore/diff/log）统一以仓库根为 `-C` 目录执行：porcelain /
+/// diff-tree 输出的路径恒相对仓库根，而 pathspec 相对 `-C` 目录解析——在仓库
+/// 子目录里把根相对路径直接透传，会拼出重复目录层
+/// （`TestConfigs/AW/B/TestConfigs/AW/B/...`，git add 报 "pathspec did not match"）。
+fn repo_root_of(git: &str, dir: &Path) -> Result<Option<String>, String> {
+    let (code, out, err) = run_git(git, dir, &["rev-parse", "--show-toplevel"], TIMEOUT_STATUS)?;
+    if code != 0 {
+        if err.contains("not a git repository") {
+            return Ok(None);
+        }
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let root = out.trim().to_string();
+    Ok(if root.is_empty() { None } else { Some(root) })
 }
 
 /// 磁盘名 → git 追踪名的大小写纠正：`ls-files -- :(icase,literal)rel` 返回追踪拼写。
@@ -663,14 +697,9 @@ pub fn status_brief_core(enabled: bool, dir: &str) -> Result<Option<GitBrief>, S
     let dir = Path::new(dir);
     // rev-parse 先行：判定仓库 + 拿工作树根（worktree/子模块的 .git 是指针文件，
     // stat 探测会误判；交给 git 自身判定）。失败（128 "not a git repository"）→ None。
-    let (code, root, err) = run_git(&git, dir, &["rev-parse", "--show-toplevel"], TIMEOUT_STATUS)?;
-    if code != 0 {
-        if err.contains("not a git repository") {
-            return Ok(None);
-        }
-        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
-    }
-    let repo_root = root.trim().to_string();
+    let Some(repo_root) = repo_root_of(&git, dir)? else {
+        return Ok(None);
+    };
     let (code, out, err) = run_git(
         &git,
         dir,
@@ -744,9 +773,17 @@ pub fn log_core(
         validate_path_arg(f)?;
     }
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
-    let dir_path = Path::new(dir);
-    // 前端传绝对路径（entry.path）→ 换成相对 -C 目录的 pathspec
-    let rel_file = file.map(|f| relative_to_dir(dir, f));
+    // 文件模式：路径统一锚到仓库根——porcelain/diff-tree 输出的路径本就相对仓库根，
+    // 绝对路径（entry.path）也剥成根相对；仓库级 log 无 pathspec，锚到浏览目录即可。
+    let root = match file {
+        Some(_) => Some(
+            repo_root_of(&git, Path::new(dir))?
+                .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?,
+        ),
+        None => None,
+    };
+    let exec_dir = Path::new(root.as_deref().unwrap_or(dir));
+    let rel_file = file.map(|f| relative_to_dir(root.as_deref().unwrap_or(dir), f));
 
     let run_follow = |name: &str| -> Result<Vec<GitCommit>, String> {
         let mut args: Vec<String> = vec![
@@ -763,7 +800,7 @@ pub fn log_core(
             literal_pathspec(name),
         ];
         let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (code, out, err) = run_git_bytes(&git, dir_path, &argrefs, TIMEOUT_LOG, false)?;
+        let (code, out, err) = run_git_bytes(&git, exec_dir, &argrefs, TIMEOUT_LOG, false)?;
         if code != 0 {
             if err.contains("does not have any commits yet") {
                 return Ok(Vec::new());
@@ -780,7 +817,7 @@ pub fn log_core(
     // --follow 不支持 icase 魔法 → ls-files icase 解析追踪拼写后重试一次
     if let Some(rel) = rel_file.as_deref() {
         if commits.is_empty() {
-            if let Some(tracked) = tracked_name_icase(&git, dir_path, rel) {
+            if let Some(tracked) = tracked_name_icase(&git, exec_dir, rel) {
                 if tracked != rel {
                     commits = run_follow(&tracked)?;
                 }
@@ -861,9 +898,17 @@ pub fn file_diff_core(
         validate_path_arg(f)?;
     }
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
-    // 前端传绝对路径 → 相对 -C 目录；icase 兜磁盘名与追踪名大小写分歧
-    let rel_file = file.map(|f| relative_to_dir(dir, f));
-    let dir = Path::new(dir);
+    // 文件路径锚到仓库根：日志/提交面板的 change.path 相对仓库根，右键 entry.path 是
+    // 绝对路径（剥成根相对）；整仓 diff 无 pathspec，锚到浏览目录即可。
+    let root = match file {
+        Some(_) => Some(
+            repo_root_of(&git, Path::new(dir))?
+                .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?,
+        ),
+        None => None,
+    };
+    let rel_file = file.map(|f| relative_to_dir(root.as_deref().unwrap_or(dir), f));
+    let dir = Path::new(root.as_deref().unwrap_or(dir));
     let mut args: Vec<String> = vec![
         "-c".into(),
         "core.quotepath=false".into(),
@@ -907,6 +952,8 @@ pub fn file_diff_core(
 
 /// 工作区完整状态（提交面板数据源）。未跟踪 X='?'；已暂存 X≠空格/'?'；
 /// 未暂存 Y≠空格。非仓库返回空表。ignored 文件不出现在 porcelain 输出（git 默认）。
+/// 路径恒相对**仓库根**（porcelain 契约，`-C` 子目录也不改变）——提交面板的
+/// 暂存/恢复/diff 一律由后端锚到仓库根执行，路径可直接回传。
 pub fn status_full_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, String> {
     if !enabled {
         return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
@@ -924,9 +971,10 @@ pub fn status_full_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>,
     Ok(status_entries_from_z(&decode_git_output(&out)))
 }
 
-/// 目录级工作区状态（详情列表角标数据源）：与 status_full 同一命令，但 `-C` 直接
-/// 指到浏览中的目录——status 输出路径相对 cwd，正好是列表条目形态（直接子项无
-/// `/`，嵌套路径带 `子目录/` 前缀，供前端聚合到目录行）。
+/// 目录级工作区状态（详情列表角标数据源）：`-C` 指到浏览中的目录并限范围到 `.`，
+/// 但 porcelain 输出的路径恒相对**仓库根**——先 `rev-parse --show-prefix` 取浏览
+/// 目录相对根的 prefix，再把条目的路径剥成目录相对（直接子项无 `/`，嵌套路径带
+/// `子目录/` 前缀，供前端聚合到目录行）；树外条目丢弃。
 /// 非仓库 Err(GIT_NOT_REPO)——hook 捕获归 null 隐藏状态列；Ok 空表 = 仓库但干净，
 /// 前端状态列仍渲染（空列）。此前非仓库与干净仓库同为 Ok 空表，状态列无法区分。
 pub fn status_dir_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, String> {
@@ -935,7 +983,21 @@ pub fn status_dir_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, 
     }
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
     let dir = Path::new(dir);
-    let args = ["status", "--porcelain=v1", "-z", "--find-renames"];
+    let (code, prefix, err) = run_git(&git, dir, &["rev-parse", "--show-prefix"], TIMEOUT_STATUS)?;
+    if code != 0 {
+        if err.contains("not a git repository") {
+            return Err(format!("{ERR_GIT_NOT_REPO}|不是 git 仓库"));
+        }
+        return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
+    }
+    let args = [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--find-renames",
+        "--",
+        ".",
+    ];
     let (code, out, err) = run_git_bytes(&git, dir, &args, TIMEOUT_STATUS, false)?;
     if code != 0 {
         if err.contains("not a git repository") {
@@ -943,7 +1005,26 @@ pub fn status_dir_core(enabled: bool, dir: &str) -> Result<Vec<GitStatusEntry>, 
         }
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
-    Ok(status_entries_from_z(&decode_git_output(&out)))
+    let mut entries = status_entries_from_z(&decode_git_output(&out));
+    let prefix = prefix.trim().trim_end_matches('/');
+    if !prefix.is_empty() {
+        let pfx = format!("{prefix}/");
+        entries.retain_mut(|e| match strip_prefix_icase(&e.path, &pfx) {
+            Some(rest) => {
+                e.path = rest;
+                true
+            }
+            None => false,
+        });
+        for e in &mut entries {
+            if let Some(op) = e.old_path.as_mut() {
+                if let Some(rest) = strip_prefix_icase(op, &pfx) {
+                    *op = rest;
+                }
+            }
+        }
+    }
+    Ok(entries)
 }
 
 /// 仓库级拉取（`git pull --no-edit`，合并提交不开编辑器）。
@@ -993,6 +1074,9 @@ pub fn file_fetch_restore_core(enabled: bool, dir: &str, file: &str) -> Result<(
     validate_path_arg(file)?;
     let brief =
         status_brief_core(enabled, dir)?.ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
+    // checkout 的 pathspec 锚到仓库根：file 可能是绝对路径（右键 entry.path），
+    // 剥成根相对后与根相对路径（其它调用方）语义一致，-C 子目录也不再二次拼接前缀。
+    let root = brief.repo_root.clone();
     let upstream = brief
         .upstream
         .ok_or_else(|| format!("{ERR_GIT_ERR}|当前分支没有上游分支，无法拉取远端最新版"))?;
@@ -1006,10 +1090,10 @@ pub fn file_fetch_restore_core(enabled: bool, dir: &str, file: &str) -> Result<(
     if code != 0 {
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
-    let f = literal_pathspec(file);
+    let f = literal_pathspec(&relative_to_dir(&root, file));
     let (code, _out, err) = run_git(
         &git,
-        dir,
+        Path::new(&root),
         // file 是前端传入的 UTF-8 String，checkout 的 pathspec 参数直接透传
         &["checkout", &upstream, "--", &f],
         TIMEOUT_CHECKOUT,
@@ -1021,18 +1105,24 @@ pub fn file_fetch_restore_core(enabled: bool, dir: &str, file: &str) -> Result<(
 }
 
 /// 强制恢复 HEAD：`checkout HEAD -- <paths>`（工作区+index 一起还原，
-/// 覆盖未提交修改——危险确认在前端）。
+/// 覆盖未提交修改——危险确认在前端）。paths 可为绝对路径（右键 entry.path）或
+/// 仓库根相对路径（status/变更列表），统一锚到仓库根解析。
 pub fn restore_head_core(enabled: bool, dir: &str, paths: &[String]) -> Result<(), String> {
     if !enabled {
         return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
     }
     validate_path_args(paths)?;
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
-    let dir = Path::new(dir);
+    let root = repo_root_of(&git, Path::new(dir))?
+        .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
     let mut args: Vec<String> = vec!["checkout".into(), "HEAD".into(), "--".into()];
-    args.extend(paths.iter().map(|p| literal_pathspec(p)));
+    args.extend(
+        paths
+            .iter()
+            .map(|p| literal_pathspec(&relative_to_dir(&root, p))),
+    );
     let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (code, _out, err) = run_git(&git, dir, &argrefs, TIMEOUT_CHECKOUT)?;
+    let (code, _out, err) = run_git(&git, Path::new(&root), &argrefs, TIMEOUT_CHECKOUT)?;
     if code != 0 {
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
@@ -1040,22 +1130,28 @@ pub fn restore_head_core(enabled: bool, dir: &str, paths: &[String]) -> Result<(
 }
 
 /// 暂存 / 取消暂存。取消用 `restore --staged`（git ≥ 2.23，2019 起各平台标配；
-/// 新增文件取消暂存即从 index 移除，文件保留在工作区）。
+/// 新增文件取消暂存即从 index 移除，文件保留在工作区）。paths 的基准契约同
+/// restore_head_core——统一锚到仓库根，杜绝子目录下根相对路径二次拼接前缀。
 pub fn stage_core(enabled: bool, dir: &str, paths: &[String], unstage: bool) -> Result<(), String> {
     if !enabled {
         return Err(format!("{ERR_GIT_DISABLED}|Git 集成已停用"));
     }
     validate_path_args(paths)?;
     let git = find_git().ok_or_else(|| format!("{ERR_GIT_NOT_FOUND}|未找到 git 可执行文件"))?;
-    let dir = Path::new(dir);
+    let root = repo_root_of(&git, Path::new(dir))?
+        .ok_or_else(|| format!("{ERR_GIT_ERR}|不是 Git 仓库"))?;
     let mut args: Vec<String> = if unstage {
         vec!["restore".into(), "--staged".into(), "--".into()]
     } else {
         vec!["add".into(), "--".into()]
     };
-    args.extend(paths.iter().map(|p| literal_pathspec(p)));
+    args.extend(
+        paths
+            .iter()
+            .map(|p| literal_pathspec(&relative_to_dir(&root, p))),
+    );
     let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (code, _out, err) = run_git(&git, dir, &argrefs, TIMEOUT_CHECKOUT)?;
+    let (code, _out, err) = run_git(&git, Path::new(&root), &argrefs, TIMEOUT_CHECKOUT)?;
     if code != 0 {
         return Err(format!("{ERR_GIT_ERR}|{}", err_tail(&err)));
     }
@@ -1638,5 +1734,209 @@ mod tests {
             literal_pathspec("src/[weird].rs"),
             ":(literal)src/[weird].rs"
         );
+    }
+
+    // ---- 路径基准回归（子目录仓库）：porcelain/diff-tree 路径相对仓库根，
+    // pathspec 相对 -C 目录解析。曾把根相对路径直接喂给 -C 子目录的 git add，
+    // 拼出 `TestConfigs/AW/B/TestConfigs/AW/B/...` 的重复目录层并 fatal。 ----
+
+    #[test]
+    fn relative_to_dir_multibyte_path_does_not_panic() {
+        // 前缀 3 字节落在「中」字中间：按字节硬切会 panic，须走 str::get 判定
+        assert_eq!(relative_to_dir("/r", "中文/x"), "中文/x");
+        // 非 ASCII 前缀照常剥离
+        assert_eq!(relative_to_dir("/仓库", "/仓库/文件.txt"), "文件.txt");
+        assert_eq!(relative_to_dir(r"F:\仓库", r"F:\仓库\中文.txt"), "中文.txt");
+    }
+
+    #[test]
+    fn strip_prefix_icase_basic() {
+        assert_eq!(
+            strip_prefix_icase("TestConfigs/AW/B/x.jar", "TestConfigs/AW/B/"),
+            Some("x.jar".to_string())
+        );
+        assert_eq!(strip_prefix_icase("Other/x", "TestConfigs/AW/B/"), None);
+        // 前缀长于路径（不可能命中）
+        assert_eq!(strip_prefix_icase("a", "TestConfigs/"), None);
+    }
+
+    fn git_run(base: &Path, args: &[&str]) -> (i32, String, String) {
+        let git = find_git().expect("git 可执行文件");
+        run_git(&git, base, args, TIMEOUT_CHECKOUT).expect("spawn git")
+    }
+
+    fn git_commit_all(base: &Path, msg: &str) {
+        let (code, _o, err) = git_run(
+            base,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "add",
+                "-A",
+            ],
+        );
+        assert_eq!(code, 0, "git add 失败: {err}");
+        let (code, _o, err) = git_run(
+            base,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                msg,
+            ],
+        );
+        assert_eq!(code, 0, "git commit 失败: {err}");
+    }
+
+    /// 临时仓库：根下 TestConfigs/AW/B（含 sub/deep.txt + Execute-1.0.0.jar）与
+    /// Other/o.txt，全部已提交。无 git 可执行文件时返回 None（跳过用例）。
+    fn setup_nested_repo(tag: &str) -> Option<std::path::PathBuf> {
+        find_git()?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("rdir-gitinfo-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&base).ok()?;
+        let (code, _o, err) = git_run(&base, &["init", "-q"]);
+        assert_eq!(code, 0, "git init 失败: {err}");
+        std::fs::create_dir_all(base.join("TestConfigs/AW/B/sub")).ok()?;
+        std::fs::create_dir_all(base.join("Other")).ok()?;
+        std::fs::write(base.join("TestConfigs/AW/B/Execute-1.0.0.jar"), "one\n").ok()?;
+        std::fs::write(base.join("TestConfigs/AW/B/sub/deep.txt"), "deep\n").ok()?;
+        std::fs::write(base.join("Other/o.txt"), "other\n").ok()?;
+        git_commit_all(&base, "init");
+        Some(base)
+    }
+
+    #[test]
+    fn nested_dir_stage_uses_repo_root_paths() {
+        let Some(base) = setup_nested_repo("nested-stage") else {
+            return;
+        };
+        let nested = base.join("TestConfigs/AW/B");
+        let nested_s = nested.to_str().unwrap();
+        std::fs::write(nested.join("Execute-1.0.0.jar"), "two\n").unwrap();
+        std::fs::write(nested.join("sub/deep.txt"), "deep2\n").unwrap();
+
+        // porcelain 契约：路径相对仓库根（-C 子目录也不变）
+        let full = status_full_core(true, nested_s).unwrap();
+        let entry = full
+            .iter()
+            .find(|e| e.path.ends_with("/Execute-1.0.0.jar"))
+            .expect("status 条目");
+        assert_eq!(entry.path, "TestConfigs/AW/B/Execute-1.0.0.jar");
+
+        // 回归：根相对路径 + -C 子目录曾拼出 TestConfigs/AW/B/TestConfigs/AW/B/...
+        stage_core(true, nested_s, &[entry.path.clone()], false).expect("子目录暂存");
+        let full = status_full_core(true, nested_s).unwrap();
+        let entry = full
+            .iter()
+            .find(|e| e.path.ends_with("/Execute-1.0.0.jar"))
+            .unwrap();
+        assert_eq!(entry.index_status, "M");
+        assert_eq!(entry.worktree_status, " ");
+
+        // 绝对路径（右键 entry.path 形态）同样可暂存
+        let abs = nested.join("sub/deep.txt").to_string_lossy().into_owned();
+        stage_core(true, nested_s, &[abs], false).expect("绝对路径暂存");
+        let full = status_full_core(true, nested_s).unwrap();
+        let deep = full
+            .iter()
+            .find(|e| e.path.ends_with("sub/deep.txt"))
+            .unwrap();
+        assert_eq!(deep.index_status, "M");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nested_dir_status_badges_are_dir_relative() {
+        let Some(base) = setup_nested_repo("nested-badge") else {
+            return;
+        };
+        let nested = base.join("TestConfigs/AW/B");
+        let nested_s = nested.to_str().unwrap();
+        std::fs::write(nested.join("sub/deep.txt"), "deep2\n").unwrap();
+        std::fs::write(base.join("Other/o.txt"), "other2\n").unwrap();
+
+        let entries = status_dir_core(true, nested_s).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert!(paths.contains(&"sub/deep.txt"), "paths={paths:?}");
+        // 树外条目丢弃；树内路径剥掉浏览目录前缀（供 filelist 按条目名聚合角标）
+        assert!(
+            !paths.iter().any(|p| p.starts_with("TestConfigs/")),
+            "paths={paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|p| p.starts_with("Other/")),
+            "paths={paths:?}"
+        );
+
+        // 仓库根浏览时 prefix 为空，路径保持原样
+        let at_root = status_dir_core(true, base.to_str().unwrap()).unwrap();
+        assert!(at_root
+            .iter()
+            .any(|e| e.path == "TestConfigs/AW/B/sub/deep.txt"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nested_dir_diff_and_log_accept_root_relative_paths() {
+        let Some(base) = setup_nested_repo("nested-diff") else {
+            return;
+        };
+        let nested = base.join("TestConfigs/AW/B");
+        let nested_s = nested.to_str().unwrap();
+        let file = nested.join("Execute-1.0.0.jar");
+        std::fs::write(&file, "two changed\n").unwrap();
+        let rel = "TestConfigs/AW/B/Execute-1.0.0.jar";
+        let abs = file.to_string_lossy().into_owned();
+
+        for path in [rel.to_string(), abs.clone()] {
+            let text = file_diff_core(true, nested_s, "HEAD", None, Some(&path)).unwrap();
+            assert!(text.contains("+two changed"), "path={path} diff={text}");
+            let commits = log_core(true, nested_s, Some(&path), 0, 10).unwrap();
+            assert_eq!(commits.len(), 1, "path={path}");
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn nested_dir_restore_head_accepts_root_relative_and_absolute() {
+        let Some(base) = setup_nested_repo("nested-restore") else {
+            return;
+        };
+        let nested = base.join("TestConfigs/AW/B");
+        let nested_s = nested.to_str().unwrap();
+        let file = nested.join("Execute-1.0.0.jar");
+
+        std::fs::write(&file, "dirty\n").unwrap();
+        restore_head_core(
+            true,
+            nested_s,
+            &["TestConfigs/AW/B/Execute-1.0.0.jar".to_string()],
+        )
+        .expect("根相对路径恢复");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "one");
+
+        std::fs::write(&file, "dirty2\n").unwrap();
+        restore_head_core(true, nested_s, &[file.to_string_lossy().into_owned()])
+            .expect("绝对路径恢复");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "one");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
