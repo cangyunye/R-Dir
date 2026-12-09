@@ -28,9 +28,12 @@ import {
   ExternalLink,
   Grid2X2,
   Moon,
+  MoveHorizontal,
+  RotateCcw,
   Search,
   Sun,
   TextSelect,
+  UnfoldHorizontal,
   X,
 } from "lucide-react";
 import {
@@ -71,6 +74,18 @@ const PREVIEW_ROW_CAP = WINDOW_ROWS * PREVIEW_ROW_WINDOWS;
 const PREVIEW_CELL_CAP = 200_000;
 /** 展示与复制共用的列数封顶(后端硬上限 512) */
 const MAX_COLS = 256;
+/** 手动列宽范围(px):太窄抓不住手柄,太宽会把内容推出屏幕 */
+const COL_W_MIN = 40;
+const COL_W_MAX = 1200;
+/** 按内容自适应上限(ch):超长文本列不一次摊满屏幕,留给手动拖动 */
+const COL_FIT_MAX_CH = 60;
+/** 列数不超过该值才提供「全部列自适应」:宽表只按选区摊开,避免一次展开几十列 */
+const FIT_ALL_MAX_COLS = 20;
+
+/** 「全部列自适应」入口条件(列数 ≤ 20 且非空);宽表只保留「所选列自适应」 */
+export function fitAllVisibleFor(colCount: number): boolean {
+  return colCount > 0 && colCount <= FIT_ALL_MAX_COLS;
+}
 /** 行号槽宽(px) */
 const GUTTER_W = 44;
 /** sticky 表头高度(px,列字母+列名两行,demo 口径) */
@@ -230,6 +245,8 @@ export function SheetView({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(400);
   const [sel, setSel] = useState<Sel | null>(null);
+  /** 手动列宽覆盖(列索引 → CSS 轨道值,如 "320px" / "38ch");仅本次会话,换文件/切表清空 */
+  const [colWidths, setColWidths] = useState<Record<number, string>>({});
   const [expandedMenu, setExpandedMenu] = useState<string | null>(null);
   /** 应用深色态响应式(菜单 portal 在 body 下,需要主动带 data-mode) */
   const [htmlDark, setHtmlDark] = useState(
@@ -245,6 +262,18 @@ export function SheetView({
   const scrollRef = useRef<HTMLDivElement>(null);
   /** 拖拽选区状态(结束/卸载时统一清理 window 监听与 rAF) */
   const dragRef = useRef<DragState | null>(null);
+  /** 列宽拖拽态:手柄上 pointer capture;clientX 为 zoom 后视觉坐标,按 ratio 折回布局 px */
+  /** 列头拖选态:按下后横向拖过其他列头扩展选区 */
+  const colSelectRef = useRef(false);
+  const colResizeRef = useRef<{
+    col: number;
+    startX: number;
+    startW: number;
+    ratio: number;
+    /** 起点时的完整轨道快照(不含行号槽),避免逐帧读 state */
+    tracks: string[];
+    width: number | null;
+  } | null>(null);
   const rowH = ROW_H[density];
 
   const fetchWindow = useCallback(
@@ -274,6 +303,7 @@ export function SheetView({
   const switchSheet = useCallback(
     (name: string) => {
       setSel(null);
+      setColWidths({});
       setFilter("");
       activeRef.current = name;
       const cached = cacheRef.current.get(name);
@@ -298,6 +328,7 @@ export function SheetView({
     setData(null);
     setFailed(false);
     setSel(null);
+    setColWidths({});
     setFilter("");
     sheetInfo(path)
       .then((info) => {
@@ -379,19 +410,35 @@ export function SheetView({
     return { start, end, padTop: start * rowH, padBottom: Math.max(0, totalFlow - end) * rowH };
   }, [totalFlow, scrollTop, viewportH, rowH]);
 
-  // 列宽自适应(取前 100 行样本,clamp 6~32ch)
-  const colsTpl = useMemo(() => {
+  // 列内容宽度样本(ch,未截断;取前 100 行):自动列宽与「按内容自适应」共用
+  const contentWidths = useMemo(() => {
     const sample = rows.slice(0, 100);
-    const widths = Array.from({ length: colCount }, (_, c) => {
+    return Array.from({ length: colCount }, (_, c) => {
       let m = 4;
       for (const row of sample) {
         const w = displayWidth(row[c]);
         if (w > m) m = w;
       }
-      return Math.round(Math.min(Math.max(m + 2, 6), 32));
+      return m;
     });
-    return `${GUTTER_W}px ${widths.map((w) => `${w}ch`).join(" ")}`;
   }, [rows, colCount]);
+
+  /** 默认自动列宽轨道(clamp 6~32ch);未手动调整的列沿用 */
+  const autoTrack = (c: number) =>
+    `${Math.round(Math.min(Math.max((contentWidths[c] ?? 4) + 2, 6), 32))}ch`;
+  /** 实际轨道:手动覆盖优先,其余走自动估算 */
+  const trackAt = (c: number) => colWidths[c] ?? autoTrack(c);
+
+  // 整表列宽模板:px 与 ch 混排(被拖动/自适应的列用固定 px 或放宽的 ch)
+  const colsTpl = useMemo(
+    () => `${GUTTER_W}px ${Array.from({ length: colCount }, (_, c) => trackAt(c)).join(" ")}`,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [contentWidths, colWidths, colCount],
+  );
+
+  /** 按内容自适应宽度(ch):不受自动 32ch 上限约束,但封顶 COL_FIT_MAX_CH */
+  const fitCh = (c: number) =>
+    Math.round(Math.min(Math.max((contentWidths[c] ?? 4) + 3, 6), COL_FIT_MAX_CH));
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -541,11 +588,108 @@ export function SheetView({
     setSel({ anchor: { r: g, c: 0 }, focus: { r: g, c: colCount - 1 } });
     focusGrid();
   };
-  const selectColumn = (c: number) => {
+  /** 选整列;extend=Shift 点击时保留锚点、只移动焦点列 */
+  const selectColumn = (c: number, extend = false) => {
     if (rows.length === 0) return;
     const last = rows.length - 1;
-    setSel({ anchor: { r: Math.min(hdrOffset, last), c }, focus: { r: last, c } });
+    setSel((s) =>
+      extend && s
+        ? { ...s, focus: { r: last, c } }
+        : { anchor: { r: Math.min(hdrOffset, last), c }, focus: { r: last, c } },
+    );
     focusGrid();
+  };
+
+  /** 列头拖选:按下即选整列,横向拖过其他列头扩展选区(「所选列自适应」按这段列摊开) */
+  const onColHeadDown = (c: number, e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    // 右侧拖宽手柄自行处理(避免改宽顺带改选区)
+    if ((e.target as HTMLElement).dataset.sheetColResize !== undefined) return;
+    e.preventDefault();
+    selectColumn(c, e.shiftKey);
+    colSelectRef.current = true;
+  };
+  const onColHeadEnter = (c: number, e: React.MouseEvent) => {
+    if (!colSelectRef.current || e.buttons !== 1) return;
+    const last = Math.max(0, rows.length - 1);
+    setSel((s) => (s ? { ...s, focus: { r: last, c } } : s));
+  };
+  // 松开鼠标结束列头拖选(光标移出表头也不会卡住)
+  useEffect(() => {
+    const up = () => {
+      colSelectRef.current = false;
+    };
+    window.addEventListener("mouseup", up);
+    return () => window.removeEventListener("mouseup", up);
+  }, []);
+
+  /** 双击列边界:该列按内容自适应(放宽到 COL_FIT_MAX_CH,不受自动 32ch 上限) */
+  const fitColumn = (c: number) => {
+    setColWidths((prev) => ({ ...prev, [c]: `${fitCh(c)}ch` }));
+  };
+
+  /** 右键「所选列自适应」:只摊开用户选中的列,不做整表展开 */
+  const fitSelectedColumns = () => {
+    if (!sel) return;
+    const { c0, c1 } = normSel(sel);
+    setColWidths((prev) => {
+      const next = { ...prev };
+      for (let c = c0; c <= c1; c++) next[c] = `${fitCh(c)}ch`;
+      return next;
+    });
+  };
+
+  /** 右键「全部列自适应」:仅列数 ≤ FIT_ALL_MAX_COLS 时提供,宽表避免一次摊开 */
+  const fitAllColumns = () => {
+    if (colCount === 0 || colCount > FIT_ALL_MAX_COLS) return;
+    const next: Record<number, string> = {};
+    for (let c = 0; c < colCount; c++) next[c] = `${fitCh(c)}ch`;
+    setColWidths(next);
+  };
+
+  const resetAllColumns = () => setColWidths({});
+
+  /** 列宽拖拽:pointer capture 接管,逐帧直写容器 CSS 变量(--sv-cols),
+   *  避免 256 列宽表每帧重渲染整屏单元格;松手才落 state。 */
+  const startColResize = (c: number, e: React.PointerEvent<HTMLSpanElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const headEl = e.currentTarget.parentElement;
+    // 与 FileList 名称列同口径:offsetWidth 是布局宽,rect 是 zoom 后视觉宽
+    const startW = headEl?.offsetWidth ?? 0;
+    if (startW <= 0) return;
+    const rect = headEl?.getBoundingClientRect();
+    const ratio = rect && rect.width > 0 ? rect.width / startW : 1;
+    colResizeRef.current = {
+      col: c,
+      startX: e.clientX,
+      startW,
+      ratio: ratio > 0 ? ratio : 1,
+      tracks: Array.from({ length: colCount }, (_, i) => trackAt(i)),
+      width: null,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const moveColResize = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const d = colResizeRef.current;
+    if (!d) return;
+    // 视觉位移 → 布局位移;2px 以内视为单击(避免点一下边界就冻结自动宽)
+    const dx = (e.clientX - d.startX) / d.ratio;
+    if (d.width === null && Math.abs(dx) < 2) return;
+    d.width = Math.round(Math.min(COL_W_MAX, Math.max(COL_W_MIN, d.startW + dx)));
+    const tracks = d.tracks.slice();
+    tracks[d.col] = `${d.width}px`;
+    scrollRef.current?.style.setProperty("--sv-cols", `${GUTTER_W}px ${tracks.join(" ")}`);
+  };
+  const endColResize = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const d = colResizeRef.current;
+    colResizeRef.current = null;
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (!d || d.width === null) return;
+    setColWidths((prev) => ({ ...prev, [d.col]: `${d.width}px` }));
   };
 
   /** 键盘移动活动格(方向键):行在可见行序列内移动,列夹取;带滚动跟随 */
@@ -873,6 +1017,7 @@ export function SheetView({
             tabIndex={0}
             onKeyDown={onKeyDown}
             onScroll={onScroll}
+            style={{ "--sv-cols": colsTpl } as React.CSSProperties}
             className="min-h-0 flex-1 select-none overflow-auto bg-[var(--sv-surface)] outline-none [scrollbar-gutter:stable]"
             data-testid="sheet-grid"
           >
@@ -882,7 +1027,7 @@ export function SheetView({
             <div className="sticky top-0 z-10 w-max min-w-full border-b border-[var(--sv-line-strong)] bg-[var(--sv-surface)]">
               {/* 必须与数据行同为 text-xs：colsTpl 用 ch 单位，按各自 font-size 解析；
                   表头继承根节点 16px 而值行 text-xs=12px 会让列宽逐列错位。 */}
-              <div className="grid text-xs" style={{ gridTemplateColumns: colsTpl, height: HEADER_H }}>
+              <div className="grid text-xs" style={{ gridTemplateColumns: "var(--sv-cols)", height: HEADER_H }}>
                 <button
                   type="button"
                   onClick={selectAll}
@@ -897,10 +1042,15 @@ export function SheetView({
                   <button
                     key={c}
                     type="button"
-                    onClick={() => selectColumn(c)}
+                    onMouseDown={(e) => onColHeadDown(c, e)}
+                    onMouseEnter={(e) => onColHeadEnter(c, e)}
+                    onClick={(e) => {
+                      // 鼠标点击已由 mousedown 处理(便于拖选多列);detail=0 是键盘 Enter/Space
+                      if (e.detail === 0) selectColumn(c);
+                    }}
                     data-colhead={c}
                     className={cn(
-                      "flex min-w-0 flex-col items-start justify-center border-r border-[var(--sv-line)] px-2 text-left transition-colors last:border-r-0 hover:bg-[var(--sv-hover)]",
+                      "group/col relative flex min-w-0 flex-col items-start justify-center border-r border-[var(--sv-line)] px-2 text-left transition-colors last:border-r-0 hover:bg-[var(--sv-hover)]",
                       selCols && c >= selCols.c0 && c <= selCols.c1
                         ? "text-[var(--sv-accent)]"
                         : "text-[var(--sv-text)]",
@@ -912,6 +1062,25 @@ export function SheetView({
                     <span className="w-full truncate text-xs font-semibold leading-4">
                       {headerOn ? cellText(headCell?.[c]) : ""}
                     </span>
+                    {/* 列宽拖拽手柄:右缘热区,hover 列头显形;拖动改宽度,双击按内容自适应 */}
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t("拖动调整列宽（双击按内容自适应）")}
+                      title={t("拖动调整列宽（双击按内容自适应）")}
+                      data-sheet-col-resize={c}
+                      className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity after:absolute after:inset-y-1.5 after:right-0 after:w-px after:bg-[var(--sv-line-strong)] group-hover/col:opacity-100 hover:opacity-100 hover:after:w-0.5 hover:after:bg-[var(--sv-accent)]"
+                      onPointerDown={(e) => startColResize(c, e)}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerMove={moveColResize}
+                      onPointerUp={endColResize}
+                      onPointerCancel={endColResize}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        fitColumn(c);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
                   </button>
                 ))}
               </div>
@@ -941,7 +1110,7 @@ export function SheetView({
                       <div
                         key={g}
                         className="group grid border-b border-[var(--sv-line)] text-xs"
-                        style={{ gridTemplateColumns: colsTpl, height: rowH }}
+                        style={{ gridTemplateColumns: "var(--sv-cols)", height: rowH }}
                       >
                         <button
                           type="button"
@@ -1010,6 +1179,26 @@ export function SheetView({
           </MenuGroup>
           <ContextMenuItem onSelect={selectAll}>
             <TextSelect className="mr-2 h-4 w-4" /> {t("全选")}
+          </ContextMenuItem>
+          {/* 列宽:按选区摊开(主入口);列数 ≤ 20 才提供整表自适应,避免宽表一次展开几十列 */}
+          <ContextMenuItem
+            disabled={!sel}
+            onSelect={fitSelectedColumns}
+            data-testid="sheet-fit-selected"
+          >
+            <MoveHorizontal className="mr-2 h-4 w-4" /> {t("所选列自适应")}
+          </ContextMenuItem>
+          {fitAllVisibleFor(colCount) && (
+            <ContextMenuItem onSelect={fitAllColumns} data-testid="sheet-fit-all">
+              <UnfoldHorizontal className="mr-2 h-4 w-4" /> {t("全部列自适应")}
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            disabled={Object.keys(colWidths).length === 0}
+            onSelect={resetAllColumns}
+            data-testid="sheet-reset-cols"
+          >
+            <RotateCcw className="mr-2 h-4 w-4" /> {t("重置全部列宽")}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>

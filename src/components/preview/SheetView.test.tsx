@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
-import { SheetView, autoScrollVelocity, previewRowCapFor } from "./SheetView";
+import { SheetView, autoScrollVelocity, fitAllVisibleFor, previewRowCapFor } from "./SheetView";
 import { sheetInfo, sheetRead } from "@/lib/api";
 import type { SheetCell, SheetData, SheetInfo } from "@/lib/types";
 
@@ -397,5 +397,175 @@ describe("SheetView 表格预览(v0.55)", () => {
     expect(screen.queryByTestId("sheet-autoload-banner")).toBeNull();
     fireEvent.click(screen.getByTestId("sheet-cap-open-external"));
     expect(onOpenExternal).toHaveBeenCalledWith("/mock/big.csv");
+  });
+});
+
+describe("SheetView 列宽拖动与内容自适应(v0.62)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    document.documentElement.classList.remove("dark");
+    mockInfo.mockResolvedValue(info);
+    mockRead.mockResolvedValue(win);
+  });
+
+  const tplOf = () => screen.getByTestId("sheet-grid").style.getPropertyValue("--sv-cols");
+
+  /** jsdom 无 PointerEvent / 无布局：桩 pointer capture，并按 zoom 折算验证位移 */
+  const stubPointer = () => {
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    const saved = {
+      set: proto.setPointerCapture,
+      rel: proto.releasePointerCapture,
+      has: proto.hasPointerCapture,
+    };
+    proto.setPointerCapture = vi.fn();
+    proto.releasePointerCapture = vi.fn();
+    proto.hasPointerCapture = vi.fn(() => false);
+    return () => {
+      proto.setPointerCapture = saved.set;
+      proto.releasePointerCapture = saved.rel;
+      proto.hasPointerCapture = saved.has;
+    };
+  };
+
+  const ZOOM = 1.154;
+
+  /** 拖动手柄 c：offsetWidth=200，视觉位移 dxVisual 应按 zoom 折回布局 px */
+  const drag = (container: HTMLElement, c: number, dxVisual: number) => {
+    const handle = container.querySelector(`[data-sheet-col-resize="${c}"]`) as HTMLElement;
+    expect(handle).toBeTruthy();
+    const head = handle.parentElement as HTMLElement;
+    Object.defineProperty(head, "offsetWidth", { configurable: true, value: 200 });
+    head.getBoundingClientRect = () =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 200 * ZOOM,
+        bottom: 40,
+        width: 200 * ZOOM,
+        height: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    handle.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 500 }));
+    if (dxVisual !== 0) {
+      handle.dispatchEvent(
+        new MouseEvent("pointermove", { bubbles: true, clientX: 500 + dxVisual * ZOOM }),
+      );
+    }
+    handle.dispatchEvent(
+      new MouseEvent("pointerup", { bubbles: true, clientX: 500 + dxVisual * ZOOM }),
+    );
+  };
+
+  it("拖动首列边界：按 zoom 折算改宽，只影响该列，其余列保持自动 ch", async () => {
+    const restore = stubPointer();
+    try {
+      const { container } = render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+      await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+      expect(tplOf()).toContain("8ch");
+      drag(container as HTMLElement, 0, 100);
+      await waitFor(() => {
+        const tpl = tplOf();
+        expect(tpl).toContain("300px");
+        // 第二列仍走自动估算（8ch），不受首列拖动影响
+        expect(tpl).toContain("8ch");
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("单击边界（无位移）不落手动宽度，避免把自动列宽误冻结", async () => {
+    const restore = stubPointer();
+    try {
+      const { container } = render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+      await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+      drag(container as HTMLElement, 0, 0);
+      expect(tplOf()).not.toContain("200px");
+      expect(tplOf()).toContain("8ch");
+    } finally {
+      restore();
+    }
+  });
+
+  it("双击边界：该列按内容放宽（不受自动 32ch 上限）", async () => {
+    const restore = stubPointer();
+    try {
+      const { container } = render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+      await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+      drag(container as HTMLElement, 0, 100);
+      await waitFor(() => expect(tplOf()).toContain("300px"));
+      fireEvent.doubleClick(container.querySelector('[data-sheet-col-resize="0"]')!);
+      await waitFor(() => {
+        expect(tplOf()).not.toContain("300px");
+        // 内容宽 6ch + 3 = 9ch
+        expect(tplOf()).toContain("9ch");
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("切工作表清空手动列宽（仅本次会话、按表隔离）", async () => {
+    const restore = stubPointer();
+    try {
+      const { container } = render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+      await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+      drag(container as HTMLElement, 0, 100);
+      await waitFor(() => expect(tplOf()).toContain("300px"));
+      fireEvent.click(screen.getByRole("button", { name: "汇总" }));
+      await waitFor(() => expect(tplOf()).not.toContain("300px"));
+    } finally {
+      restore();
+    }
+  });
+
+  it("列头按下拖过相邻列头：选区扩展为多列，供「所选列自适应」整段摊开", async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    const h0 = document.querySelector('[data-colhead="0"]') as HTMLElement;
+    const h1 = document.querySelector('[data-colhead="1"]') as HTMLElement;
+    fireEvent.mouseDown(h0, { button: 0 });
+    // React 的 onMouseEnter 由 mouseover 合成
+    fireEvent.mouseOver(h1, { buttons: 1 });
+    fireEvent.mouseUp(window);
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("A2:B3"),
+    );
+    expect(screen.getByTestId("sheet-sel-status").textContent).toContain("4 个单元格");
+  });
+
+  it("右键「所选列自适应」只摊开选中列；重置全部列宽恢复自动", async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    // 选中首列（列头点击）
+    fireEvent.click(document.querySelector('[data-colhead="0"]')!);
+    fireEvent.contextMenu(screen.getByTestId("sheet-grid"));
+    await waitFor(() => expect(screen.getByTestId("sheet-context-menu")).toBeTruthy());
+    const menu = within(screen.getByTestId("sheet-context-menu"));
+    // 2 列 ≤ 20：整表自适应入口可见
+    expect(menu.getByTestId("sheet-fit-all")).toBeTruthy();
+    fireEvent.click(menu.getByTestId("sheet-fit-selected"));
+    await waitFor(() => {
+      expect(tplOf()).toContain("9ch");
+      expect(tplOf()).toContain("8ch");
+    });
+    // 重置找回自动列宽
+    fireEvent.contextMenu(screen.getByTestId("sheet-grid"));
+    await waitFor(() => expect(screen.getByTestId("sheet-context-menu")).toBeTruthy());
+    fireEvent.click(within(screen.getByTestId("sheet-context-menu")).getByTestId("sheet-reset-cols"));
+    await waitFor(() => expect(tplOf()).not.toContain("9ch"));
+    // 等菜单真正关闭，避免残留的 modal 状态污染下一条用例
+    await waitFor(() => expect(screen.queryByTestId("sheet-context-menu")).toBeNull());
+  });
+
+  it("「全部列自适应」入口只在列数 ≤ 20 时提供（宽表避免一次摊开几十列）", () => {
+    expect(fitAllVisibleFor(0)).toBe(false);
+    expect(fitAllVisibleFor(2)).toBe(true);
+    expect(fitAllVisibleFor(20)).toBe(true);
+    expect(fitAllVisibleFor(21)).toBe(false);
+    expect(fitAllVisibleFor(256)).toBe(false);
   });
 });

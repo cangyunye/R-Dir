@@ -633,6 +633,51 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     expect(Math.abs(header!.width - cell!.width), "列宽").toBeLessThanOrEqual(1);
   });
 
+  test("S11 列宽可拖动：拖宽单列/双击按内容自适应/右键选区自适应与重置", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    const head = page.locator('[data-colhead="0"]');
+    const handle = page.locator('[data-sheet-col-resize="0"]');
+    const before = await head.boundingBox();
+    expect(before).not.toBeNull();
+
+    // 拖动首列右边界 +120px：列变宽，内容不再被压缩截断
+    const grip = await handle.boundingBox();
+    expect(grip).not.toBeNull();
+    await page.mouse.move(grip!.x + grip!.width / 2, grip!.y + grip!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip!.x + grip!.width / 2 + 120, grip!.y + grip!.height / 2, { steps: 6 });
+    await page.mouse.up();
+    const dragged = await head.boundingBox();
+    expect(dragged!.width - before!.width).toBeGreaterThan(100);
+    expect(dragged!.width - before!.width).toBeLessThan(140);
+
+    // 双击边界：该列按内容自适应（收回手动拖出的多余宽度）
+    await handle.dblclick();
+    await expect
+      .poll(async () => (await head.boundingBox())!.width)
+      .toBeLessThan(dragged!.width - 20);
+
+    // 右键数据单元格 → 选中该列；「所选列自适应」/「全部列自适应」（4 列 ≤ 20）/「重置全部列宽」
+    await page.getByTestId("sheet-grid").getByText("SO-001", { exact: true }).click({ button: "right" });
+    const menu = page.getByTestId("sheet-context-menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("sheet-fit-selected")).toBeVisible();
+    await expect(menu.getByTestId("sheet-fit-all")).toBeVisible();
+    await expect(menu.getByTestId("sheet-reset-cols")).toBeVisible();
+    await page.getByRole("menuitem", { name: "所选列自适应" }).click();
+    await expect(menu).toBeHidden();
+
+    // 重置全部列宽 → 回到初始自动列宽
+    await page.getByTestId("sheet-grid").getByText("SO-001", { exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "重置全部列宽" }).click();
+    await expect
+      .poll(async () => Math.abs((await head.boundingBox())!.width - before!.width))
+      .toBeLessThanOrEqual(3);
+  });
+
   test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {
     await gotoSheets(page);
     // mock 桩只对 docx 给 data URL（真实后端对无关联扩展名同样回 null）
