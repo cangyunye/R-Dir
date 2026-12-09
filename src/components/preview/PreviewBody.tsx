@@ -16,6 +16,7 @@ import {
   PREVIEW_TEXT_MAX_BYTES,
   PREVIEW_XML_MAX_BYTES,
   PREVIEW_JSON_MAX_BYTES,
+  PREVIEW_CONFIG_MAX_BYTES,
   previewKindOf,
   IDENTITY_TRANSFORM,
   type ImageTransform,
@@ -29,6 +30,7 @@ import { SheetView } from "./SheetView";
 import { TextView } from "./TextView";
 import { XmlView } from "./XmlView";
 import { JsonView } from "./JsonView";
+import { TomlView, YamlView } from "./StructuredView";
 
 function Placeholder() {
   const t = useT();
@@ -113,6 +115,16 @@ export function PreviewBody({
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
         <JsonView entry={entry} onToast={onToast} />
+      );
+    case "yaml":
+    case "toml":
+      // v0.61 YAML / TOML 树形预览：前端解析建树；2MB 前守卫回信息卡
+      return entry.size > PREVIEW_CONFIG_MAX_BYTES ? (
+        <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
+      ) : kind === "yaml" ? (
+        <YamlView entry={entry} onToast={onToast} />
+      ) : (
+        <TomlView entry={entry} onToast={onToast} />
       );
     case "sheet":
       // v0.55 表格预览：calamine 只读解析，仅表格内容；50MB 前守卫回信息卡

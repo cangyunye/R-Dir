@@ -48,6 +48,11 @@ export async function installTauriMock(page: Page): Promise<void> {
       ["/mock/xml/broken.xml"]: '<manifest>\n  <application>\n    <activity android:name=".Broken"',
       // v0.42 未知类型试探夹具：无扩展名文本（有内容；注意夹具目录是 /mock/probe，不在家目录下）
       ["/mock/probe/payload"]: "payload probe line\n第二行\n",
+      // v0.61 YAML / TOML 树形预览夹具（独立目录，避开家目录/配置目录既有计数断言）
+      ["/mock/config/app.yaml"]:
+        "app:\n  name: r-dir\n  server:\n    port: 8080\n    users:\n      - name: guest\n      - name: deploy\n",
+      ["/mock/config/Cargo.toml"]:
+        'title = "r-dir"\n[server]\nport = 8080\n\n[[users]]\nname = "guest"\n[[users]]\nname = "deploy"\n',
     };
 
     type Fake = { name: string; dir?: boolean; size?: number; symlink?: boolean };
@@ -67,6 +72,11 @@ export async function installTauriMock(page: Page): Promise<void> {
       "/mock/xml": [
         { name: "AndroidManifest.xml", size: 512 },
         { name: "broken.xml", size: 256 },
+      ],
+      // v0.61 YAML / TOML 树形预览夹具（独立顶层目录）
+      "/mock/config": [
+        { name: "app.yaml", size: 108 },
+        { name: "Cargo.toml", size: 96 },
       ],
       // v0.42 未知类型试探夹具：无扩展名文本 / 无扩展名二进制 / 嗅探图片 / 超大（独立顶层目录，家目录保持 6 项）
       "/mock/probe": [

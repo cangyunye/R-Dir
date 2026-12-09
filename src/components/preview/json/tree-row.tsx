@@ -37,6 +37,8 @@ export type JsonTreeRowProps = {
   current: boolean;
   filtering: boolean;
   query: string;
+  /** 根节点展开/折叠按钮的可读名（JSON / YAML / TOML） */
+  formatName?: string;
   onToggle: (node: JsonNode) => void;
   onSelect: (node: JsonNode) => void;
   onContextMenu: (event: React.MouseEvent, node: JsonNode) => void;
@@ -54,6 +56,7 @@ export function JsonTreeRow({
   current,
   filtering,
   query,
+  formatName = 'JSON',
   onToggle,
   onSelect,
   onContextMenu,
@@ -100,7 +103,7 @@ export function JsonTreeRow({
         ) : (
           <button
             type="button"
-            aria-label={open ? t('折叠 {key}', { key: String(node.key ?? 'JSON') }) : t('展开 {key}', { key: String(node.key ?? 'JSON') })}
+            aria-label={open ? t('折叠 {key}', { key: String(node.key ?? formatName) }) : t('展开 {key}', { key: String(node.key ?? formatName) })}
             aria-expanded={open}
             onClick={(event) => {
               event.stopPropagation();

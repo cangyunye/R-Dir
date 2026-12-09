@@ -28,6 +28,8 @@ export type JsonToolbarProps = {
   onExpandAll: () => void;
   onCollapseAll: () => void;
   onCopyFormatted: () => void;
+  /** 右下角复制动作文案：JSON = 复制格式化，YAML/TOML = 复制原文 */
+  copyLabel?: string;
   compact: boolean;
 };
 
@@ -88,6 +90,7 @@ export function JsonToolbar({
   onExpandAll,
   onCollapseAll,
   onCopyFormatted,
+  copyLabel,
   compact,
 }: JsonToolbarProps) {
   const t = useT();
@@ -242,7 +245,7 @@ export function JsonToolbar({
 
         {action(t('展开全部'), <ChevronsUpDown className="size-3.5" />, onExpandAll, !canTree)}
         {action(t('折叠全部'), <ChevronsDownUp className="size-3.5" />, onCollapseAll, !canTree)}
-        {action(t('复制格式化'), <Copy className="size-3.5" />, onCopyFormatted, !canTree)}
+        {action(copyLabel ?? t('复制格式化'), <Copy className="size-3.5" />, onCopyFormatted, !canTree)}
       </div>
     </div>
   );

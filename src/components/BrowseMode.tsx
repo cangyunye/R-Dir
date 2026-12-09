@@ -340,11 +340,16 @@ export function BrowseMode({
         {current &&
         (previewKindOf(current) === "text" ||
           previewKindOf(current) === "xml" ||
-          previewKindOf(current) === "json") ? (
+          previewKindOf(current) === "json" ||
+          previewKindOf(current) === "yaml" ||
+          previewKindOf(current) === "toml") ? (
           <div
             className={cn(
               "mx-auto h-full w-full p-4",
-              previewKindOf(current) === "xml" || previewKindOf(current) === "json"
+              previewKindOf(current) === "xml" ||
+              previewKindOf(current) === "json" ||
+              previewKindOf(current) === "yaml" ||
+              previewKindOf(current) === "toml"
                 ? "max-w-5xl"
                 : "max-w-4xl",
             )}

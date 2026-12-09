@@ -1,0 +1,185 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+import { TomlView, YamlView } from "./StructuredView";
+import { readTextFile } from "@/lib/api";
+import type { FileEntry } from "@/lib/types";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readTextFile: vi.fn(),
+}));
+
+const mockRead = vi.mocked(readTextFile);
+const writeText = vi.fn().mockResolvedValue(undefined);
+
+const YAML_SAMPLE = [
+  "app:",
+  "  name: r-dir",
+  "  server:",
+  "    port: 8080",
+  "    users:",
+  "      - name: guest",
+  "      - name: deploy",
+  "  flag: true",
+  "",
+].join("\n");
+
+const TOML_SAMPLE = [
+  'title = "r-dir"',
+  "[server]",
+  'host = "127.0.0.1"',
+  "port = 8080",
+  "",
+  "[[users]]",
+  'name = "guest"',
+  "[[users]]",
+  'name = "deploy"',
+  "",
+].join("\n");
+
+function entry(format: "yaml" | "toml", over: Partial<FileEntry> = {}): FileEntry {
+  const ext = format === "yaml" ? "yaml" : "toml";
+  return {
+    name: `settings.${ext}`,
+    path: `/mock/home/settings.${ext}`,
+    is_dir: false,
+    is_symlink: false,
+    size: 1024,
+    modified: 1700000000000,
+    created: 1700000000000,
+    permissions: "-rw-r--r--",
+    extension: ext,
+    ...over,
+  };
+}
+
+function content(text: string) {
+  return {
+    path: "/mock/home/settings",
+    localPath: "/mock/home/settings",
+    isTemp: false,
+    lossy: false,
+    text,
+    encoding: "UTF-8",
+  };
+}
+
+function rowTexts(): string[] {
+  return Array.from(document.querySelectorAll('[role="treeitem"]')).map((element) => element.textContent ?? "");
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+});
+
+describe("YAML 树形预览（v0.61）", () => {
+  it("解析 YAML 后渲染默认展开树，深层数组项折叠", async () => {
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    render(<YamlView entry={entry("yaml")} />);
+    await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
+    expect(screen.getByTestId("preview-yaml")).toBeTruthy();
+    expect(screen.getByText("server")).toBeTruthy();
+    expect(screen.getByText("users")).toBeTruthy();
+    expect(screen.getByText(/共 .* 项/)).toBeTruthy();
+    expect(rowTexts().some((text) => text.includes("[0]"))).toBe(false);
+    expect(rowTexts().some((text) => text.includes("guest"))).toBe(false);
+  });
+
+  it("折叠 / 展开父节点", async () => {
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    render(<YamlView entry={entry("yaml")} />);
+    await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
+    const appRow = screen.getByText("app").closest('[role="treeitem"]') as HTMLElement;
+    fireEvent.click(appRow.querySelector('button[aria-label*="折叠 app"]') as HTMLElement);
+    await waitFor(() => expect(screen.queryByText("server")).toBeNull());
+    fireEvent.click(appRow.querySelector('button[aria-label*="展开 app"]') as HTMLElement);
+    await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+  });
+
+  it("搜索值：过滤只保留命中与祖先链，并高亮命中", async () => {
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    render(<YamlView entry={entry("yaml")} />);
+    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText("搜索键或值"), { target: { value: "deploy" } });
+    await waitFor(() => expect(screen.getByText("deploy")).toBeTruthy());
+    expect(screen.getByText("users")).toBeTruthy();
+    expect(screen.queryByText("guest")).toBeNull();
+    expect(document.querySelectorAll("mark").length).toBeGreaterThan(0);
+    expect(screen.getByText(/命中 1\/1/)).toBeTruthy();
+  });
+
+  it("原文态展示 YAML 源文本，复制原文按钮复制源文本", async () => {
+    const onToast = vi.fn();
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    render(<YamlView entry={entry("yaml")} onToast={onToast} />);
+    await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "原文" }));
+    await waitFor(() => expect(document.querySelector('[data-source-lang="yaml"]')).toBeTruthy());
+    const source = document.querySelector('[data-source-lang="yaml"]') as HTMLElement;
+    expect(source.textContent).toContain("name: r-dir");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制原文" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(YAML_SAMPLE));
+    expect(onToast).toHaveBeenCalledWith("原文已复制");
+  });
+
+  it("解析失败：错误条 + 回退原文 + 树形按钮禁用", async () => {
+    mockRead.mockResolvedValueOnce(content("app: [1, 2\n"));
+    render(<YamlView entry={entry("yaml")} />);
+    await waitFor(() => expect(screen.getByText(/YAML 解析失败/)).toBeTruthy());
+    expect(document.querySelector('[data-source-lang="yaml"]')).toBeTruthy();
+    expect((screen.getByRole("button", { name: "树形" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("多文档 YAML：根节点为数组，子文档可展开", async () => {
+    mockRead.mockResolvedValueOnce(content("a: 1\n---\nb: 2\n"));
+    render(<YamlView entry={entry("yaml")} />);
+    await waitFor(() => expect(screen.getByText("a")).toBeTruthy());
+    expect(rowTexts().some((text) => text.includes("[0]"))).toBe(true);
+    expect(rowTexts().some((text) => text.includes("[1]"))).toBe(true);
+  });
+});
+
+describe("TOML 树形预览（v0.61）", () => {
+  it("解析 TOML 后渲染表与数组表，默认展开前两层", async () => {
+    mockRead.mockResolvedValueOnce(content(TOML_SAMPLE));
+    render(<TomlView entry={entry("toml")} />);
+    await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+    expect(screen.getByTestId("preview-toml")).toBeTruthy();
+    expect(screen.getByText("users")).toBeTruthy();
+    expect(screen.getByText("title")).toBeTruthy();
+    expect(rowTexts().some((text) => text.includes("[0]"))).toBe(true);
+    expect(rowTexts().some((text) => text.includes("guest"))).toBe(true);
+  });
+
+  it("搜索键命中并跳转", async () => {
+    mockRead.mockResolvedValueOnce(content(TOML_SAMPLE));
+    render(<TomlView entry={entry("toml")} />);
+    await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+    const input = screen.getByLabelText("搜索键或值");
+    fireEvent.change(input, { target: { value: "host" } });
+    await waitFor(() => expect(screen.getByText(/命中 1\/1/)).toBeTruthy());
+    expect(screen.getByText("host")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByText(/命中 1\/1/)).toBeTruthy());
+  });
+
+  it("TOML 日期展示为 ISO 字符串", async () => {
+    mockRead.mockResolvedValueOnce(content('date = 1979-05-27T07:32:00Z\n'));
+    render(<TomlView entry={entry("toml")} />);
+    await waitFor(() => expect(screen.getByText("date")).toBeTruthy());
+    expect(screen.getByText(/1979-05-27T07:32:00\.000Z/)).toBeTruthy();
+  });
+
+  it("语法错误：错误条含行列号并回退原文", async () => {
+    mockRead.mockResolvedValueOnce(content("[server]\nhost =\n"));
+    render(<TomlView entry={entry("toml")} />);
+    await waitFor(() => expect(screen.getByText(/TOML 解析失败/)).toBeTruthy());
+    expect(screen.getByText(/第 2 行/)).toBeTruthy();
+    expect(document.querySelector('[data-source-lang="toml"]')).toBeTruthy();
+  });
+});

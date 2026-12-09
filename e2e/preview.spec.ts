@@ -389,6 +389,54 @@ test.describe("预览栏（右侧拉门）", () => {
   });
 });
 
+test.describe("YAML / TOML 树形预览（v0.61）", () => {
+  const CONFIG = "/mock/config";
+
+  /** 地址栏导航到夹具目录（独立顶层目录，不动家目录 smoke 断言） */
+  async function gotoConfig(page: import("@playwright/test").Page) {
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill(CONFIG);
+    await addr.press("Enter");
+    await expect(page.locator(`[data-path="${CONFIG}/app.yaml"]`)).toBeVisible();
+  }
+
+  test("P14 YAML / TOML 复用树形折叠、搜索过滤与原文", async ({ page }) => {
+    await openPreview(page);
+    await gotoConfig(page);
+
+    // YAML：默认展开前两层，users 数组内元素折叠
+    await page.locator(`[data-path="${CONFIG}/app.yaml"]`).click();
+    const yamlPanel = page.getByTestId("preview-yaml");
+    await expect(yamlPanel).toBeVisible();
+    await expect(yamlPanel).toContainText("server");
+    await expect(yamlPanel).toContainText("users");
+    await expect(yamlPanel).not.toContainText("deploy");
+
+    // 搜索过滤：deploy 命中 + 祖先链，guest 分支隐藏
+    await yamlPanel.getByLabel("搜索键或值").fill("deploy");
+    await expect(yamlPanel).toContainText("deploy");
+    await expect(yamlPanel).toContainText("命中 1/1");
+    await expect(yamlPanel).not.toContainText("guest");
+    await expect(yamlPanel.locator("mark").first()).toBeVisible();
+
+    // 原文态：YAML 源文本 + 复制原文入口
+    await yamlPanel.getByRole("button", { name: "原文", exact: true }).click();
+    await expect(yamlPanel.locator('[data-source-lang="yaml"]')).toContainText("name: r-dir");
+    await expect(yamlPanel.getByRole("button", { name: "复制原文" })).toBeVisible();
+
+    // TOML：表 / 数组表 + 搜索过滤
+    await page.locator(`[data-path="${CONFIG}/Cargo.toml"]`).click();
+    const tomlPanel = page.getByTestId("preview-toml");
+    await expect(tomlPanel).toBeVisible();
+    await expect(tomlPanel).toContainText("server");
+    await expect(tomlPanel).toContainText("users");
+    await tomlPanel.getByLabel("搜索键或值").fill("guest");
+    await expect(tomlPanel).toContainText("guest");
+    await expect(tomlPanel).not.toContainText("deploy");
+  });
+});
+
 test.describe("表格预览与原生图标（v0.55）", () => {
   const SHEETS = "/mock/sheets";
 

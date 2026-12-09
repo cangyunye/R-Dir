@@ -180,6 +180,47 @@ describe("PreviewBody JSON 树形预览（v0.58）", () => {
   });
 });
 
+describe("PreviewBody YAML / TOML 树形预览（v0.61）", () => {
+  it("yaml → YamlView；读取文件并渲染键", async () => {
+    mockRead.mockResolvedValueOnce({
+      path: "/mock/home/a.yaml",
+      localPath: "/mock/home/a.yaml",
+      isTemp: false,
+      lossy: false,
+      text: "name: r-dir\nserver:\n  port: 8080\n",
+      encoding: "UTF-8",
+    });
+    render(<PreviewBody entry={entry("/mock/home/a.yaml")} />);
+    await waitFor(() => expect(screen.getByTestId("preview-yaml")).toBeTruthy());
+    expect(mockRead).toHaveBeenCalledWith("/mock/home/a.yaml");
+    await waitFor(() => expect(screen.getByText("name")).toBeTruthy());
+  });
+
+  it("toml → TomlView；读取文件并渲染键", async () => {
+    mockRead.mockResolvedValueOnce({
+      path: "/mock/home/Cargo.toml",
+      localPath: "/mock/home/Cargo.toml",
+      isTemp: false,
+      lossy: false,
+      text: 'name = "r-dir"\n[server]\nport = 8080\n',
+      encoding: "UTF-8",
+    });
+    render(<PreviewBody entry={entry("/mock/home/Cargo.toml")} />);
+    await waitFor(() => expect(screen.getByTestId("preview-toml")).toBeTruthy());
+    expect(mockRead).toHaveBeenCalledWith("/mock/home/Cargo.toml");
+    await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+  });
+
+  it("yaml / toml 超过 2MB → InfoCard，不读取文件", () => {
+    mockRead.mockClear();
+    render(<PreviewBody entry={entry("/mock/home/big.yaml", { size: 3 * 1024 * 1024 })} />);
+    expect(screen.getByTestId("preview-info")).toBeTruthy();
+    render(<PreviewBody entry={entry("/mock/home/big.toml", { size: 3 * 1024 * 1024 })} />);
+    expect(screen.getAllByTestId("preview-info")).toHaveLength(2);
+    expect(mockRead).not.toHaveBeenCalled();
+  });
+});
+
 describe("PreviewBody 压缩包查看（v0.54 archive 分支）", () => {
   const archiveUi = {
     big: false,

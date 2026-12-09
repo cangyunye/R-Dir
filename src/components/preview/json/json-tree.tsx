@@ -31,11 +31,21 @@ export type JsonPanelBanner = {
   action?: string;
 };
 
+export type StructuredFormat = 'JSON' | 'YAML' | 'TOML';
+
 export type JsonTreePanelProps = {
   tree: IndexedJsonTree | null;
   source: string;
   pretty: string;
   parseError: string | null;
+  /** 顶部标签 / 文案中的格式名；YAML/TOML 复用同一套树与搜索逻辑 */
+  format?: StructuredFormat;
+  /** 原文态语法：JSON 即时高亮，YAML/TOML 走 hljs */
+  sourceLanguage?: 'json' | 'yaml' | 'toml';
+  /** 右下角复制动作文案（YAML/TOML 为「复制原文」） */
+  copyLabel?: string;
+  /** e2e/测试定位；YAML/TOML 分别用 preview-yaml / preview-toml */
+  testId?: string;
   banners?: JsonPanelBanner[];
   loading?: boolean;
   failed?: boolean;
@@ -52,6 +62,10 @@ export function JsonTreePanel({
   source,
   pretty,
   parseError,
+  format = 'JSON',
+  sourceLanguage = 'json',
+  copyLabel,
+  testId = 'preview-json',
   banners = [],
   loading = false,
   failed = false,
@@ -93,7 +107,7 @@ export function JsonTreePanel({
     setView(parseError ? 'source' : 'tree');
     setScrollTop(0);
     if (treeRef.current) treeRef.current.scrollTop = 0;
-  }, [tree, parseError]);
+  }, [tree, parseError, format]);
 
   const hitResult = useMemo(
     () => (tree ? searchJson(tree.root, query) : { hits: [] as JsonNode[], visible: new Set<number>() }),
@@ -272,10 +286,14 @@ export function JsonTreePanel({
 
   const copyFormatted = () => {
     if (!tree) {
-      onNotify?.(t('JSON 解析失败，无法格式化'));
+      onNotify?.(
+        format === 'JSON'
+          ? t('JSON 解析失败，无法格式化')
+          : t('{format} 解析失败，无法复制', { format }),
+      );
       return;
     }
-    void copy(pretty, t('格式化 JSON 已复制'));
+    void copy(pretty, format === 'JSON' ? t('格式化 JSON 已复制') : t('原文已复制'));
   };
 
   const moveTo = (row: JsonRow | undefined) => {
@@ -407,11 +425,11 @@ export function JsonTreePanel({
       { id: 'copy-value', label: t('复制值') },
       { id: 'copy-path', label: t('复制路径') },
       { id: '__separator__', separator: true },
-      { id: 'copy-subtree', label: t('复制子树为格式化 JSON') },
+      { id: 'copy-subtree', label: format === 'JSON' ? t('复制子树为格式化 JSON') : t('复制子树为 JSON') },
       { id: '__separator__', separator: true },
       { id: 'view-source', label: t('在原文中查看') },
     ];
-  }, [menu.node, t]);
+  }, [menu.node, format, t]);
 
   const handleMenuSelect = (id: string) => {
     const node = menu.node;
@@ -439,12 +457,12 @@ export function JsonTreePanel({
   return (
     <section
       ref={containerRef}
-      data-testid="preview-json"
+      data-testid={testId}
       className={cn(
         'json-view relative flex h-full flex-col overflow-hidden bg-background text-foreground',
         className,
       )}
-      aria-label={t('JSON 预览')}
+      aria-label={t('{format} 预览', { format })}
     >
       <JsonToolbar
         view={view}
@@ -463,6 +481,7 @@ export function JsonTreePanel({
         onExpandAll={expandAll}
         onCollapseAll={collapseAll}
         onCopyFormatted={copyFormatted}
+        copyLabel={copyLabel}
         compact={narrow}
       />
 
@@ -502,7 +521,7 @@ export function JsonTreePanel({
         {failed ? (
           <div className="grid h-full place-items-center gap-2 p-6 text-center">
             <FileJson2 className="size-6 text-muted-foreground" />
-            <p className="text-[12.5px] font-medium">{t('JSON 读取失败')}</p>
+            <p className="text-[12.5px] font-medium">{t('{format} 读取失败', { format })}</p>
             <p className="max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">
               {t('文件可能已被移动、删除，或当前没有读取权限。')}
             </p>
@@ -519,13 +538,13 @@ export function JsonTreePanel({
             ))}
           </div>
         ) : view === 'source' ? (
-          <JsonSourceView source={source} pretty={pretty} parseError={!!parseError} />
+          <JsonSourceView source={source} pretty={pretty} parseError={!!parseError} language={sourceLanguage} />
         ) : !tree ? (
           <div className="grid h-full place-items-center gap-2 p-6 text-center">
             <FileJson2 className="size-6 text-muted-foreground" />
             <p className="text-[12.5px] font-medium">{t('无法以树形预览')}</p>
             <p className="max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">
-              {t('JSON 解析失败，已切换到原文视图。')}
+              {t('{format} 解析失败，已切换到原文视图。', { format })}
             </p>
             <button
               type="button"
@@ -557,7 +576,7 @@ export function JsonTreePanel({
           <div
             ref={treeRef}
             role="tree"
-            aria-label={t('JSON 结构树')}
+            aria-label={t('{format} 结构树', { format })}
             aria-activedescendant={selectedRendered ? 'jrow-' + selected : undefined}
             tabIndex={0}
             onKeyDown={onKeyDown}
@@ -575,6 +594,7 @@ export function JsonTreePanel({
                 current={current?.id === row.node.id}
                 filtering={filtering}
                 query={query}
+                formatName={format}
                 onToggle={toggleNode}
                 onSelect={(node) => {
                   setSelected(node.id);

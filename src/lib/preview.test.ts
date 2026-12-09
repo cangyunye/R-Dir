@@ -61,10 +61,23 @@ describe("previewKindOf", () => {
     }
   });
 
-  it("v0.30 代码类（yaml/toml/sh/py…）同为纯文本 → text", () => {
-    for (const ext of ["yaml", "yml", "toml", "html", "css", "sh", "py", "rs", "ts", "sql"]) {
+  it("v0.30 代码类（sh/py/rs/ts…）仍为纯文本 → text", () => {
+    for (const ext of ["html", "css", "sh", "py", "rs", "ts", "sql"]) {
       expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("text");
     }
+  });
+
+  it("v0.61 YAML / TOML → 结构树；浏览模式归文本", () => {
+    for (const ext of ["yaml", "yml"]) {
+      expect(previewKindOf(entry({ name: `a.${ext}`, extension: ext }))).toBe("yaml");
+    }
+    expect(previewKindOf(entry({ name: "Cargo.toml", extension: "toml" }))).toBe("toml");
+    expect(isTextLike(entry({ name: "a.yaml", extension: "yaml" }))).toBe(true);
+    expect(isTextLike(entry({ name: "Cargo.toml", extension: "toml" }))).toBe(true);
+    expect(browseKindOf(entry({ name: "a.yaml", extension: "yaml" }))).toBe("text");
+    expect(browseKindOf(entry({ name: "Cargo.toml", extension: "toml" }))).toBe("text");
+    expect(isPreviewable(entry({ name: "a.yaml", extension: "yaml" }))).toBe(true);
+    expect(isPreviewable(entry({ name: "Cargo.toml", extension: "toml" }))).toBe(true);
   });
 
   it("v0.57 XML / 工程配置 → xml；svg 仍图片、html 仍文本", () => {

@@ -6,6 +6,18 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.61.0 (2026-12-09)
+
+> 新特性：YAML / TOML 树形预览（只读）——复用 JSON 预览的逐级折叠、搜索过滤 / 全树高亮、命中跳转、JSONPath 与复制；YAML 支持多文档与锚点，TOML 日期转 ISO；2MB / 50,000 节点护栏。
+
+- **新特性：YAML / TOML 结构树（v0.61）**——本地 .yaml / .yml / .toml 从纯文本升级为只读结构树：对象 / 数组逐级展开，键 / 字符串 / 数字 / 布尔 / null 分色，容器右侧显示子项数；默认展开深度 ≤ 2 且子项 ≤ 40，支持展开全部 / 折叠全部。
+- **搜索与复制**——与 JSON 共用搜索：不区分大小写匹配键与叶子值，默认「过滤」模式只显示命中 + 完整祖先链，可切「全树高亮」；n/m 计数、上/下与 Enter/Shift+Enter 跳转；状态栏显示选中 JSONPath，复制路径 / key / 值 / 子树。
+- **格式细节**——YAML 支持多文档（根节点变为数组）与锚点 / `<<` merge；TOML 支持 TOML 1.0 表 / 数组表，日期统一显示为 ISO 字符串。解析失败不影响预览栏：回退原文并提示可选的行列号。
+- **原文与高亮**——「树形 / 原文」切换；YAML / TOML 原文通过 highlight.js 渐进语法高亮（加载失败回退纯文本），>256KB 截断提示；复制动作改为「复制原文」。
+- **前端接入**——previewKindOf 新增 yaml / toml（置于 isTextLike 之前），browseKindOf 归入文本浏览；PreviewBody 2MB 守卫；居中大窗与浏览模式沿用 JSON 的 4:3 / 宽文本白卡布局。
+- **依赖**——新增 `yaml`（多文档 / 锚点 / 错误位置）与 `smol-toml`（TOML 1.0）纯 JS 解析器，均按需进入主包。
+- **测试**——新增 config-tree 12 项（YAML 对象/多文档/锚点/BOM/错误行/重复 key；TOML 表/数组表/日期/错误行；建树与循环引用）、StructuredView 10 项（YAML 折叠/搜索/多文档/原文复制/解析失败；TOML 表/搜索/日期/错误行）、PreviewBody 与 previewKindOf 路由，e2e P14（YAML/TOML 折叠、过滤、原文）；vitest 1115 绿，tsc + vite build 通过。
+
 ## v0.60.0 (2026-12-08)
 
 > 新特性：Windows 默认文件管理器与 Win+E 接管（HKCU，免管理员）——文件夹/驱动器 open 动词指向 R-Dir、DisabledHotkeys 释放 Win+E 并由全局热键接管、登录自启驻留托盘；所有原始注册表值先备份，设置页一键还原，卸载时自动恢复。
