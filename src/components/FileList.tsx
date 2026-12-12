@@ -1299,7 +1299,7 @@ export function FileList({
         })()}
         {sorted.length === 0 && (
           <div className="flex h-24 items-center justify-center text-xs text-muted-foreground">
-            此目录为空
+            {t("此目录为空")}
           </div>
         )}
 

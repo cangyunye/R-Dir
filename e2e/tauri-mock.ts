@@ -158,6 +158,8 @@ export async function installTauriMock(page: Page): Promise<void> {
         { name: "app.exe", size: 4096 },
         { name: "notes.txt", size: 32 },
       ],
+      // v0.64 多语言断言夹具：空目录（详情列表「此目录为空」提示）
+      "/mock/empty": [],
       "sftp://u@127.0.0.1:22/remote": [
         { name: "deploy.sh", size: 512 },
         { name: "logs", dir: true },

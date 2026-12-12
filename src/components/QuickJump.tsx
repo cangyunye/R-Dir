@@ -145,7 +145,7 @@ export function QuickJump({
         <div ref={listRef} className="max-h-[min(60vh,392px)] overflow-y-auto py-1">
           {rows.length === 0 ? (
             <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-              无匹配项
+              {t("无匹配项")}
             </div>
           ) : (
             rows.map((row, i) => {

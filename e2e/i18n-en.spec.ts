@@ -253,4 +253,35 @@ test.describe("i18n 英文冒烟", () => {
       await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
   });
+
+  // 这几条依赖主仓把 @rdir/l10n bump 到含 v0.64 批次的 tag；bump 之前会显示中文原文而失败——
+  // 这正是它该拦的：新文案写了 t() 却没把语言包带出来。
+  test("硬编码中文补译（v0.64）：表格状态栏行列数、空目录提示、快速跳转无匹配为英文", async ({ page }) => {
+    // 表格状态栏：原为 JSX 里写死的「…行 × …列」
+    await page.getByTestId("preview-app-toggle").click();
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill("/mock/sheets");
+    await addr.press("Enter");
+    await page.locator('[data-path="/mock/sheets/销售数据.xlsx"]').click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    await expect(page.getByTestId("sheet-dims")).toHaveText("3/3 rows × 4 cols");
+
+    // 详情列表空目录：此处曾漏包 t()（同一文案在树形列表 / 图标视图早已翻译）
+    await page.locator("[data-pathbar-edit]").first().click();
+    await addr.fill("/mock/empty");
+    await addr.press("Enter");
+    await expect(page.getByText("This folder is empty")).toBeVisible();
+
+    // 快速跳转搜不到结果：原为 JSX 里写死的「无匹配项」
+    await page.locator("[data-pathbar-edit]").first().click();
+    await addr.fill(HOME);
+    await addr.press("Enter");
+    await page.locator(`[data-path="${HOME}/Notes.txt"]`).click();
+    await page.keyboard.press("z");
+    await page.keyboard.press("z");
+    const qj = page.locator("[data-quickjump]");
+    await expect(qj).toBeVisible();
+    await expect(qj).toContainText("No matches");
+  });
 });

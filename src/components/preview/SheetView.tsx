@@ -1548,7 +1548,11 @@ export function SheetView({
         <span className="flex shrink-0 items-center gap-2">
           {data && (
             <span data-testid="sheet-dims">
-              {data.cells.length}/{data.totalRows} 行 × {data.totalCols} 列
+              {t("{loaded}/{total} 行 × {cols} 列", {
+                loaded: String(data.cells.length),
+                total: String(data.totalRows),
+                cols: String(data.totalCols),
+              })}
             </span>
           )}
           <span>{t("只读预览")}</span>
