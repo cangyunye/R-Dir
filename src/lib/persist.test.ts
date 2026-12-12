@@ -44,6 +44,9 @@ import {
   loadPreviewPrefs,
   savePreviewPrefs,
   SHEET_SEARCH_BUDGET_MAX_MB,
+  loadSheetPalette,
+  saveSheetPalette,
+  SHEET_PALETTE_DEFAULT,
   loadEntryAliases,
   saveEntryAliases,
   entryDisplayName,
@@ -468,6 +471,31 @@ describe("preview prefs（rfm.preview）", () => {
     expect(loadPreviewPrefs().sheetSearchBudgetMb).toBe(SHEET_SEARCH_BUDGET_MAX_MB);
     localStorage.setItem("rfm.preview", JSON.stringify({ sheetSearchBudgetMb: -5 }));
     expect(loadPreviewPrefs().sheetSearchBudgetMb).toBe(0);
+  });
+});
+
+// ---- v0.64 表格预览调色盘适配 ----
+describe("表格预览配色档（rfm.sheet-palette）", () => {
+  it("缺省 classic（从未设置 = 观感与引入前一致）", () => {
+    expect(localStorage.getItem("rfm.sheet-palette")).toBeNull();
+    expect(loadSheetPalette()).toBe("classic");
+    expect(SHEET_PALETTE_DEFAULT).toBe("classic");
+  });
+  it("存 theme 读回 theme", () => {
+    saveSheetPalette("theme");
+    expect(loadSheetPalette()).toBe("theme");
+  });
+  it("只认精确的 \"theme\"：其他值一律回落 classic", () => {
+    for (const bad of ["auto", "THEME", "Theme", "dark", "1", "{}", ""]) {
+      localStorage.setItem("rfm.sheet-palette", bad);
+      expect(loadSheetPalette()).toBe("classic");
+    }
+  });
+  it("存缺省档移除 key（回到与从未设置等价的状态）", () => {
+    saveSheetPalette("theme");
+    saveSheetPalette(SHEET_PALETTE_DEFAULT);
+    expect(localStorage.getItem("rfm.sheet-palette")).toBeNull();
+    expect(loadSheetPalette()).toBe("classic");
   });
 });
 

@@ -80,6 +80,7 @@ import {
   PREVIEW_WIDTH_MIN,
   SHEET_SEARCH_BUDGET_MAX_MB,
   type PreviewDisplayMode,
+  type SheetPalette,
   loadShareAllowParent,
   saveShareAllowParent,
   loadShareDefaultExpires,
@@ -563,6 +564,8 @@ export function SettingsDialog({
   onPreviewDisplayModeChange,
   previewSheetSearchBudgetMb,
   onPreviewSheetSearchBudgetChange,
+  sheetPalette,
+  onSheetPaletteChange,
   plugins,
   onTogglePlugin,
   onImportNfsPlugin,
@@ -634,6 +637,9 @@ export function SettingsDialog({
   /** v0.63 表格全量搜索内存上限（MB，0 = 不限） */
   previewSheetSearchBudgetMb: number;
   onPreviewSheetSearchBudgetChange: (mb: number) => void;
+  /** v0.64 表格预览调色盘适配：classic = 固定调色板（默认）/ theme = 跟随调色盘。可选：单测 / mock 可不传 = 不渲染该块 */
+  sheetPalette?: SheetPalette;
+  onSheetPaletteChange?: (p: SheetPalette) => void;
   /** v0.5 插件清单（设置 → 插件分区） */
   plugins: PluginInfo[] | null;
   onTogglePlugin: (id: string, enabled: boolean) => void;
@@ -1270,6 +1276,41 @@ export function SettingsDialog({
                           {t("{n} 个主题包无法读取", { n: themeErrors?.length ?? 0 })}
                         </div>
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {/* v0.64 表格预览调色盘适配：经典 = 自带固定调色板（默认）；跟随调色盘 = 由主题 token 派生 */}
+                {sheetPalette && onSheetPaletteChange && (
+                  <div className="mb-5">
+                    <div className="overflow-hidden rounded-md border bg-card">
+                      <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+                        <span className="text-foreground">{t("表格预览配色")}</span>
+                        <div className="flex gap-1">
+                          {([
+                            { v: "classic" as SheetPalette, label: "经典" },
+                            { v: "theme" as SheetPalette, label: "跟随调色盘" },
+                          ]).map(({ v, label }) => (
+                            <button
+                              key={v}
+                              data-testid={`sheet-palette-${v}`}
+                              aria-pressed={sheetPalette === v}
+                              onClick={() => onSheetPaletteChange(v)}
+                              className={cn(
+                                "flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors",
+                                sheetPalette === v
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-muted text-muted-foreground hover:bg-accent",
+                              )}
+                            >
+                              {t(label)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="border-t px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+                        {t("经典：表格预览自带浅 / 深固定调色板。跟随调色盘：强调色、选区与表面由当前主题（含主题包）派生，未选主题包时跟随内置配色。")}
+                      </div>
                     </div>
                   </div>
                 )}

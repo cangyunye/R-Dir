@@ -26,6 +26,67 @@ async function openPreview(page: import("@playwright/test").Page) {
   await expect(page.getByTestId("preview-drawer")).toHaveClass(/translate-x-0/);
 }
 
+/**
+ * v0.64 表格调色盘断言工具。custom property 的 computed value 可能仍是 var() / color-mix() / oklch()，
+ * 先经探针元素的 color 取到，再交给 canvas 2D 解析成 sRGB 8 位（fillStyle 自带色域映射），
+ * 得到稳定可比的 "r,g,b,a"。
+ */
+async function srgbOf(page: import("@playwright/test").Page, cssColor: string): Promise<string> {
+  return page.evaluate((c) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d")!;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = c;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return `${r},${g},${b},${a}`;
+  }, cssColor);
+}
+
+/** 探针取色：挂在 base 下读任意 CSS 颜色表达式的 computed color，读完即摘 */
+async function probeCss(
+  page: import("@playwright/test").Page,
+  base: import("@playwright/test").Locator,
+  cssColor: string,
+): Promise<string> {
+  const color = await base.evaluate((node, c) => {
+    const probe = document.createElement("span");
+    probe.style.color = c;
+    node.appendChild(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  }, cssColor);
+  return srgbOf(page, color);
+}
+
+/** base 作用域内 var(--name) 解析后的 sRGB */
+function probeVar(
+  page: import("@playwright/test").Page,
+  base: import("@playwright/test").Locator,
+  name: string,
+): Promise<string> {
+  return probeCss(page, base, `var(${name})`);
+}
+
+/** 适配档浅色侧强调色的派生式（与 index.css ③ 一致）：主色压深 6%，保文字级对比度 */
+const ADAPT_LIGHT_ACCENT = "color-mix(in oklab, var(--primary) 94%, black)";
+
+/** WCAG 对比度；入参为 srgbOf 的输出 */
+function contrast(a: string, b: string): number {
+  const lum = (s: string) => {
+    const [r, g, bl] = s.split(",").slice(0, 3).map(Number);
+    const f = (v: number) => {
+      const u = v / 255;
+      return u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl);
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 test.describe("预览栏（右侧拉门）", () => {
   test("P1 启动一律不自动展开预览；点标题栏按钮一键开启，点文件即预览", async ({ page }) => {
     // 无论上次退出时的状态如何，开屏不出现拉门/把手，按钮未激活
@@ -762,6 +823,181 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     // X 关闭结果窗口（双击跳转不会自动关闭）
     await page.getByTestId("sheet-search-close").click();
     await expect(page.getByTestId("sheet-search-results")).toBeHidden();
+  });
+
+  test("S15 经典档六格回归（v0.64）：缺省配色下应用浅深 × 表格强制三态的表面/强调色逐值不变", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const drawer = page.getByTestId("preview-drawer");
+    const sheetRoot = drawer.getByTestId("preview-sheet");
+    await expect(sheetRoot).toContainText("SO-001");
+    // 缺省 = 经典档：根上无属性（从未设置过 rfm.sheet-palette）
+    await expect(page.locator("html")).not.toHaveAttribute("data-sheet-palette", /.+/);
+    expect(await page.evaluate(() => localStorage.getItem("rfm.sheet-palette"))).toBeNull();
+    const LIGHT = ["255,255,255,255", "15,122,92,255"] as const; // 经典浅：#ffffff / #0f7a5c
+    const DARK = ["17,24,22,255", "52,211,153,255"] as const; // 经典深：#111816 / #34d399
+    const expectPalette = async (p: readonly [string, string]) => {
+      expect(await probeVar(page, sheetRoot, "--sv-surface")).toBe(p[0]);
+      expect(await probeVar(page, sheetRoot, "--sv-accent")).toBe(p[1]);
+    };
+
+    // 浅色应用：auto → 强制深 → 强制浅
+    await expect(sheetRoot).not.toHaveAttribute("data-mode", /.+/);
+    await expectPalette(LIGHT);
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    await expectPalette(DARK);
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "light");
+    await expectPalette(LIGHT);
+
+    // 应用切深色：覆盖重置回 auto → 强制浅 → 强制深
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await expect(sheetRoot).not.toHaveAttribute("data-mode", /.+/);
+    await expectPalette(DARK);
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "light");
+    await expectPalette(LIGHT);
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    await expectPalette(DARK);
+  });
+
+  test("S13 表格跟随调色盘（v0.64）：内置主题浅深两侧由 token 派生、可读性达标、强制相反浅深回落经典", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const drawer = page.getByTestId("preview-drawer");
+    const sheetRoot = drawer.getByTestId("preview-sheet");
+    await expect(sheetRoot).toContainText("SO-001");
+    const html = page.locator("html");
+    const sv = (name: string) => probeVar(page, sheetRoot, name);
+    /** <html> 上的主题 token（内置或主题包内联）解析后的 sRGB */
+    const token = (name: string) => probeVar(page, page.locator("body"), name);
+
+    // 缺省是经典档：强调色为经典绿
+    expect(await sv("--sv-accent")).toBe("15,122,92,255");
+
+    // 设置 → 外观 → 表格预览配色 → 跟随调色盘
+    await page.getByTitle("设置（快捷键录制）").click();
+    await page.getByRole("button", { name: "外观", exact: true }).click();
+    await page.getByTestId("sheet-palette-theme").click();
+    await expect(page.getByTestId("sheet-palette-theme")).toHaveAttribute("aria-pressed", "true");
+    await expect(html).toHaveAttribute("data-sheet-palette", "theme");
+    expect(await page.evaluate(() => localStorage.getItem("rfm.sheet-palette"))).toBe("theme");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("sheet-palette-theme")).toBeHidden();
+
+    /** 表面 / 强调色 / 选区随 <html> 的 token；并校验可读性阈值（内置主题下必须达标） */
+    const assertAdapted = async (accentExpr: string) => {
+      expect(await sv("--sv-surface")).toBe(await token("--card"));
+      expect(await sv("--sv-surface-2")).toBe(await token("--muted"));
+      expect(await sv("--sv-accent")).toBe(await probeCss(page, page.locator("body"), accentExpr));
+      expect(await sv("--sv-sel-bg")).toBe(await token("--selected"));
+      const [surface, text, accent, ink, selBg, ring] = [
+        await sv("--sv-surface"),
+        await sv("--sv-text"),
+        await sv("--sv-accent"),
+        await sv("--sv-accent-ink"),
+        await sv("--sv-sel-bg"),
+        await sv("--sv-sel-ring"),
+      ];
+      expect(await ring).toBe(await accent);
+      expect(contrast(text, surface), "文字 / 表面").toBeGreaterThanOrEqual(7);
+      expect(contrast(accent, surface), "强调色 / 表面").toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, accent), "按钮字 / 按钮底").toBeGreaterThanOrEqual(4.5);
+      expect(contrast(text, selBg), "文字 / 选区底").toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ring, surface), "选区框 / 表面").toBeGreaterThanOrEqual(3);
+      // 选区上的行号是加粗强调字（选中行号列）：不按 AA 要求，但不得低于经典调色板的水平（约 4.4:1）
+      expect(contrast(accent, selBg), "强调字 / 选区底").toBeGreaterThanOrEqual(4.3);
+    };
+
+    // 浅色侧
+    await assertAdapted(ADAPT_LIGHT_ACCENT);
+    // portal 到 body 的菜单同样走适配档。
+    // 点选一项让菜单自行关闭：别按 Esc——Esc 是全局「取消选择」，会清掉文件选中，预览随之退回占位
+    // （既有行为，与配色无关）；菜单打开期间 body 不接指针事件，再点触发钮也关不掉
+    await drawer.getByTestId("sheet-copy-as-menu").click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    const menuBg = await menu.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await srgbOf(page, menuBg)).toBe(await token("--card"));
+    await menu.getByText("CSV", { exact: true }).click();
+    await expect(menu).toBeHidden();
+    await expect(page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`)).toHaveClass(/bg-selected/);
+
+    // 应用切深色 → 深色侧同样派生（主色明度已够，强调色直接取原值）
+    await page.getByRole("button", { name: /切换到深色主题/ }).first().click();
+    await expect(html).toHaveClass(/dark/);
+    await assertAdapted("var(--primary)");
+
+    // 深色应用下强制浅色：调色盘没有浅色侧 → 回落经典浅色；类型色也随表格翻到浅色档
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "light");
+    expect(await sv("--sv-surface")).toBe("255,255,255,255");
+    expect(await sv("--sv-accent")).toBe("15,122,92,255");
+    // 单元格带 transition-colors：切档后颜色有过渡，须轮询到稳定值再比
+    await expect
+      .poll(() =>
+        sheetRoot.getByText("2026-12-01").evaluate((el) => getComputedStyle(el).color),
+      )
+      .toBe("oklch(0.596 0.145 163.225)");
+
+    // 应用回浅色：覆盖重置回 auto，仍是跟随档
+    await page.getByRole("button", { name: /切换到浅色主题/ }).first().click();
+    await expect(sheetRoot).not.toHaveAttribute("data-mode", /.+/);
+    await assertAdapted(ADAPT_LIGHT_ACCENT);
+
+    // 浅色应用下强制深色 → 回落经典深色
+    await drawer.getByTestId("sheet-theme-toggle").click();
+    await expect(sheetRoot).toHaveAttribute("data-mode", "dark");
+    expect(await sv("--sv-surface")).toBe("17,24,22,255");
+    expect(await sv("--sv-accent")).toBe("52,211,153,255");
+  });
+
+  test("S14 表格跟随调色盘：主题包主色进入表格；同一包在经典档下不影响表格", async ({ page }) => {
+    // 预选包与配色档都要在首屏加载前就位：补 init script 后重载（theme-packs.spec 的 mockPacks 同款覆写）
+    const AUTUMN = {
+      id: "autumn-gold",
+      name: "金秋",
+      base: "light",
+      tokens: { "--background": "oklch(0.975 0.018 85)", "--primary": "oklch(0.55 0.14 68)" },
+    };
+    await page.addInitScript((pack) => {
+      localStorage.setItem("rfm.themePack", pack.id);
+      localStorage.setItem("rfm.sheet-palette", "theme");
+      const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: Function } })
+        .__TAURI_INTERNALS__;
+      const orig = internals.invoke.bind(internals);
+      internals.invoke = (cmd: string, args?: Record<string, unknown>) =>
+        cmd === "themes_list" ? Promise.resolve({ packs: [pack], errors: [] }) : orig(cmd, args);
+    }, AUTUMN);
+    await page.reload();
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "autumn-gold");
+    await expect(html).toHaveAttribute("data-sheet-palette", "theme");
+
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    const sheetRoot = page.getByTestId("preview-sheet");
+    await expect(sheetRoot).toContainText("SO-001");
+    // 强调色随包主色（金橙，浅色侧压深 6%）；既不是经典绿，也不是内置蓝
+    const accent = await probeVar(page, sheetRoot, "--sv-accent");
+    expect(accent).toBe(await probeCss(page, page.locator("body"), ADAPT_LIGHT_ACCENT));
+    expect(accent).not.toBe("15,122,92,255");
+
+    // 切回经典：包仍生效（data-theme 不变），表格回经典绿
+    await page.getByTitle("设置（快捷键录制）").click();
+    await page.getByRole("button", { name: "外观", exact: true }).click();
+    await page.getByTestId("sheet-palette-classic").click();
+    await expect(html).not.toHaveAttribute("data-sheet-palette", /.+/);
+    expect(await page.evaluate(() => localStorage.getItem("rfm.sheet-palette"))).toBeNull();
+    await expect(html).toHaveAttribute("data-theme", "autumn-gold");
+    await expect
+      .poll(() => probeVar(page, sheetRoot, "--sv-accent"))
+      .toBe("15,122,92,255");
   });
 
   test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {

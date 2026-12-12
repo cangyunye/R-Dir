@@ -996,6 +996,34 @@ export function savePreviewPrefs(p: PreviewPrefs): void {
     /* ignore */
   }
 }
+
+// ---- v0.64 表格预览调色盘适配：classic = 自带浅深固定调色板（默认）/ theme = 跟随调色盘 ----
+const SHEET_PALETTE_KEY = "rfm.sheet-palette";
+
+/** 表格预览配色：classic = 固定调色板（与调色盘解耦）；theme = 由当前主题 token 派生（含主题包） */
+export type SheetPalette = "classic" | "theme";
+
+/** 缺省档：classic——从未改过设置时表格预览观感与 v0.55 起完全一致 */
+export const SHEET_PALETTE_DEFAULT: SheetPalette = "classic";
+
+/** 只认精确的 "theme"；缺失 / 旧值 / 损坏一律回落 classic */
+export function loadSheetPalette(): SheetPalette {
+  try {
+    return localStorage.getItem(SHEET_PALETTE_KEY) === "theme" ? "theme" : SHEET_PALETTE_DEFAULT;
+  } catch {
+    return SHEET_PALETTE_DEFAULT;
+  }
+}
+
+/** 存缺省档时移除 key（与「从未设置过」等价） */
+export function saveSheetPalette(p: SheetPalette): void {
+  try {
+    if (p === SHEET_PALETTE_DEFAULT) localStorage.removeItem(SHEET_PALETTE_KEY);
+    else localStorage.setItem(SHEET_PALETTE_KEY, p);
+  } catch {
+    /* ignore */
+  }
+}
 // ---- v0.37 远程打开临时目录（SFTP / HTTP 等远程文件「打开」先下载到此再交给外部应用；
 //      空串 = 用后端默认 <系统临时目录>/r-dir-remote，设置 → 远程临时可改） ----
 const REMOTE_TEMP_DIR_KEY = "rfm.remote-temp-dir";

@@ -295,7 +295,10 @@ import { previewKindOf } from "@/lib/preview";
 import {
   loadPreviewPrefs,
   savePreviewPrefs,
+  loadSheetPalette,
+  saveSheetPalette,
   type PreviewPrefs,
+  type SheetPalette,
 } from "@/lib/persist";
 
 /** 虚拟标签目录：tags://<tagId>（地址栏可直接输入） */
@@ -814,6 +817,8 @@ export default function App() {
     () => themePacks?.find((p) => p.id === activeThemeId) ?? null,
     [themePacks, activeThemeId],
   );
+  /** v0.64 表格预览调色盘适配：classic = 固定调色板（默认）/ theme = 跟随调色盘（rfm.sheet-palette） */
+  const [sheetPalette, setSheetPalette] = useState<SheetPalette>(() => loadSheetPalette());
   /**
    * v0.39 主题调色盘会话：非空 = 调色盘已打开，draft 实时压过当前主题；
    * studioExpanded=false 为"收回墙内"（草稿仍生效，只是面板滑出视口）
@@ -2082,6 +2087,12 @@ useEffect(() => {
   useEffect(() => {
     applyThemePack(studioDraft ?? activeThemePack);
   }, [studioDraft, activeThemePack]);
+  /** v0.64 表格预览调色盘适配：根级 data-sheet-palette 交给纯 CSS 决定
+   *  （侧边 / 居中 / 浏览三处 SheetView 与 portal 菜单一并生效，无需逐层透传） */
+  useEffect(() => {
+    if (sheetPalette === "theme") document.documentElement.dataset.sheetPalette = "theme";
+    else document.documentElement.removeAttribute("data-sheet-palette");
+  }, [sheetPalette]);
   /** 设置颜色模式（显式 light/dark 或跟随系统），随改随存；选颜色模式 = 退出主题包 */
   const changeThemeMode = useCallback((m: ThemeMode) => {
     setThemeMode(m);
@@ -2092,6 +2103,11 @@ useEffect(() => {
     } catch {
       /* ignore */
     }
+  }, []);
+  /** 设置表格预览配色档（经典 / 跟随调色盘），随改随存（v0.64） */
+  const changeSheetPalette = useCallback((p: SheetPalette) => {
+    setSheetPalette(p);
+    saveSheetPalette(p);
   }, []);
   /** 设置界面语言（zh/en），随改随存（v0.38） */
   const changeLanguage = useCallback((lang: Language) => {
@@ -7332,6 +7348,8 @@ useEffect(() => {
         onPreviewDisplayModeChange={(m) => updatePreviewPrefs({ displayMode: m })}
         previewSheetSearchBudgetMb={previewPrefs.sheetSearchBudgetMb}
         onPreviewSheetSearchBudgetChange={(mb) => updatePreviewPrefs({ sheetSearchBudgetMb: mb })}
+        sheetPalette={sheetPalette}
+        onSheetPaletteChange={changeSheetPalette}
         plugins={plugins}
         onTogglePlugin={handleTogglePlugin}
         uiFontSize={uiFontSize}

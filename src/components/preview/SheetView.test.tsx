@@ -236,6 +236,31 @@ describe("SheetView 表格预览(v0.55)", () => {
     document.documentElement.classList.remove("dark");
   });
 
+  it("类型色走 --sv-* 变量：随表格实际浅深翻转，不再绑 html.dark（v0.64）", async () => {
+    mockRead.mockResolvedValue({
+      startRow: 0,
+      startCol: 0,
+      totalRows: 3,
+      totalCols: 2,
+      truncated: false,
+      cells: [
+        [S("日期"), S("状态")],
+        [{ t: "d", v: "2026-12-12" }, { t: "err", v: "#REF!" }],
+        [{ t: "dt", v: "2026-12-12T10:00" }, { t: "dur", v: "01:30:00" }],
+      ],
+    });
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    const date = await screen.findByText("2026-12-12");
+    // 旧实现是 text-emerald-600 dark:text-emerald-400：强制浅色时仍按 html.dark 取浅色字
+    expect(date.className).toContain("text-[var(--sv-date)]");
+    expect(date.className).not.toContain("dark:");
+    const err = screen.getByText("#REF!");
+    expect(err.className).toContain("text-[var(--sv-error)]");
+    expect(err.className).toContain("font-semibold");
+    expect(screen.getByText("2026-12-12 10:00").className).toContain("text-[var(--sv-datetime)]");
+    expect(screen.getByText("01:30:00").className).toContain("text-[var(--sv-duration)]");
+  });
+
   it("关掉「首行作表头」:首行回到数据流,复制 CSV 不再带表头行", async () => {
     const writeText = setupClipboard();
     render(<SheetView path="/mock/a.xlsx" className="h-full" />);

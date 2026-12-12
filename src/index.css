@@ -622,10 +622,18 @@ body.rdir-server-dnd-active {
   cursor: grabbing;
 }
 
-/* ===== 表格预览双配色（v0.55，对齐 docs/design/table_view_demo.html）：与调色盘主题解耦 =====
-   浅色默认；html.dark 自动切深色；[data-mode="dark"] 为工具栏手动强制深色，
-   [data-mode="light"] 在深色模式下保持浅色（浏览模式也走这套跟随逻辑，不再强制深色）。 */
-.sheet-view {
+/* ===== 表格预览调色板（v0.55 对齐 docs/design/table_view_demo.html；v0.64 增调色盘适配档） =====
+   生效浅深 = html.dark 与工具栏 [data-mode] 的组合；配色来源由 html[data-sheet-palette] 决定：
+   - 经典（默认，无该属性）：自带浅 / 深两套固定调色板，与调色盘 / 主题包解耦；
+   - 跟随调色盘（data-sheet-palette="theme"）：由 <html> 上的主题 token（主题包或内置）派生。
+   浏览模式也走这套跟随逻辑，不再强制深色。
+   调色盘只有单一 base、没有另一侧配色，所以适配档下把表格强制成与应用相反的浅深时，
+   回落到经典固定调色板。①–④ 选择器互斥：配色档 × 应用浅深 × 强制 共 12 种组合各命中一块。 */
+
+/* ① 经典·浅（根规则兼兜底；任意配色档下显式强制浅色也走它） */
+.sheet-view,
+html:not(.dark):not([data-sheet-palette="theme"]) .sheet-view:not([data-mode="dark"]),
+html.dark .sheet-view[data-mode="light"] {
   --sv-bg: #eef1ef;
   --sv-surface: #ffffff;
   --sv-surface-2: #f7f9f8;
@@ -643,8 +651,10 @@ body.rdir-server-dnd-active {
   color: var(--sv-text);
   background: var(--sv-surface);
 }
-html.dark .sheet-view:not([data-mode="light"]),
-.sheet-view[data-mode="dark"] {
+
+/* ② 经典·深（经典档深色侧；浅色应用下显式强制深色时两种配色档都走它） */
+html:not(.dark) .sheet-view[data-mode="dark"],
+html.dark:not([data-sheet-palette="theme"]) .sheet-view:not([data-mode="light"]) {
   --sv-bg: #0b100e;
   --sv-surface: #111816;
   --sv-surface-2: #151d1a;
@@ -661,7 +671,68 @@ html.dark .sheet-view:not([data-mode="light"]),
   --sv-sel-ring: #34d399;
 }
 
-/* 表格菜单(portal 到 body)内的项悬停/高亮:跟随 demo 调色板,不落主题蓝 */
+/* ③ 适配调色盘·浅：强调色 / 选区框取主色，表面 / 文字 / 网格线取对应主题 token。
+   浅色下 --border 与 --input 同值，较深的分隔线用混色压出来。
+   强调色 = 主色压深 6%：内置主色明度（0.55）高于经典强调色 #0f7a5c，直接取原值时白字按钮
+   实测只有 4.48:1；压深后亮度与经典强调色持平，文字级对比度（≥ 4.5:1）才站得住。 */
+html:not(.dark)[data-sheet-palette="theme"] .sheet-view:not([data-mode="dark"]) {
+  --sv-bg: var(--background);
+  --sv-surface: var(--card);
+  --sv-surface-2: var(--muted);
+  --sv-hover: var(--accent);
+  --sv-text: var(--foreground);
+  --sv-muted: var(--muted-foreground);
+  --sv-faint: color-mix(in oklab, var(--muted-foreground) 62%, var(--card));
+  --sv-line: var(--border);
+  --sv-line-strong: color-mix(in oklab, var(--border) 92%, var(--foreground));
+  --sv-accent: color-mix(in oklab, var(--primary) 94%, black);
+  --sv-accent-strong: color-mix(in oklab, var(--primary) 84%, black);
+  --sv-accent-ink: var(--primary-foreground);
+  --sv-sel-bg: var(--selected);
+  --sv-sel-ring: var(--sv-accent);
+  --scroll-thumb-hover: color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+/* ④ 适配调色盘·深：深色下 --input 略强于 --border，直接作较深分隔线；
+   主色本身明度已够高（内置 0.72，对深色表面实测约 7.7:1），强调色直接取原值 */
+html.dark[data-sheet-palette="theme"] .sheet-view:not([data-mode="light"]) {
+  --sv-bg: var(--background);
+  --sv-surface: var(--card);
+  --sv-surface-2: var(--muted);
+  --sv-hover: var(--accent);
+  --sv-text: var(--foreground);
+  --sv-muted: var(--muted-foreground);
+  --sv-faint: color-mix(in oklab, var(--muted-foreground) 62%, var(--card));
+  --sv-line: var(--border);
+  --sv-line-strong: var(--input);
+  --sv-accent: var(--primary);
+  --sv-accent-strong: color-mix(in oklab, var(--primary) 78%, white);
+  --sv-accent-ink: var(--primary-foreground);
+  --sv-sel-bg: var(--selected);
+  --sv-sel-ring: var(--sv-accent);
+  --scroll-thumb-hover: color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+/* 类型色（日期 / 时间 / 时长 / 错误）：跟表格实际生效的浅深走（含 data-mode 强制），不跟 html.dark
+   ——否则深色应用下把表格强制成浅色时，这几类字是浅色字配白底。
+   两档配色下都是固定语义色，不随调色盘变；字面量与 Tailwind emerald / teal / sky / red 的
+   600（浅）/ 400（深）逐字一致，经典档 auto 下与改动前的 computed color 相同。 */
+html:not(.dark) .sheet-view:not([data-mode="dark"]),
+html.dark .sheet-view[data-mode="light"] {
+  --sv-date: oklch(59.6% 0.145 163.225);
+  --sv-datetime: oklch(60% 0.118 184.704);
+  --sv-duration: oklch(58.8% 0.158 241.966);
+  --sv-error: oklch(57.7% 0.245 27.325);
+}
+html:not(.dark) .sheet-view[data-mode="dark"],
+html.dark .sheet-view:not([data-mode="light"]) {
+  --sv-date: oklch(76.5% 0.177 163.223);
+  --sv-datetime: oklch(77.7% 0.152 181.912);
+  --sv-duration: oklch(74.6% 0.16 232.661);
+  --sv-error: oklch(70.4% 0.191 22.216);
+}
+
+/* 表格菜单(portal 到 body)内的项悬停/高亮:跟随表格调色板,不落主题蓝 */
 .sheet-view [role="menuitem"][data-highlighted],
 .sheet-view [role="menuitem"]:focus {
   background: var(--sv-hover) !important;
@@ -670,7 +741,8 @@ html.dark .sheet-view:not([data-mode="light"]),
 
 /* ===== 表格预览滚动条（v0.55）：透明轨道 + 悬浮胶囊滑块 =====
    13px 占位、4px 透明边框 → 视觉 ~5px 圆角胶囊；默认中性灰，
-   hover/拖动渐变主题强调色；scrollbar-color 兜底 Firefox（继承到子滚动容器）。 */
+   hover/拖动渐变强调色（经典档为调色板绿，适配档跟主色——见上方 ③④ 的 --scroll-thumb-hover）；
+   scrollbar-color 兜底 Firefox（继承到子滚动容器）。 */
 .sheet-view {
   --scroll-thumb: rgba(26, 36, 32, 0.2);
   --scroll-thumb-hover: rgba(15, 122, 92, 0.55);

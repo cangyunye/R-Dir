@@ -3,7 +3,9 @@
  * v0.56 起 csv/tsv/tab 分隔文本复用同一视图（后端自动 UTF-8/GBK 解码与分隔符嗅探）；
  * 仅表格内容(样式/图表不解析)。
  *
- * 配色:自带浅/深两套固定调色板(index.css `.sheet-view` CSS 变量,与调色盘主题解耦)——
+ * 配色:全部走 index.css `.sheet-view` 的 --sv-* CSS 变量,组件不持有颜色——
+ * 经典档(默认)为自带浅/深两套固定调色板(与调色盘解耦);v0.64 起可切「跟随调色盘」
+ * (根级 html[data-sheet-palette="theme"],设置 → 外观),由主题 token 派生。
  * 浅色默认,html.dark 自动切深色;浏览模式(黑壳)内同样跟随应用深浅主题,不强制深色。
  *
  * 数据面:sheet_info 拿表名/隐藏标记(xlsx 零解析;分隔文本顺带探测实际编码),
@@ -185,17 +187,18 @@ function isNumericText(s: string): boolean {
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(s);
 }
 
-/** 类型 → 展示对齐/着色(数字右对齐 tabular-nums,日期族/错误按类型着色) */
+/** 类型 → 展示对齐/着色(数字右对齐 tabular-nums,日期族/错误按类型着色)。
+ *  类型色走 --sv-* 变量:随表格实际生效的浅深翻转(含 data-mode 强制),不跟 html.dark。 */
 function cellCls(cell: SheetCell | undefined, plainNumeric = false): string {
   if (!cell) return "";
   switch (cell.t) {
     case "i": case "f": return "text-right tabular-nums";
     case "s": return plainNumeric && isNumericText(cell.v) ? "text-right tabular-nums" : "";
-    case "d": return "text-emerald-600 dark:text-emerald-400";
-    case "dt": case "tm": return "text-teal-600 dark:text-teal-400";
-    case "dur": return "text-sky-600 dark:text-sky-400";
+    case "d": return "text-[var(--sv-date)]";
+    case "dt": case "tm": return "text-[var(--sv-datetime)]";
+    case "dur": return "text-[var(--sv-duration)]";
     case "b": return "opacity-80";
-    case "err": return "text-red-600 dark:text-red-400 font-semibold";
+    case "err": return "text-[var(--sv-error)] font-semibold";
     default: return "";
   }
 }

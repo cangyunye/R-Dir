@@ -97,6 +97,29 @@ describe("SettingsDialog 外观：颜色模式三态", () => {
   });
 });
 
+describe("SettingsDialog 外观：表格预览配色（v0.64）", () => {
+  it("经典/跟随调色盘两段钮，当前档位高亮（aria-pressed）", () => {
+    setup({ sheetPalette: "theme", onSheetPaletteChange: () => {} });
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    expect(screen.getByTestId("sheet-palette-classic")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("sheet-palette-theme")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("点「跟随调色盘」→ onSheetPaletteChange(\"theme\")", () => {
+    const onSheetPaletteChange = vi.fn();
+    setup({ sheetPalette: "classic", onSheetPaletteChange });
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    fireEvent.click(screen.getByTestId("sheet-palette-theme"));
+    expect(onSheetPaletteChange).toHaveBeenCalledWith("theme");
+  });
+
+  it("不传 props（既有单测 / mock 的默认夹具）时不渲染该块", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "外观" }));
+    expect(screen.queryByTestId("sheet-palette-theme")).toBeNull();
+  });
+});
+
 describe("SettingsDialog 常用工具：启动参数（v0.31.1）", () => {
   const gitBash = {
     id: "qt:gb",
