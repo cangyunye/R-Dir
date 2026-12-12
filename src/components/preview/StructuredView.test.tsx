@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 import { TomlView, YamlView } from "./StructuredView";
 import { readTextFile } from "@/lib/api";
+import { pushModalLayer, resetModalLayers } from "@/lib/modal-stack";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -181,5 +182,63 @@ describe("TOML 树形预览（v0.61）", () => {
     await waitFor(() => expect(screen.getByText(/TOML 解析失败/)).toBeTruthy());
     expect(screen.getByText(/第 2 行/)).toBeTruthy();
     expect(document.querySelector('[data-source-lang="toml"]')).toBeTruthy();
+  });
+});
+
+// ---- v0.63 全屏模式：工具条按钮 / mod+Enter / Esc 退出 ----
+describe("结构化预览全屏（v0.63）", () => {
+  it("工具条全屏按钮与 Ctrl+Enter 回调；Esc 请求退出；未传回调时无按钮", async () => {
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    const onToggle = vi.fn();
+    const { rerender, unmount } = render(
+      <YamlView entry={entry("yaml")} onToggleFullscreen={onToggle} />,
+    );
+    await waitFor(() => expect(screen.getByTestId("preview-yaml")).toBeTruthy());
+    const toggle = screen.getByRole("button", { name: /全屏/ });
+    expect(toggle.textContent).toContain("全屏");
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    // section 上的 mod+Enter（事件从树/搜索框冒泡）
+    fireEvent.keyDown(screen.getByTestId("preview-yaml"), { key: "Enter", ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    // 全屏态 Esc → 退出（document 冒泡；搜索框 Esc 已 defaultPrevented 则让位）
+    rerender(<YamlView entry={entry("yaml")} fullscreen onToggleFullscreen={onToggle} />);
+    expect(screen.getByRole("button", { name: /退出全屏/ })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onToggle).toHaveBeenCalledTimes(3);
+    unmount();
+    // 未传回调 → 不出全屏按钮
+    mockRead.mockResolvedValueOnce(content(TOML_SAMPLE));
+    render(<TomlView entry={entry("toml")} />);
+    await waitFor(() => expect(screen.getByTestId("preview-toml")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /全屏/ })).toBeNull();
+  });
+});
+
+// ---- v0.63 全屏快捷键全局生效（焦点不在面板内） ----
+describe("结构化预览全屏快捷键（v0.63）", () => {
+  it("面板外 mod+Enter 也可切换；其他输入框与已打开弹层让位", async () => {
+    mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
+    const onToggle = vi.fn();
+    render(<YamlView entry={entry("yaml")} onToggleFullscreen={onToggle} />);
+    await waitFor(() => expect(screen.getByTestId("preview-yaml").textContent).toContain("server"));
+
+    // 焦点在 body（浏览列表/网格）→ 仍可切换
+    fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    // 其他输入框（地址栏/重命名）里的 mod+Enter 不抢键
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    input.remove();
+    // 弹层打开（对话框/搜索面板）时让位
+    pushModalLayer("test-modal", 50);
+    fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    resetModalLayers();
+    // 关闭弹层后恢复
+    fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledTimes(2);
   });
 });

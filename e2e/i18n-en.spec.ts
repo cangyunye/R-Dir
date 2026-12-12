@@ -26,6 +26,11 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.getByText("Color mode", { exact: true })).toBeVisible();
     // 语言下拉当前选中 English
     await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue("en");
+    // v0.63 表格搜索设置（新串已进语言包）
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.getByText("Spreadsheet search", { exact: true })).toBeVisible();
+    await expect(page.getByText("Full-search memory limit")).toBeVisible();
+    await expect(page.getByText("0 = unlimited", { exact: true })).toBeVisible();
   });
 
   test("应用菜单：条目为英文", async ({ page }) => {
@@ -162,6 +167,8 @@ test.describe("i18n 英文冒烟", () => {
     await expect(json.getByRole("button", { name: "Tree", exact: true })).toBeVisible();
     await expect(json.getByRole("button", { name: "Raw", exact: true })).toBeVisible();
     await expect(json.getByRole("button", { name: "Filter", exact: true })).toBeVisible();
+    // v0.63 全屏按钮已本地化
+    await expect(json.getByRole("button", { name: /^Fullscreen/ })).toBeVisible();
     await expect(json.getByRole("button", { name: "Highlight all" })).toBeVisible();
     await expect(json.getByPlaceholder("Search keys, values…")).toBeVisible();
     await expect(json).toContainText("items total");
@@ -212,6 +219,7 @@ test.describe("i18n 英文冒烟", () => {
     // {format} 结构树 / {format} 预览 / 复制原文
     await expect(page.getByRole("tree", { name: "YAML structure tree" })).toBeVisible();
     await expect(yaml.getByRole("button", { name: "Copy raw" })).toBeVisible();
+    await expect(yaml.getByRole("button", { name: /^Fullscreen/ })).toBeVisible();
     await yaml.getByText("server", { exact: true }).click({ button: "right" });
     await expect(page.getByRole("menuitem", { name: "Copy subtree as JSON" })).toBeVisible();
     await page.keyboard.press("Escape");
@@ -222,6 +230,18 @@ test.describe("i18n 英文冒烟", () => {
     await addr.press("Enter");
     await page.locator('[data-path="/mock/sheets/销售数据.xlsx"]').click();
     await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+    // v0.63 搜索范围 / 结果窗口本地化
+    await expect(page.getByTestId("sheet-search-scope")).toContainText("Current");
+    await expect(page.getByTestId("sheet-search-scope")).toContainText("Workbook");
+    await page.getByTestId("sheet-search").fill("SO-002");
+    const results = page.getByTestId("sheet-search-results");
+    await expect(results).toBeVisible();
+    await expect(results).toContainText("Sheet");
+    await expect(results).toContainText("Cell");
+    await expect(results).toContainText("Content");
+    await expect(page.getByTestId("sheet-search-close")).toHaveAttribute("aria-label", "Close");
+    await page.getByTestId("sheet-search").fill("");
+    await expect(results).toBeHidden();
     await expect(page.locator('[data-sheet-col-resize="0"]')).toHaveAttribute(
       "title",
       "Drag to resize the column (double-click to fit content)",

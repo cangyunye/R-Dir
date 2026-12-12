@@ -32,6 +32,8 @@ import {
   setQuickToolArgs as apiSetQuickToolArgs,
   openQuickTool as apiOpenQuickTool,
   detectEditors as apiDetectEditors,
+  isAppElevated as apiIsAppElevated,
+  openAsAdmin as apiOpenAsAdmin,
   type OpenerItem,
   type PluginInfo,
   type ShellItem,
@@ -289,6 +291,7 @@ import { navDebugPush, navDebugEnabled } from "@/lib/nav-debug";
 import { ThemeStudioDrawer, type ThemeStudioSession } from "@/components/ThemeStudioDrawer";
 import { BrowseMode } from "@/components/BrowseMode";
 import { useSniffPreviewList } from "@/hooks/useSniffPreviewList";
+import { previewKindOf } from "@/lib/preview";
 import {
   loadPreviewPrefs,
   savePreviewPrefs,
@@ -1183,6 +1186,23 @@ useEffect(() => {
       disposed = true;
     };
   }, [previewPrefs.enabled, selPreviewPath, selInEntries]);
+  /** v0.63 预览目标（侧边/居中两态共用）；JSON/YAML/TOML 可进入全屏浮层。
+   *  全屏态是会话级、不持久化；预览收起/换类型/切换展示模式/进浏览模式即复位。 */
+  const previewTarget = selInEntries ? previewEntry : treePreviewEntry;
+  const previewTargetKind = previewTarget ? previewKindOf(previewTarget) : null;
+  const structuredPreview =
+    previewTargetKind === "json" || previewTargetKind === "yaml" || previewTargetKind === "toml";
+  const [structuredFullscreen, setStructuredFullscreen] = useState(false);
+  useEffect(() => {
+    if (
+      !previewPrefs.enabled ||
+      !previewPrefs.expanded ||
+      !structuredPreview ||
+      browseOpen
+    ) {
+      setStructuredFullscreen(false);
+    }
+  }, [previewPrefs.enabled, previewPrefs.expanded, structuredPreview, browseOpen, previewPrefs.displayMode]);
   /** 浏览模式清单 = 可预览类型 + 未知类型懒嗅探命中的图片（v0.42，排序与列表同序）。
    *  嗅探仅在预览栏开启或浏览模式打开时进行（IO 约束），结果会话缓存。 */
   const browseList = useSniffPreviewList(
@@ -1354,6 +1374,13 @@ useEffect(() => {
   // v0.29.0 右键「用 VSCode 打开」/「Git 打开」：探测结果（与终端同批首帧空闲后加载）
   const [vscodeOk, setVscodeOk] = useState(false);
   const [gitTools, setGitTools] = useState<GitToolItem[]>([]);
+  // v0.63 右键「以管理员身份运行」：R-Dir 自身是否已提权（仅 Windows 可能为 true）
+  const [elevated, setElevated] = useState(false);
+  useEffect(() => {
+    void apiIsAppElevated()
+      .then(setElevated)
+      .catch(() => setElevated(false));
+  }, []);
   const refreshGitTools = useCallback(() => {
     void apiVscodeDetected()
       .then(setVscodeOk)
@@ -1869,6 +1896,21 @@ useEffect(() => {
         return;
       }
       void apiOpenWith(toolId, path).catch((e) => showError(t("打开失败：{msg}", { msg: String(e) })));
+    },
+    [ensureLocalCopy, showError],
+  );
+  // v0.63 右键「以管理员身份运行」（仅 Windows 且 R-Dir 已提权；后端再次校验）
+  const handleRunAsAdmin = useCallback(
+    (path: string) => {
+      if (isRemoteSchemePath(path)) {
+        ensureLocalCopy(path)
+          .then((local) => apiOpenAsAdmin(local))
+          .catch((e) => showError(t("以管理员身份运行失败：{msg}", { msg: String(e) })));
+        return;
+      }
+      void apiOpenAsAdmin(path).catch((e) =>
+        showError(t("以管理员身份运行失败：{msg}", { msg: String(e) })),
+      );
     },
     [ensureLocalCopy, showError],
   );
@@ -6528,6 +6570,8 @@ useEffect(() => {
     pluginOpener: plugins?.find((p) => p.id === "opener")?.enabled ?? true,
     pluginTerminal: plugins?.find((p) => p.id === "terminal")?.enabled ?? true,
     onOpenWith: handleOpenWith,
+    elevated,
+    onRunAsAdmin: handleRunAsAdmin,
     onOpenTerminal: handleOpenTerminal,
     onOpenVscode: handleOpenVscode,
     onOpenGitTool: handleOpenGitTool,
@@ -6638,6 +6682,7 @@ useEffect(() => {
     vscodeOk,
     gitTools,
     plugins,
+    elevated,
     previewPrefs,
     updatePreviewPrefs,
     undoStack.length,
@@ -6653,6 +6698,7 @@ useEffect(() => {
     closePaneById,
     newTab,
     handleOpenWith,
+    handleRunAsAdmin,
     handleOpenTerminal,
     handleOpenVscode,
     handleOpenGitTool,
@@ -7058,7 +7104,7 @@ useEffect(() => {
             两态都接收 archiveUi（压缩包查看：zip/tar 系内嵌浏览器，缺省 = 信息卡） */}
         {previewPrefs.displayMode === "center" ? (
           <PreviewCenter
-            entry={selInEntries ? previewEntry : treePreviewEntry}
+            entry={previewTarget}
             enabled={previewPrefs.enabled}
             expanded={previewPrefs.expanded}
             canBrowse={browseList.length > 0}
@@ -7066,12 +7112,14 @@ useEffect(() => {
             onBrowse={() => actionsRef.current.toggleBrowse?.()}
             onOpenExternal={openFileExternal}
             onSwitchSide={() => updatePreviewPrefs({ displayMode: "side", expanded: true })}
-            archiveUi={makeArchiveUi(selInEntries ? previewEntry : treePreviewEntry)}
+            archiveUi={makeArchiveUi(previewTarget)}
             onToast={(text) => flashClipboardTip(text, 1800, "copy")}
+            structuredFullscreen={structuredFullscreen && structuredPreview}
+            onToggleStructuredFullscreen={() => setStructuredFullscreen((v) => !v)}
           />
         ) : (
           <PreviewDrawer
-            entry={selInEntries ? previewEntry : treePreviewEntry}
+            entry={previewTarget}
             enabled={previewPrefs.enabled}
             expanded={previewPrefs.expanded}
             width={previewPrefs.width}
@@ -7081,13 +7129,15 @@ useEffect(() => {
             onWidthChange={(w) => updatePreviewPrefs({ width: w })}
             onBrowse={() => actionsRef.current.toggleBrowse?.()}
             onOpenExternal={openFileExternal}
-            archiveUi={makeArchiveUi(selInEntries ? previewEntry : treePreviewEntry)}
+            archiveUi={makeArchiveUi(previewTarget)}
             onSwitchCenter={
               previewEntry
                 ? () => updatePreviewPrefs({ displayMode: "center", expanded: true })
                 : undefined
             }
             onToast={(text) => flashClipboardTip(text, 1800, "copy")}
+            structuredFullscreen={structuredFullscreen && structuredPreview}
+            onToggleStructuredFullscreen={() => setStructuredFullscreen((v) => !v)}
           />
         )}
 
@@ -7280,6 +7330,8 @@ useEffect(() => {
         onPreviewWidthChange={(n) => updatePreviewPrefs({ width: n })}
         previewDisplayMode={previewPrefs.displayMode}
         onPreviewDisplayModeChange={(m) => updatePreviewPrefs({ displayMode: m })}
+        previewSheetSearchBudgetMb={previewPrefs.sheetSearchBudgetMb}
+        onPreviewSheetSearchBudgetChange={(mb) => updatePreviewPrefs({ sheetSearchBudgetMb: mb })}
         plugins={plugins}
         onTogglePlugin={handleTogglePlugin}
         uiFontSize={uiFontSize}

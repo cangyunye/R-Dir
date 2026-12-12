@@ -35,6 +35,8 @@ function setup(over: Partial<Parameters<typeof SettingsDialog>[0]> = {}) {
       onPreviewWidthChange={() => {}}
       previewDisplayMode="side"
       onPreviewDisplayModeChange={() => {}}
+      previewSheetSearchBudgetMb={50}
+      onPreviewSheetSearchBudgetChange={() => {}}
       plugins={[]}
       onTogglePlugin={() => {}}
       uiFontSize={15}
@@ -265,5 +267,18 @@ describe("SettingsDialog 预览展示位置（v0.54）", () => {
   it("侧边模式时宽度滑杆行可调（不置灰）", () => {
     setupPreview({ previewDisplayMode: "side" });
     expect(screen.getByText("预览栏默认宽度").closest("div")!).not.toHaveClass("pointer-events-none");
+  });
+
+  it("v0.63 表格搜索内存上限：输入回传数值并收敛到 0–4096", () => {
+    const onPreviewSheetSearchBudgetChange = vi.fn();
+    setupPreview({ previewSheetSearchBudgetMb: 50, onPreviewSheetSearchBudgetChange });
+    const input = screen.getByTestId("sheet-search-budget") as HTMLInputElement;
+    expect(input.value).toBe("50");
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(onPreviewSheetSearchBudgetChange).toHaveBeenCalledWith(0);
+    fireEvent.change(input, { target: { value: "99999" } });
+    expect(onPreviewSheetSearchBudgetChange).toHaveBeenCalledWith(4096);
+    fireEvent.change(input, { target: { value: "-5" } });
+    expect(onPreviewSheetSearchBudgetChange).toHaveBeenCalledWith(0);
   });
 });

@@ -131,6 +131,8 @@ export function FileList({
   onGitAction,
   quickTools,
   onOpenWith,
+  elevated,
+  onRunAsAdmin,
   onOpenTerminal,
   onOpenVscode,
   onOpenGitTool,
@@ -238,6 +240,9 @@ export function FileList({
   /** v0.29.0 常用工具条（菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
+  /** v0.63 右键「以管理员身份运行」：R-Dir 已提权时显示 */
+  elevated: boolean;
+  onRunAsAdmin: (path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
   onOpenVscode: (path: string) => void;
   onOpenGitTool: (toolId: string, path: string) => void;
@@ -1130,7 +1135,9 @@ export function FileList({
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") {
+                    // mod/alt+Enter 留给应用级快捷键（v0.63 结构化预览全屏），
+                    // 仅裸 Enter 走行内打开
+                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                       // 行内已打开目标条目；放行会冒泡到全局 keymap「open」再开一次
                       // （本地文件被外部程序打开两次 / SFTP 文件双重下载）
                       e.stopPropagation();
@@ -1252,6 +1259,8 @@ export function FileList({
                 onToggleGroup={toggleMenuGroup}
                 onOpen={onOpen}
                 onOpenWith={onOpenWith}
+                elevated={elevated}
+                onRunAsAdmin={onRunAsAdmin}
                 onAddCustomOpener={onAddCustomOpener}
                 onOpenTerminal={onOpenTerminal}
                 onShareDir={onShareDir}

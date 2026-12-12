@@ -171,6 +171,8 @@ export function IconGrid({
   onGitAction,
   quickTools,
   onOpenWith,
+  elevated,
+  onRunAsAdmin,
   onOpenTerminal,
   onOpenVscode,
   onOpenGitTool,
@@ -277,6 +279,9 @@ export function IconGrid({
   /** v0.29.0 常用工具条（菜单第一行横排图标） */
   quickTools: QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
+  /** v0.63 右键「以管理员身份运行」：R-Dir 已提权时显示 */
+  elevated: boolean;
+  onRunAsAdmin: (path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
   onOpenVscode: (path: string) => void;
   onOpenGitTool: (toolId: string, path: string) => void;
@@ -745,6 +750,8 @@ export function IconGrid({
         moveFocus(0, 1);
         break;
       case "Enter": {
+        // mod/alt+Enter 留给应用级快捷键（v0.63 结构化预览全屏）
+        if (e.ctrlKey || e.metaKey || e.altKey) break;
         const p = sorted.find((x) => x.path === primary);
         if (p) {
           e.preventDefault();
@@ -974,7 +981,9 @@ export function IconGrid({
                             }
                           }}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") onOpen(entry);
+                            if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                              onOpen(entry);
+                            }
                           }}
                           className={cn(
                             "group absolute flex cursor-default flex-col items-center gap-1 rounded-lg p-2",
@@ -1112,6 +1121,8 @@ export function IconGrid({
                         onToggleGroup={toggleMenuGroup}
                         onOpen={onOpen}
                         onOpenWith={onOpenWith}
+                        elevated={elevated}
+                        onRunAsAdmin={onRunAsAdmin}
                         onAddCustomOpener={onAddCustomOpener}
                         onOpenTerminal={onOpenTerminal}
                         onShareDir={onShareDir}

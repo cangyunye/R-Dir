@@ -78,6 +78,7 @@ import { isTopModalLayer } from "@/lib/modal-stack";
 import {
   PREVIEW_WIDTH_MAX,
   PREVIEW_WIDTH_MIN,
+  SHEET_SEARCH_BUDGET_MAX_MB,
   type PreviewDisplayMode,
   loadShareAllowParent,
   saveShareAllowParent,
@@ -111,6 +112,7 @@ const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode }[] = [
 /** v0.46 右键菜单可配置组（与 persist.DEFAULT_MENU_CONFIG 的 id 对应；label 走 t()） */
 const CONTEXT_MENU_ITEMS: { id: string; label: string }[] = [
   { id: "vscode", label: "用 Visual Studio Code 打开" },
+  { id: "runAsAdmin", label: "以管理员身份运行" },
   { id: "openWith", label: "打开方式" },
   { id: "terminal", label: "在此处打开终端" },
   { id: "git", label: "Git 打开" },
@@ -559,6 +561,8 @@ export function SettingsDialog({
   onPreviewWidthChange,
   previewDisplayMode,
   onPreviewDisplayModeChange,
+  previewSheetSearchBudgetMb,
+  onPreviewSheetSearchBudgetChange,
   plugins,
   onTogglePlugin,
   onImportNfsPlugin,
@@ -627,6 +631,9 @@ export function SettingsDialog({
   /** v0.54 展示模式：side = 右侧拉门；center = 居中大窗（A4 比例，图片自适应） */
   previewDisplayMode: PreviewDisplayMode;
   onPreviewDisplayModeChange: (m: PreviewDisplayMode) => void;
+  /** v0.63 表格全量搜索内存上限（MB，0 = 不限） */
+  previewSheetSearchBudgetMb: number;
+  onPreviewSheetSearchBudgetChange: (mb: number) => void;
   /** v0.5 插件清单（设置 → 插件分区） */
   plugins: PluginInfo[] | null;
   onTogglePlugin: (id: string, enabled: boolean) => void;
@@ -1426,6 +1433,39 @@ export function SettingsDialog({
                   </div>
                   <p className="mt-1.5 text-[11px] text-muted-foreground">
                     {t("开启后按「展示位置」呈现：侧边栏 = 右侧滑出悬浮拉门（不挤压布局）；居中大窗 = 内容区中央大窗（A4 竖版比例、不超出上下屏幕，图片按比例自适应宽高）。均全应用共用、跟随焦点窗格的选中项，点文件不会直接预览；图片/文本/PDF/Office 可预览，其余类型显示信息卡。")}
+                  </p>
+                </div>
+
+                {/* v0.63 表格全量搜索内存上限 */}
+                <div className="mt-5">
+                  <div className="sec-t mb-1.5 text-[11px] font-medium text-muted-foreground">{t("表格搜索")}</div>
+                  <div className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2.5 text-xs">
+                    <span className="min-w-0">
+                      {t("全量搜索内存上限")}
+                      <span className="ml-1 text-[10px] text-muted-foreground">{t("0 = 不限制")}</span>
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={SHEET_SEARCH_BUDGET_MAX_MB}
+                        step={10}
+                        value={previewSheetSearchBudgetMb}
+                        data-testid="sheet-search-budget"
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          if (!Number.isFinite(n)) return;
+                          onPreviewSheetSearchBudgetChange(
+                            Math.min(SHEET_SEARCH_BUDGET_MAX_MB, Math.max(0, Math.round(n))),
+                          );
+                        }}
+                        className="w-20 rounded bg-muted px-1.5 py-0.5 text-center font-mono text-[11px] tabular-nums outline-none focus:ring-1 focus:ring-ring"
+                      />
+                      <span className="text-[11px] text-muted-foreground">MB</span>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">
+                    {t("表格预览搜索「当前 / 全表」时，后端会先估算整表解析占用；超过上限不解析，提示改用 Excel 等软件打开，也可在提示里选择「仍然搜索」。设为 0 表示不限制。")}
                   </p>
                 </div>
 

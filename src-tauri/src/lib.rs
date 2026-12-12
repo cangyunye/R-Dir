@@ -38,6 +38,7 @@ mod sftp;
 mod smb;
 
 mod http_autoindex;
+mod elevate;
 mod opener;
 pub mod paths;
 mod plugins;
@@ -214,6 +215,20 @@ fn shell_integration_register(label: String) -> Result<(), String> {
 #[tauri::command]
 fn shell_integration_unregister() -> Result<(), String> {
     shellint::unregister()
+}
+
+// ==================== v0.63 右键「以管理员身份运行」 ====================
+
+/// 当前进程是否以管理员身份运行（仅 Windows 可能为 true）
+#[tauri::command]
+fn app_is_elevated() -> bool {
+    elevate::is_elevated()
+}
+
+/// 以管理员身份启动本地可执行文件（exe/bat/cmd/com/msi；需 R-Dir 自身已提权）
+#[tauri::command]
+fn open_as_admin(path: String) -> Result<(), String> {
+    elevate::open_as_admin(path)
 }
 
 // ==================== v0.60 默认文件管理器 / Win+E 接管 ====================
@@ -3870,6 +3885,7 @@ pub fn run() {
         preview::probe_local_file,
         sheet_preview::sheet_info,
         sheet_preview::sheet_read,
+        sheet_preview::sheet_search,
         xml_preview::xml_outline,
         native_icon::native_icon_get,
         scan_conflicts,
@@ -3999,6 +4015,9 @@ pub fn run() {
         opener::open_terminal,
         // 双击/回车打开本地文件（可执行文件以父目录为 cwd）
         opener::open_local_file,
+        // v0.63 右键「以管理员身份运行」（仅 Windows 且 R-Dir 已提权）
+        app_is_elevated,
+        open_as_admin,
         // v0.29.0 右键 VSCode / Git 打开
         opener::vscode_detected,
         opener::open_vscode,

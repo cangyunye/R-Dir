@@ -103,6 +103,8 @@ export function FileTreeList({
   onGitAction,
   quickTools,
   onOpenWith,
+  elevated,
+  onRunAsAdmin,
   onOpenTerminal,
   onOpenVscode,
   onOpenGitTool,
@@ -200,6 +202,9 @@ export function FileTreeList({
   onGitAction: (a: GitAction) => void;
   quickTools: import("@/lib/openerApi").QuickToolItem[];
   onOpenWith: (toolId: string, path: string) => void;
+  /** v0.63 右键「以管理员身份运行」：R-Dir 已提权时显示 */
+  elevated: boolean;
+  onRunAsAdmin: (path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
   onOpenVscode: (path: string) => void;
   onOpenGitTool: (toolId: string, path: string) => void;
@@ -895,7 +900,8 @@ export function FileTreeList({
                               }
                             }}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                              // mod/alt+Enter 留给应用级快捷键（v0.63 结构化预览全屏）
+                              if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                                 e.stopPropagation();
                                 onOpen(entry);
                               }
@@ -1014,6 +1020,8 @@ export function FileTreeList({
                           onToggleGroup={toggleMenuGroup}
                           onOpen={onOpen}
                           onOpenWith={onOpenWith}
+                          elevated={elevated}
+                          onRunAsAdmin={onRunAsAdmin}
                           onAddCustomOpener={onAddCustomOpener}
                           onOpenTerminal={onOpenTerminal}
                           onShareDir={onShareDir}

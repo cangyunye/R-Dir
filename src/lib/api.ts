@@ -981,6 +981,25 @@ export const sheetRead = (
     maxCols,
   });
 
+/** v0.63 全量搜索：scope=current 搜指定工作表 / all 搜全部工作表（含隐藏表）。
+ *  budgetBytes=0 表示不限；超限时返回 budgetExceeded 且不解析。 */
+export const sheetSearch = (
+  path: string,
+  sheet: string | null,
+  scope: import("./types").SheetSearchScope,
+  query: string,
+  maxHits: number,
+  budgetBytes: number,
+) =>
+  invoke<import("./types").SheetSearchResult | null>("sheet_search", {
+    path,
+    sheet,
+    scope,
+    query,
+    maxHits,
+    budgetBytes,
+  });
+
 // ---- v0.57 XML 树形预览（xml_preview::xml_outline；仅本地，非本地返回 null） ----
 
 export const xmlOutline = (path: string) =>

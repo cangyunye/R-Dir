@@ -437,6 +437,7 @@ const MENU_CONFIG_KEY = "rfm.menu-config";
 /** 可配置的右键菜单组：id → 是否显示。未配置的 id 一律视为显示（向后兼容）。 */
 export const DEFAULT_MENU_CONFIG: Record<string, boolean> = {
   vscode: true, // 用 Visual Studio Code 打开
+  runAsAdmin: true, // v0.63 以管理员身份运行（仅已提权时显示）
   openWith: true, // 打开方式
   terminal: true, // 在此处打开终端
   git: true, // Git 打开
@@ -953,26 +954,39 @@ export interface PreviewPrefs {
   width: number;
   /** 展示模式（v0.54） */
   displayMode: PreviewDisplayMode;
+  /** v0.63 表格全量搜索内存上限（MB，0 = 不限）；超限时提示改用 Excel 打开 */
+  sheetSearchBudgetMb: number;
 }
 
 export const PREVIEW_WIDTH_MIN = 280;
 export const PREVIEW_WIDTH_MAX = 720;
 export const PREVIEW_WIDTH_DEFAULT = 360;
+/** v0.63 表格搜索内存上限默认 50MB（用户可用设置解除，0 = 不限） */
+export const SHEET_SEARCH_BUDGET_DEFAULT_MB = 50;
+export const SHEET_SEARCH_BUDGET_MAX_MB = 4096;
 
 export function loadPreviewPrefs(): PreviewPrefs {
   // v0.41：启动一律不自动展开预览（忽略上次退出时的开关状态），开屏点文件就是普通选择；
   // 要预览经标题栏按钮/空格一键开启。只有宽度与展示模式跟随上次偏好。
   let width = PREVIEW_WIDTH_DEFAULT;
   let displayMode: PreviewDisplayMode = "side";
+  let sheetSearchBudgetMb = SHEET_SEARCH_BUDGET_DEFAULT_MB;
   try {
     const o = JSON.parse(localStorage.getItem(PREVIEW_KEY) ?? "null") as Partial<PreviewPrefs> | null;
     const w = Number(o?.width);
     if (Number.isFinite(w)) width = Math.min(PREVIEW_WIDTH_MAX, Math.max(PREVIEW_WIDTH_MIN, w));
     if (o?.displayMode === "center") displayMode = "center";
+    const b = Number(o?.sheetSearchBudgetMb);
+    if (Number.isFinite(b)) {
+      sheetSearchBudgetMb = Math.min(
+        SHEET_SEARCH_BUDGET_MAX_MB,
+        Math.max(0, Math.round(b)),
+      );
+    }
   } catch {
     /* 损坏数据回落默认宽度 */
   }
-  return { enabled: false, expanded: true, width, displayMode };
+  return { enabled: false, expanded: true, width, displayMode, sheetSearchBudgetMb };
 }
 
 export function savePreviewPrefs(p: PreviewPrefs): void {

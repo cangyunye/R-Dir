@@ -150,6 +150,13 @@ export async function installTauriMock(page: Page): Promise<void> {
         { name: "汇总.xlsx", size: 10240 },
         { name: "文档.docx", size: 30720 },
         { name: "员工.csv", size: 1024 },
+        // v0.63 全量搜索预算超限态（mock sheet_search 对带预算请求直接返回超限）
+        { name: "大表.xlsx", size: 20 * 1024 * 1024 },
+      ],
+      // v0.63 提权右键夹具（独立顶层目录）
+      "/mock/tools": [
+        { name: "app.exe", size: 4096 },
+        { name: "notes.txt", size: 32 },
       ],
       "sftp://u@127.0.0.1:22/remote": [
         { name: "deploy.sh", size: 512 },
@@ -378,6 +385,72 @@ export async function installTauriMock(page: Page): Promise<void> {
           truncated: false,
         };
       },
+      // v0.63 全量搜索桩：null 路径/未知 → 空结果；「大表.xlsx」带预算 → 预算超限态
+      sheet_search: (a) => {
+        const p = String(a.path ?? "");
+        const q = String(a.query ?? "").toLowerCase();
+        const scope = String(a.scope ?? "current");
+        const sheet = a.sheet ? String(a.sheet) : null;
+        const budget = Number(a.budgetBytes ?? 0);
+        const maxHits = Number(a.maxHits ?? 500);
+        const empty = (extra = {}) => ({
+          hits: [],
+          totalHits: 0,
+          truncated: false,
+          budgetExceeded: false,
+          estimatedBytes: 0,
+          columnTruncated: false,
+          ...extra,
+        });
+        if (!q) return empty();
+        if (p.endsWith("大表.xlsx") && budget > 0) {
+          return empty({ budgetExceeded: true, estimatedBytes: 200 * 1024 * 1024 });
+        }
+        if (!p.endsWith(".csv") && !p.endsWith(".xlsx")) return null;
+        const hits: Array<Record<string, unknown>> = [];
+        const add = (sheetName: string, hidden: boolean, row: number, col: number, value: string) => {
+          if (value.toLowerCase().includes(q)) hits.push({ sheet: sheetName, hidden, row, col, value });
+        };
+        if (p === "/mock/sheets/员工.csv") {
+          add("员工", false, 0, 0, "姓名");
+          add("员工", false, 1, 0, "张三");
+          add("员工", false, 1, 1, "研发");
+          add("员工", false, 2, 0, "李四");
+          add("员工", false, 2, 1, "财务");
+        } else {
+          const current = sheet ?? "Sheet1";
+          if (scope === "all" || current === "Sheet1") {
+            add("Sheet1", false, 0, 0, "订单号");
+            add("Sheet1", false, 0, 1, "金额");
+            add("Sheet1", false, 1, 0, "SO-001");
+            add("Sheet1", false, 1, 1, "1234.5");
+            add("Sheet1", false, 2, 0, "SO-002");
+          }
+          if (scope === "all") {
+            add("汇总", false, 0, 0, "区域");
+            add("汇总", false, 1, 0, "华东");
+            add("汇总", false, 1, 1, "9876.5");
+            add("废稿", true, 0, 0, "作废 SO-001");
+          }
+        }
+        return {
+          hits: hits.slice(0, maxHits),
+          totalHits: hits.length,
+          truncated: hits.length > maxHits,
+          budgetExceeded: false,
+          estimatedBytes: 4096,
+          columnTruncated: false,
+        };
+      },
+      // v0.63 提权状态：默认未提权；用例经 localStorage 标记模拟管理员启动
+      app_is_elevated: () => {
+        try {
+          return localStorage.getItem("rdir-e2e-elevated") === "1";
+        } catch {
+          return false;
+        }
+      },
+      open_as_admin: () => null,
       // v0.57 XML 树形预览桩：返回一份固定的 manifest 树 / broken 部分树 + issue
       xml_outline: (a) => {
         const p = String(a.path ?? "");

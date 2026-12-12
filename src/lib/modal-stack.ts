@@ -44,6 +44,12 @@ export function isTopModalLayer(id: string): boolean {
   );
 }
 
+/** 是否有已登记的弹层。非弹层快捷键（如结构化预览全屏 mod+Enter）据此让位：
+ *  任何对话框/菜单/搜索面板打开时都不抢键。 */
+export function hasOpenModalLayer(): boolean {
+  return stack.length > 0;
+}
+
 /** 仅测试用：清空登记 */
 export function resetModalLayers(): void {
   stack.length = 0;

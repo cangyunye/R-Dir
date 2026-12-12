@@ -549,6 +549,18 @@ async fn c_sheet_read(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
         .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
+async fn c_sheet_search(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let path: String = arg(args, "path")?;
+    let sheet: Option<String> = opt_arg(args, "sheet")?;
+    let scope: Option<String> = opt_arg(args, "scope")?;
+    let query: String = arg(args, "query")?;
+    let maxHits: Option<u32> = opt_arg(args, "maxHits")?;
+    let budgetBytes: Option<u64> = opt_arg(args, "budgetBytes")?;
+    crate::sheet_preview::sheet_search(path, sheet, scope, query, maxHits, budgetBytes)
+        .await
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
 async fn c_xml_outline(_ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     crate::xml_preview::xml_outline(path)
@@ -1585,6 +1597,7 @@ web_commands! {
     "probe_local_file" => c_probe_local_file @ read,
     "sheet_info" => c_sheet_info @ read,
     "sheet_read" => c_sheet_read @ read,
+    "sheet_search" => c_sheet_search @ read,
     "xml_outline" => c_xml_outline @ read,
     "native_icon_get" => c_native_icon_get @ read,
     "compute_size" => c_compute_size @ read,
@@ -1766,6 +1779,7 @@ mod tests {
             "preview_data",
             "sheet_info",
             "sheet_read",
+            "sheet_search",
             "xml_outline",
             "native_icon_get",
             "fs_watch_set",

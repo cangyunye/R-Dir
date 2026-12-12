@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 const LIB = new URL("../src-tauri/src/lib.rs", import.meta.url);
 const BRIDGE = new URL("../src-tauri/src/web/bridge.rs", import.meta.url);
 
-/** 「刻意不桥」登记(41 个,与 docs/web-handoff.md §1.3 对应;防"顺手漏桥"的豁免清单) */
+/** 「刻意不桥」登记(55 个,与 docs/web-handoff.md §1.3 对应;防"顺手漏桥"的豁免清单) */
 const UNBRIDGED = {
   "NFS 伴生插件族(产品决策:web 不提供 NFS)": [
     "nfs_mkdir", "nfs_create_file", "nfs_delete", "nfs_rename", "nfs_upload",
@@ -26,6 +26,11 @@ const UNBRIDGED = {
   "桌面 shell 专属(浏览器沙箱内做不到)": [
     "allow_exit", "drag_out_files", "query_modifiers",
     "clipboard_read_files", "clipboard_write_files", "clipboard_clear_files",
+    "app_is_elevated", "open_as_admin",
+    // v0.60 默认文件管理器 / Win+E 接管：读写 HKCU、托盘与全局热键，web 无对应概念
+    "shell_mode_status", "shell_mode_set_tray_labels",
+    "default_manager_enable", "default_manager_disable",
+    "win_e_enable", "win_e_disable", "win_e_retry", "restart_explorer",
     "share_create", "share_list", "share_stop", "share_stop_by_dir",
     "window_toggle_maximize", "kill_process", "probe_file_lock",
   ],

@@ -71,6 +71,9 @@ export interface PaneHandlers {
   /** v0.4 在此处打开终端 */
   onOpenWith: (toolId: string, path: string) => void;
   onOpenTerminal: (shellId: string, path: string) => void;
+  /** v0.63 R-Dir 是否以管理员身份运行（右键「以管理员身份运行」显隐） */
+  elevated: boolean;
+  onRunAsAdmin: (path: string) => void;
   /** v0.29.0 右键「用 VSCode 打开」（文件/目录） */
   vscodeDetected: boolean;
   onOpenVscode: (path: string) => void;
@@ -617,6 +620,8 @@ const PaneView = memo(function PaneView({
         onGitAction={h.onGitAction}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
+        elevated={h.elevated}
+        onRunAsAdmin={h.onRunAsAdmin}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
         onOpenVscode={h.onOpenVscode}
         onOpenGitTool={h.onOpenGitTool}
@@ -708,6 +713,8 @@ const PaneView = memo(function PaneView({
         onGitAction={h.onGitAction}
         quickTools={h.quickTools}
         onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
+        elevated={h.elevated}
+        onRunAsAdmin={h.onRunAsAdmin}
         onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
         onOpenVscode={h.onOpenVscode}
         onOpenGitTool={h.onOpenGitTool}
@@ -830,6 +837,8 @@ const PaneView = memo(function PaneView({
         onGitAction={h.onGitAction}
             quickTools={h.quickTools}
             onOpenWith={(toolId, p) => h.onOpenWith(toolId, p)}
+            elevated={h.elevated}
+            onRunAsAdmin={h.onRunAsAdmin}
             onOpenTerminal={(shellId, p) => h.onOpenTerminal(shellId, p)}
             onOpenVscode={h.onOpenVscode}
             onOpenGitTool={h.onOpenGitTool}

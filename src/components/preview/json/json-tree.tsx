@@ -21,6 +21,7 @@ import {
   type JsonRow,
 } from '@/lib/json-tree';
 import { useT } from '@/lib/LanguageProvider';
+import { hasOpenModalLayer } from '@/lib/modal-stack';
 import { cn } from '@/lib/utils';
 import { DEFAULT_VIEWPORT_H, visibleRange } from '@/lib/virtual-scroll';
 
@@ -51,6 +52,9 @@ export type JsonTreePanelProps = {
   failed?: boolean;
   onNotify?: (message: string) => void;
   className?: string;
+  /** v0.63 全屏态与工具条切换（缺省 = 不出全屏按钮，如搜索面板内预览） */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 };
 
 /**
@@ -71,6 +75,8 @@ export function JsonTreePanel({
   failed = false,
   onNotify,
   className,
+  fullscreen = false,
+  onToggleFullscreen,
 }: JsonTreePanelProps) {
   const t = useT();
   const [view, setView] = useState<'tree' | 'source'>(parseError ? 'source' : 'tree');
@@ -95,6 +101,32 @@ export function JsonTreePanel({
   const [viewportH, setViewportH] = useState(DEFAULT_VIEWPORT_H);
   const [narrow, setNarrow] = useState(false);
   const pendingScrollRef = useRef<number | null>(null);
+
+  // v0.63 全屏快捷键全局生效：浏览列表/网格时（焦点不在面板内）也能 mod+Enter 切换。
+  // 弹层（对话框/搜索面板）与打开的菜单让位；其他输入框（地址栏/重命名）里的
+  // mod+Enter 不抢键。面板内部的按键由 section 的 onKeyDown 处理并阻止冒泡。
+  useEffect(() => {
+    if (!onToggleFullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (hasOpenModalLayer()) return;
+      if (
+        document.querySelector(
+          '[data-slot="context-menu-content"],[data-slot="dropdown-menu-content"],[data-radix-popper-content-wrapper]',
+        )
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onToggleFullscreen();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onToggleFullscreen]);
 
   // 换文件 / 重新解析后重置视图状态，避免上一份 JSON 的展开与搜索串进来。
   useEffect(() => {
@@ -375,6 +407,11 @@ export function JsonTreePanel({
         }
         break;
       case 'Enter':
+        // v0.63 mod+Enter = 全屏切换，交给面板 section 处理（这里不消费）
+        if (event.ctrlKey || event.metaKey) {
+          handled = false;
+          break;
+        }
         if (hits.length) jump(event.shiftKey ? -1 : 1);
         else if (currentRow && !filtering) toggleNode(currentRow.node);
         break;
@@ -463,6 +500,14 @@ export function JsonTreePanel({
         className,
       )}
       aria-label={t('{format} 预览', { format })}
+      onKeyDown={(event) => {
+        // v0.63 全屏切换：mod+Enter（与 v0.55 批量改名/搜索面板全屏键位一致）
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && onToggleFullscreen) {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggleFullscreen();
+        }
+      }}
     >
       <JsonToolbar
         view={view}
@@ -483,6 +528,8 @@ export function JsonTreePanel({
         onCopyFormatted={copyFormatted}
         copyLabel={copyLabel}
         compact={narrow}
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
       />
 
       {orderedBanners.length ? (

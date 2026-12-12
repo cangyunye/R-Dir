@@ -80,6 +80,8 @@ function makeProps(overrides: Partial<IconGridProps> = {}) {
     gitTools: [],
     quickTools: [],
     onOpenWith: noop,
+    elevated: false,
+    onRunAsAdmin: noop,
     onOpenTerminal: noop,
     onOpenVscode: noop,
     onOpenGitTool: noop,

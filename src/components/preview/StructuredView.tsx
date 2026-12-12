@@ -43,14 +43,33 @@ export function StructuredView({
   entry,
   format,
   onToast,
+  fullscreen,
+  onToggleFullscreen,
 }: {
   entry: FileEntry;
   format: StructuredKind;
   onToast?: (message: string) => void;
+  /** v0.63 全屏态（由预览容器铺满窗口；本组件只负责按钮/键位状态） */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }) {
   const t = useT();
   const [state, setState] = useState<Loaded>({ status: 'loading' });
   const label = FORMAT_LABEL[format];
+
+  // v0.63 全屏时 Esc 退出：document 冒泡阶段（搜索框的 Esc 已 preventDefault/stopPropagation
+  // → 先清搜索词，不误退全屏）；命中后停止冒泡，避免应用级 Esc 顺手清掉文件选择。
+  useEffect(() => {
+    if (!fullscreen || !onToggleFullscreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onToggleFullscreen();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [fullscreen, onToggleFullscreen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +196,8 @@ export function StructuredView({
         banners={banners}
         onNotify={onToast}
         className="border-0"
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
       />
     </div>
   );
@@ -186,31 +207,67 @@ export function StructuredView({
 export function JsonView({
   entry,
   onToast,
+  fullscreen,
+  onToggleFullscreen,
 }: {
   entry: FileEntry;
   onToast?: (message: string) => void;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }) {
-  return <StructuredView entry={entry} format="json" onToast={onToast} />;
+  return (
+    <StructuredView
+      entry={entry}
+      format="json"
+      onToast={onToast}
+      fullscreen={fullscreen}
+      onToggleFullscreen={onToggleFullscreen}
+    />
+  );
 }
 
 /** YAML 树形预览（v0.61，含多文档） */
 export function YamlView({
   entry,
   onToast,
+  fullscreen,
+  onToggleFullscreen,
 }: {
   entry: FileEntry;
   onToast?: (message: string) => void;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }) {
-  return <StructuredView entry={entry} format="yaml" onToast={onToast} />;
+  return (
+    <StructuredView
+      entry={entry}
+      format="yaml"
+      onToast={onToast}
+      fullscreen={fullscreen}
+      onToggleFullscreen={onToggleFullscreen}
+    />
+  );
 }
 
 /** TOML 树形预览（v0.61） */
 export function TomlView({
   entry,
   onToast,
+  fullscreen,
+  onToggleFullscreen,
 }: {
   entry: FileEntry;
   onToast?: (message: string) => void;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }) {
-  return <StructuredView entry={entry} format="toml" onToast={onToast} />;
+  return (
+    <StructuredView
+      entry={entry}
+      format="toml"
+      onToast={onToast}
+      fullscreen={fullscreen}
+      onToggleFullscreen={onToggleFullscreen}
+    />
+  );
 }

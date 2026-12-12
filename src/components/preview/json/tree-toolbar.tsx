@@ -4,10 +4,13 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Maximize2,
+  Minimize2,
   Search,
   X,
 } from 'lucide-react';
 
+import { isMac } from '@/lib/keymap';
 import { useT } from '@/lib/LanguageProvider';
 import { cn } from '@/lib/utils';
 
@@ -31,6 +34,9 @@ export type JsonToolbarProps = {
   /** 右下角复制动作文案：JSON = 复制格式化，YAML/TOML = 复制原文 */
   copyLabel?: string;
   compact: boolean;
+  /** v0.63 全屏态与切换（缺省 = 不出按钮） */
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 };
 
 const iconBtn =
@@ -92,6 +98,8 @@ export function JsonToolbar({
   onCopyFormatted,
   copyLabel,
   compact,
+  fullscreen = false,
+  onToggleFullscreen,
 }: JsonToolbarProps) {
   const t = useT();
   const trimmed = query.trim();
@@ -112,11 +120,12 @@ export function JsonToolbar({
     icon: React.ReactNode,
     onClick: () => void,
     disabled = false,
+    title = label,
   ) => (
     <button
       type="button"
-      aria-label={label}
-      title={label}
+      aria-label={title}
+      title={title}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -142,6 +151,8 @@ export function JsonToolbar({
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
+                // mod+Enter 留给全屏切换（冒泡到面板 section），其余 Enter 作命中跳转
+                if (event.metaKey || event.ctrlKey) return;
                 event.preventDefault();
                 event.stopPropagation();
                 if (trimmed) (event.shiftKey ? onPrevHit : onNextHit)();
@@ -246,6 +257,15 @@ export function JsonToolbar({
         {action(t('展开全部'), <ChevronsUpDown className="size-3.5" />, onExpandAll, !canTree)}
         {action(t('折叠全部'), <ChevronsDownUp className="size-3.5" />, onCollapseAll, !canTree)}
         {action(copyLabel ?? t('复制格式化'), <Copy className="size-3.5" />, onCopyFormatted, !canTree)}
+        {onToggleFullscreen
+          ? action(
+              fullscreen ? t('退出全屏') : t('全屏'),
+              fullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />,
+              onToggleFullscreen,
+              false,
+              `${fullscreen ? t('退出全屏') : t('全屏')}（${isMac ? '⌘↩' : 'Ctrl+↩'}）`,
+            )
+          : null}
       </div>
     </div>
   );

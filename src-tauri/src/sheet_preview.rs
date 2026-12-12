@@ -27,6 +27,12 @@ const MAX_SHEET_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_WINDOW_ROWS: u32 = 2000;
 /// 单次返回列数上限
 const MAX_WINDOW_COLS: u32 = 512;
+/// 全量搜索列数上限:与前端预览列数(MAX_COLS=256)一致,保证命中列可跳转显示。
+const SEARCH_MAX_COLS: u32 = 256;
+/// 搜索命中收集上限(超出只计数不收集,防大表命中爆炸)。
+const SEARCH_DEFAULT_MAX_HITS: u32 = 500;
+/// 单次搜索命中收集硬上限(前端可传更小值)。
+const SEARCH_ABS_MAX_HITS: u32 = 2000;
 /// 分隔文本行索引块：每 500 行记一个起始字节偏移，窗口跳转最多回扫 499 行。
 const ROW_INDEX_BLOCK: usize = 500;
 /// 分隔文本解析缓存：最多 4 个文件 / 约 64MB 解码文本 + 偏移，超出按 LRU 淘汰。
@@ -453,8 +459,317 @@ pub struct SheetData {
     pub truncated: bool,
 }
 
+/// 全量搜索命中(绝对单元格坐标,0 起;row/col 与 sheet_read 的 startRow/startCol 同口径)
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetSearchHit {
+    pub sheet: String,
+    pub hidden: bool,
+    pub row: u32,
+    pub col: u32,
+    pub value: String,
+}
+
+/// 全量搜索结果。budget_exceeded = 解析前估算超限,此时未做任何解析、hits 为空。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetSearchResult {
+    pub hits: Vec<SheetSearchHit>,
+    /// 命中总数(不受 hits 收集上限影响)
+    pub total_hits: u64,
+    /// hits 被 max_hits 截断
+    pub truncated: bool,
+    pub budget_exceeded: bool,
+    /// 解析前的工作簿内存估算(解压后 XML 字节数;xls/分隔文本按体积折算)
+    pub estimated_bytes: u64,
+    /// 工作表实际列数超过搜索列上限(仅搜前 SEARCH_MAX_COLS 列)
+    pub column_truncated: bool,
+}
+
 fn open_book(path: &Path) -> Result<Sheets<BufReader<std::fs::File>>, String> {
     open_workbook_auto(path).map_err(|e| format!("SHEET_OPEN|{e}"))
+}
+
+/// 单元格展示文本:与前端 SheetView.cellText 同口径(布尔 TRUE/FALSE、日期时间 T→空格)。
+fn cell_display_text(cell: &Cell) -> String {
+    match cell {
+        Cell::Empty => String::new(),
+        Cell::S(s) => s.clone(),
+        Cell::I(v) => v.to_string(),
+        Cell::F(v) => v.to_string(),
+        Cell::B(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
+        Cell::Dt(v) => v.replace('T', " "),
+        Cell::D(v) | Cell::Tm(v) | Cell::Dur(v) | Cell::Err(v) => v.clone(),
+    }
+}
+
+/// 解析前内存估算:zip 系读中央目录的 uncompressed size(不解析、不解压);
+/// 当前表取「最大单表 + 共享字符串」上界,全表取总和。xls/分隔文本按文件体积折算。
+fn estimate_parse_bytes(p: &Path, ext: &str, all_sheets: bool) -> u64 {
+    let file_len = || std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let zip_estimate = |sheet_prefix: &[&str], shared_prefixes: &[&str]| -> Option<u64> {
+        let file = std::fs::File::open(p).ok()?;
+        let mut archive = zip::ZipArchive::new(file).ok()?;
+        let mut sheets: Vec<u64> = Vec::new();
+        let mut shared = 0u64;
+        for i in 0..archive.len() {
+            let Ok(entry) = archive.by_index_raw(i) else {
+                continue;
+            };
+            let Ok(name) = entry.name() else {
+                continue;
+            };
+            let size = entry.size();
+            if sheet_prefix.iter().any(|prefix| name.starts_with(prefix)) {
+                sheets.push(size);
+            } else if shared_prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+                shared = shared.saturating_add(size);
+            }
+        }
+        if sheets.is_empty() {
+            return None;
+        }
+        let sheet_bytes = if all_sheets {
+            sheets.iter().copied().sum::<u64>()
+        } else {
+            sheets.iter().copied().max().unwrap_or(0)
+        };
+        Some(sheet_bytes.saturating_add(shared))
+    };
+    match ext {
+        "xlsx" | "xlsm" | "xlsb" => zip_estimate(&["xl/worksheets/"], &["xl/sharedStrings"])
+            .unwrap_or_else(|| file_len().saturating_mul(12)),
+        "ods" => zip_estimate(&["content.xml"], &[])
+            .unwrap_or_else(|| file_len().saturating_mul(12)),
+        "xls" => file_len().saturating_mul(4),
+        _ => file_len().saturating_mul(2),
+    }
+}
+
+/// 全量搜索(阻塞体)。scope = "current" 只搜指定工作表,"all" 搜全部工作表(含隐藏表)。
+/// 两者都扫描整表全部行、前 SEARCH_MAX_COLS 列;预算超限直接返回(不解析)。
+fn sheet_search_blocking(
+    path: String,
+    sheet: Option<String>,
+    scope: Option<String>,
+    query: String,
+    max_hits: Option<u32>,
+    budget_bytes: Option<u64>,
+) -> Result<Option<SheetSearchResult>, String> {
+    let p = Path::new(&path);
+    if !p.is_absolute() {
+        return Ok(None);
+    }
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let all_sheets = match scope.as_deref().unwrap_or("current") {
+        "all" => true,
+        "current" => false,
+        other => return Err(format!("SHEET_SCOPE|未知搜索范围: {other}")),
+    };
+    let query_trimmed = query.trim();
+    if query_trimmed.is_empty() {
+        return Err("SHEET_QUERY|搜索词不能为空".into());
+    }
+    let q_lower = query_trimmed.to_lowercase();
+    let max_hits = max_hits
+        .unwrap_or(SEARCH_DEFAULT_MAX_HITS)
+        .clamp(1, SEARCH_ABS_MAX_HITS) as usize;
+    let budget = budget_bytes.unwrap_or(0);
+
+    // 分隔文本:先用缓存/体积估算,超预算不加载;否则复用缓存整表扫描。
+    if let Some((format, _)) = delimited_format(&ext) {
+        return delimited_search_blocking(
+            p,
+            format,
+            all_sheets,
+            sheet.as_deref(),
+            &q_lower,
+            max_hits,
+            budget,
+        );
+    }
+    let Some(_format) = sheet_format(&ext) else {
+        return Ok(None);
+    };
+    let meta = std::fs::metadata(p).map_err(|e| format!("SHEET_OPEN|读取失败: {e}"))?;
+    if !meta.is_file() {
+        return Err("NOT_FILE|路径不是常规文件".into());
+    }
+    if meta.len() > MAX_SHEET_BYTES {
+        return Err(format!(
+            "SHEET_TOO_LARGE|表格超过 {}MB 上限",
+            MAX_SHEET_BYTES / 1024 / 1024
+        ));
+    }
+
+    let estimated_bytes = estimate_parse_bytes(p, &ext, all_sheets);
+    if budget > 0 && estimated_bytes > budget {
+        return Ok(Some(SheetSearchResult {
+            hits: Vec::new(),
+            total_hits: 0,
+            truncated: false,
+            budget_exceeded: true,
+            estimated_bytes,
+            column_truncated: false,
+        }));
+    }
+
+    let mut book = open_book(p)?;
+    let metas: Vec<(String, bool)> = book
+        .sheets_metadata()
+        .iter()
+        .map(|s| (s.name.clone(), s.visible != SheetVisible::Visible))
+        .collect();
+    let targets: Vec<(String, bool)> = if all_sheets {
+        metas
+    } else {
+        let wanted = sheet
+            .as_deref()
+            .ok_or_else(|| "SHEET_NOT_FOUND|缺少工作表名".to_string())?;
+        match metas.into_iter().find(|(name, _)| name == wanted) {
+            Some(hit) => vec![hit],
+            None => return Err(format!("SHEET_NOT_FOUND|工作表 {wanted} 不存在")),
+        }
+    };
+
+    let mut hits: Vec<SheetSearchHit> = Vec::new();
+    let mut total_hits: u64 = 0;
+    let mut column_truncated = false;
+    for (name, hidden) in targets {
+        // 单表解析失败不影响其余表(图表页等非表格工作表)
+        let Ok(range) = book.worksheet_range(&name) else {
+            continue;
+        };
+        let (Some(start), Some(end)) = (range.start(), range.end()) else {
+            continue;
+        };
+        let total_cols = end.1.saturating_sub(start.1) + 1;
+        if total_cols > SEARCH_MAX_COLS {
+            column_truncated = true;
+        }
+        for (r, row) in range.rows().enumerate() {
+            let abs_row = start.0.saturating_add(r as u32);
+            for (c, data) in row.iter().enumerate() {
+                if c as u32 >= SEARCH_MAX_COLS {
+                    break;
+                }
+                let text = cell_display_text(&cell_of(data));
+                if text.is_empty() || !text.to_lowercase().contains(&q_lower) {
+                    continue;
+                }
+                total_hits += 1;
+                if hits.len() < max_hits {
+                    hits.push(SheetSearchHit {
+                        sheet: name.clone(),
+                        hidden,
+                        row: abs_row,
+                        col: start.1.saturating_add(c as u32),
+                        value: text,
+                    });
+                }
+            }
+        }
+    }
+    Ok(Some(SheetSearchResult {
+        truncated: total_hits > hits.len() as u64,
+        hits,
+        total_hits,
+        budget_exceeded: false,
+        estimated_bytes,
+        column_truncated,
+    }))
+}
+
+/// 分隔文本全量搜索:缓存命中直接用解码文本;未命中先按体积估算,超预算不读文件。
+fn delimited_search_blocking(
+    p: &Path,
+    format: &str,
+    all_sheets: bool,
+    sheet: Option<&str>,
+    q_lower: &str,
+    max_hits: usize,
+    budget: u64,
+) -> Result<Option<SheetSearchResult>, String> {
+    let meta = std::fs::metadata(p).map_err(|e| format!("SHEET_OPEN|读取失败: {e}"))?;
+    if !meta.is_file() {
+        return Err("NOT_FILE|路径不是常规文件".into());
+    }
+    let len = meta.len();
+    if len > MAX_SHEET_BYTES {
+        return Err(format!(
+            "SHEET_TOO_LARGE|表格超过 {}MB 上限",
+            MAX_SHEET_BYTES / 1024 / 1024
+        ));
+    }
+    // 缓存命中用真实解码占用;未命中按文件体积 ×2 估算(解码 String + 行索引)。
+    let modified = meta.modified().ok();
+    let key = p.to_string_lossy().to_string();
+    let estimated_bytes = match delimited_cache_get(&key, modified, len) {
+        Some(entry) => entry.approx_bytes() as u64,
+        None => len.saturating_mul(2),
+    };
+    if budget > 0 && estimated_bytes > budget {
+        return Ok(Some(SheetSearchResult {
+            hits: Vec::new(),
+            total_hits: 0,
+            truncated: false,
+            budget_exceeded: true,
+            estimated_bytes,
+            column_truncated: false,
+        }));
+    }
+    let entry = load_delimited(p)?;
+    // 分隔文本只有一个伪工作表(文件 stem);全表与当前表等价。
+    let name = delimited_sheet_name(p, format);
+    if !all_sheets && sheet.is_some_and(|wanted| wanted != name) {
+        return Err(format!(
+            "SHEET_NOT_FOUND|工作表 {} 不存在",
+            sheet.unwrap_or("")
+        ));
+    }
+    let mut hits: Vec<SheetSearchHit> = Vec::new();
+    let mut total_hits: u64 = 0;
+    let mut column_truncated = false;
+    let bytes = entry.text.as_bytes();
+    let mut i = 0usize;
+    let mut row = 0u32;
+    while i < bytes.len() {
+        let (next, fields) = parse_record_fields(&entry.text, i, entry.delimiter);
+        if next <= i {
+            break;
+        }
+        if fields.len() > SEARCH_MAX_COLS as usize {
+            column_truncated = true;
+        }
+        for (c, field) in fields.iter().take(SEARCH_MAX_COLS as usize).enumerate() {
+            if field.is_empty() || !field.to_lowercase().contains(q_lower) {
+                continue;
+            }
+            total_hits += 1;
+            if hits.len() < max_hits {
+                hits.push(SheetSearchHit {
+                    sheet: name.clone(),
+                    hidden: false,
+                    row,
+                    col: c as u32,
+                    value: field.clone(),
+                });
+            }
+        }
+        i = next;
+        row += 1;
+    }
+    Ok(Some(SheetSearchResult {
+        truncated: total_hits > hits.len() as u64,
+        hits,
+        total_hits,
+        budget_exceeded: false,
+        estimated_bytes,
+        column_truncated,
+    }))
 }
 
 /// sheet_info 阻塞体:守卫(绝对路径/常规文件/大小上限)→ 逐表 dimension。
@@ -683,6 +998,24 @@ pub async fn sheet_read(
     .map_err(|e| format!("表格任务失败: {e}"))?
 }
 
+/// 全量搜索(v0.63):scope = current(指定工作表) / all(全部工作表,含隐藏表)。
+/// 扫描整表全部行、前 256 列;budget_bytes > 0 时解析前估算超限直接返回(不解析)。
+#[tauri::command]
+pub async fn sheet_search(
+    path: String,
+    sheet: Option<String>,
+    scope: Option<String>,
+    query: String,
+    max_hits: Option<u32>,
+    budget_bytes: Option<u64>,
+) -> Result<Option<SheetSearchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sheet_search_blocking(path, sheet, scope, query, max_hits, budget_bytes)
+    })
+    .await
+    .map_err(|e| format!("表格任务失败: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,6 +1133,89 @@ l2</t></is></c>
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("demo.xlsx");
         write_fixture_xlsx(&p);
+        p
+    }
+
+    /// 双工作表夹具（第二表隐藏）：用于全量搜索的 current / all 两档与隐藏表标记。
+    fn write_fixture_multi_xlsx(path: &PathBuf) {
+        use zip::ZipWriter;
+        let file = std::fs::File::create(path).unwrap();
+        let mut w = ZipWriter::new(file);
+        let opts: zip::write::SimpleFileOptions = Default::default();
+        let mut entry = |w: &mut ZipWriter<_>, name: &str, body: &str| {
+            w.start_file(name, opts).unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        };
+        entry(
+            &mut w,
+            "[Content_Types].xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#,
+        );
+        entry(
+            &mut w,
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+        );
+        entry(
+            &mut w,
+            "xl/workbook.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="可见" sheetId="1" r:id="rId1"/><sheet name="隐藏" sheetId="2" state="hidden" r:id="rId2"/></sheets>
+</workbook>"#,
+        );
+        entry(
+            &mut w,
+            "xl/_rels/workbook.xml.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>"#,
+        );
+        entry(
+            &mut w,
+            "xl/worksheets/sheet1.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<dimension ref="A1:B2"/>
+<sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>SO-001</t></is></c><c r="B1"><v>100</v></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>hello世界</t></is></c></row>
+</sheetData>
+</worksheet>"#,
+        );
+        entry(
+            &mut w,
+            "xl/worksheets/sheet2.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<dimension ref="A1:B2"/>
+<sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>SO-001 隐藏</t></is></c><c r="B1"><v>200</v></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>HELLO世界</t></is></c></row>
+</sheetData>
+</worksheet>"#,
+        );
+        w.finish().unwrap();
+    }
+
+    fn fixture_multi_path(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rdir-sheet-test-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("multi.xlsx");
+        write_fixture_multi_xlsx(&p);
         p
     }
 
@@ -1009,6 +1425,214 @@ l2</t></is></c>
             .unwrap();
         assert_eq!(fresh.total_rows, 2);
         assert_eq!(fresh.cells[1][0], Cell::S("NEW".into()));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_current_scope_and_case() {
+        let p = fixture_multi_path("search-current");
+        let path = p.to_string_lossy().to_string();
+
+        // 当前表 + 大小写不敏感：只命中「可见」表
+        let r = sheet_search_blocking(
+            path.clone(),
+            Some("可见".into()),
+            Some("current".into()),
+            "so-001".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!r.budget_exceeded);
+        assert_eq!(r.total_hits, 1);
+        assert_eq!(r.hits.len(), 1);
+        assert_eq!(r.hits[0].sheet, "可见");
+        assert!(!r.hits[0].hidden);
+        assert_eq!((r.hits[0].row, r.hits[0].col), (0, 0));
+        assert_eq!(r.hits[0].value, "SO-001");
+
+        // 数字按展示文本匹配（100.0 不会出现，cell_display_text 走 Float to_string）
+        let r2 = sheet_search_blocking(
+            path.clone(),
+            Some("可见".into()),
+            Some("current".into()),
+            "100".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r2.total_hits, 1);
+        assert_eq!((r2.hits[0].row, r2.hits[0].col), (0, 1));
+
+        // 表名不存在 → SHEET_NOT_FOUND
+        let err = sheet_search_blocking(
+            path,
+            Some("不存在".into()),
+            Some("current".into()),
+            "x".into(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("SHEET_NOT_FOUND|"), "{err}");
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_datetime_and_boolean_display_text() {
+        let p = fixture_path("search-display");
+        let path = p.to_string_lossy().to_string();
+        // 日期时间按展示口径（T → 空格）匹配；布尔 TRUE/FALSE
+        let dt = sheet_search_blocking(
+            path.clone(),
+            Some("数据".into()),
+            Some("current".into()),
+            "2026-12-02 12:00".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(dt.total_hits, 1, "{:?}", dt.hits);
+        assert_eq!((dt.hits[0].row, dt.hits[0].col), (2, 2));
+        assert_eq!(dt.hits[0].value, "2026-12-02 12:00:00");
+        let bool_hit = sheet_search_blocking(
+            path,
+            Some("数据".into()),
+            Some("current".into()),
+            "true".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(bool_hit.total_hits, 1);
+        assert_eq!(bool_hit.hits[0].value, "TRUE");
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_all_scope_includes_hidden() {
+        let p = fixture_multi_path("search-all");
+        let path = p.to_string_lossy().to_string();
+        let r = sheet_search_blocking(
+            path,
+            None,
+            Some("all".into()),
+            "so-001".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r.total_hits, 2);
+        let hidden_hit = r.hits.iter().find(|h| h.hidden).expect("隐藏表命中缺失");
+        assert_eq!(hidden_hit.sheet, "隐藏");
+        assert!(hidden_hit.value.contains("隐藏"));
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_budget_and_hit_truncation() {
+        let p = fixture_multi_path("search-budget");
+        let path = p.to_string_lossy().to_string();
+
+        // 预算 1 字节 → 解析前直接超限，不返回命中
+        let r = sheet_search_blocking(
+            path.clone(),
+            Some("可见".into()),
+            Some("current".into()),
+            "hello".into(),
+            None,
+            Some(1),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(r.budget_exceeded);
+        assert_eq!(r.total_hits, 0);
+        assert!(r.hits.is_empty());
+        assert!(r.estimated_bytes > 1);
+
+        // 命中收集上限 1：total_hits 仍为 2（两表各一处），hits 只留 1 条
+        let r2 = sheet_search_blocking(
+            path,
+            None,
+            Some("all".into()),
+            "hello".into(),
+            Some(1),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!r2.budget_exceeded);
+        assert_eq!(r2.total_hits, 2);
+        assert_eq!(r2.hits.len(), 1);
+        assert!(r2.truncated);
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_delimited_scope() {
+        let p = fixture_text(
+            "search-csv",
+            "员工.csv",
+            "姓名,部门\n张三,研发\n李四,财务\n".as_bytes(),
+        );
+        let path = p.to_string_lossy().to_string();
+        let r = sheet_search_blocking(
+            path.clone(),
+            Some("员工".into()),
+            Some("all".into()),
+            "研发".into(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r.total_hits, 1);
+        assert_eq!(r.hits[0].sheet, "员工");
+        assert_eq!((r.hits[0].row, r.hits[0].col), (1, 1));
+
+        // 当前表名与伪表名（文件 stem）不符 → SHEET_NOT_FOUND
+        let err = sheet_search_blocking(
+            path,
+            Some("其它".into()),
+            Some("current".into()),
+            "研发".into(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("SHEET_NOT_FOUND|"), "{err}");
+        std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn sheet_search_rejects_empty_query_and_bad_scope() {
+        let p = fixture_multi_path("search-bad");
+        let path = p.to_string_lossy().to_string();
+        let err = sheet_search_blocking(
+            path.clone(),
+            Some("可见".into()),
+            Some("current".into()),
+            "   ".into(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("SHEET_QUERY|"), "{err}");
+        let err2 = sheet_search_blocking(
+            path,
+            None,
+            Some("worksheet".into()),
+            "x".into(),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err2.starts_with("SHEET_SCOPE|"), "{err2}");
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 }

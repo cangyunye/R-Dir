@@ -63,11 +63,12 @@ lib.rs 的 *_core()        共享核心：GUI 命令与 web 桥调同一份实�
 - 事件：`fs://changed` / `volumes://changed` / `share://changed` /
   `transfer-progress` / `size-progress` / `diff-progress` 六类经 WebEmitter 广播；
   `app-exit-requested` 纯桌面概念不走抽象。
-- **刻意不桥（41 个，勿"顺手补全"）**：NFS 12（产品决策）；服务端执行族 16
+- **刻意不桥（55 个，勿"顺手补全"）**：NFS 12（产品决策）；服务端执行族 16
   （open_terminal/open_with/open_local_file 桌面分支/run_command/快捷工具/
   打开方式管理/detect_editors 等——远端执行无意义，将来统一归 `--allow-exec`）；
-  桌面专属 9（剪贴板三件套已有应用内回退、drag_out、allow_exit、share 四件套
-  ——会在服务器额外开 0.0.0.0 监听，将来 `--allow-share`）。
+  桌面专属 23（剪贴板三件套已有应用内回退、drag_out、allow_exit、share 四件套
+  ——会在服务器额外开 0.0.0.0 监听，将来 `--allow-share`；v0.60 shellmode
+  八条与 v0.63 提权 app_is_elevated / open_as_admin）。
 
 ## 2. 已验证 / 未验证（诚实边界）
 

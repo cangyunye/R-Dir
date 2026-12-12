@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
   ClipboardCopy,
   Copy,
   ExternalLink,
@@ -50,7 +51,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import { MenuGroup } from "@/components/MenuGroup";
-import { sheetInfo, sheetRead } from "@/lib/api";
+import { sheetInfo, sheetRead, sheetSearch } from "@/lib/api";
 import {
   colLabel,
   headerNames,
@@ -59,7 +60,14 @@ import {
   type SheetCopyFormat,
   type SheetTable,
 } from "@/lib/sheet-serialize";
-import type { SheetData, SheetInfo } from "@/lib/types";
+import { loadPreviewPrefs } from "@/lib/persist";
+import type {
+  SheetData,
+  SheetInfo,
+  SheetSearchHit,
+  SheetSearchResult,
+  SheetSearchScope,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 
@@ -96,6 +104,12 @@ const VR_BUFFER = 6;
 const AUTOSCROLL_EDGE = 28;
 /** 拖选自动滚动:单帧最大步长(px) */
 const AUTOSCROLL_MAX_STEP = 22;
+/** v0.63 全量搜索命中收集上限(与后端口径一致) */
+const SEARCH_MAX_HITS = 500;
+/** v0.63 搜索防抖(ms):避免大表每敲一键就重解析 */
+const SEARCH_DEBOUNCE_MS = 400;
+/** v0.63 跳转命中时的上文行数(命中行前留一点上下文) */
+const JUMP_CONTEXT_ROWS = 20;
 
 /** 密度:舒适 34px / 紧凑 26px(默认舒适,与 demo 原型一致) */
 type Density = "comfortable" | "compact";
@@ -259,6 +273,27 @@ export function SheetView({
   /** 当前激活表的实时引用:慢 promise 晚到时防串页(闭包里的 state 是旧值) */
   const activeRef = useRef<string | null>(null);
   const pendingRef = useRef(false);
+  /** 行窗请求序号:跳转/切表后旧响应作废(不能依赖 pending 布尔) */
+  const windowReqRef = useRef(0);
+  /** 待定位的搜索命中(窗口数据到达后选中对应单元格) */
+  const pendingJumpRef = useRef<{ sheet: string; row: number; col: number } | null>(null);
+  /** v0.63 全量搜索:范围(会话级,默认当前表) / 结果 / 进行中 / 面板开合 */
+  const [searchScope, setSearchScope] = useState<SheetSearchScope>("current");
+  const [searchResult, setSearchResult] = useState<SheetSearchResult | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [resultsOpen, setResultsOpen] = useState(false);
+  /** 预算超限后用户点「仍然搜索」→ 本文件后续查询不再限预算(换文件复位) */
+  const budgetBypassRef = useRef(false);
+  /** 本文件已完成的查询结果缓存(scope+sheet+query → 结果;预算超限结果不缓存) */
+  const searchCacheRef = useRef<Map<string, SheetSearchResult>>(new Map());
+  const searchReqRef = useRef(0);
+  /** 回车在命中列表里循环跳转 */
+  const hitCursorRef = useRef(0);
+  /** 手动重跑搜索(「仍然搜索」) */
+  const [searchTick, setSearchTick] = useState(0);
+  /** 结果窗口里当前选中的命中行（单击选中、双击跳转，Excel 查找全部口径） */
+  const [activeHit, setActiveHit] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   /** 拖拽选区状态(结束/卸载时统一清理 window 监听与 rAF) */
   const dragRef = useRef<DragState | null>(null);
@@ -277,34 +312,57 @@ export function SheetView({
   const rowH = ROW_H[density];
 
   const fetchWindow = useCallback(
-    (sheet: string, fromRow: number) => {
-      if (pendingRef.current || fromRow >= PREVIEW_ROW_CAP) return;
+    (sheet: string, fromRow: number, force = false) => {
+      // 串行续载;跳转(force)允许插队,旧请求经序号作废
+      if (pendingRef.current && !force) return;
       pendingRef.current = true;
+      const seq = ++windowReqRef.current;
       sheetRead(path, sheet, fromRow, fromRow + WINDOW_ROWS - 1, MAX_COLS)
         .then((d) => {
-          if (!d) return;
+          if (!d || seq !== windowReqRef.current) return;
           const prev = cacheRef.current.get(sheet);
+          const jumping = pendingJumpRef.current?.sheet === sheet;
+          // v0.63：续载判据按绝对行号（startRow + 已载行数），修复数据从非 0 行起始时重叠；
+          // 跳转时强制替换窗口，保证命中行落在窗口内且从顶部可见。
           const merged: SheetData =
-            prev && fromRow > 0 && prev.cells.length === fromRow
-              ? { ...d, cells: [...prev.cells, ...d.cells] }
+            !jumping && prev && fromRow > 0 && prev.startRow + prev.cells.length === fromRow
+              ? { ...d, startRow: prev.startRow, cells: [...prev.cells, ...d.cells] }
               : d;
           cacheRef.current.set(sheet, merged);
           // 只在仍然激活该表时落 state(切页后晚到的旧响应直接进缓存)
-          setData((cur) => (activeRef.current === sheet ? merged : cur));
+          if (activeRef.current !== sheet) return;
+          setData(merged);
+          const jump = pendingJumpRef.current;
+          if (jump && jump.sheet === sheet) {
+            pendingJumpRef.current = null;
+            const r = jump.row - merged.startRow;
+            const c = jump.col - merged.startCol;
+            setScrollTop(0);
+            if (scrollRef.current) scrollRef.current.scrollTop = 0;
+            if (r >= 0 && r < merged.cells.length && c >= 0 && c < (merged.cells[r]?.length ?? 0)) {
+              setSel({ anchor: { r, c }, focus: { r, c } });
+            }
+          }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (seq === windowReqRef.current && pendingJumpRef.current?.sheet === sheet) {
+            pendingJumpRef.current = null;
+          }
+        })
         .finally(() => {
-          pendingRef.current = false;
+          if (seq === windowReqRef.current) pendingRef.current = false;
         });
     },
     [path],
   );
 
   const switchSheet = useCallback(
-    (name: string) => {
+    (name: string, opts?: { keepSearch?: boolean }) => {
       setSel(null);
       setColWidths({});
-      setFilter("");
+      // 手动切表取消未完成的命中跳转（避免页签切换后仍按旧命中定位）
+      if (!opts?.keepSearch) pendingJumpRef.current = null;
+      if (!opts?.keepSearch) setFilter("");
       activeRef.current = name;
       const cached = cacheRef.current.get(name);
       if (cached) {
@@ -319,10 +377,34 @@ export function SheetView({
     [fetchWindow],
   );
 
+  /** v0.63 跳转到搜索命中：切到命中表 → 以命中行为基准加载窗口 → 选中单元格。
+   *  保留查询与结果面板；scope=current 时效果随 activeName 自动重搜当前表。 */
+  const jumpToHit = useCallback(
+    (hit: SheetSearchHit, index?: number) => {
+      // 结果窗口保持打开（Excel 查找全部：双击一条后还能继续双击下一条）
+      if (typeof index === "number") setActiveHit(index);
+      setSel(null);
+      pendingJumpRef.current = { sheet: hit.sheet, row: hit.row, col: hit.col };
+      if (activeRef.current !== hit.sheet) {
+        activeRef.current = hit.sheet;
+        setActiveName(hit.sheet);
+        setColWidths({});
+        const cached = cacheRef.current.get(hit.sheet);
+        setData(cached ?? null);
+      }
+      const fromRow = Math.max(0, hit.row - JUMP_CONTEXT_ROWS);
+      fetchWindow(hit.sheet, fromRow, true);
+    },
+    [fetchWindow],
+  );
+
   // 打开文件:取工作簿摘要,默认落第一个可见表
   useEffect(() => {
     let cancelled = false;
     cacheRef.current.clear();
+    searchCacheRef.current.clear();
+    pendingJumpRef.current = null;
+    budgetBypassRef.current = false;
     setInfo(null);
     setActiveName(null);
     setData(null);
@@ -330,6 +412,11 @@ export function SheetView({
     setSel(null);
     setColWidths({});
     setFilter("");
+    setSearchResult(null);
+    setSearching(false);
+    setSearchError(false);
+    setActiveHit(null);
+    setResultsOpen(false);
     sheetInfo(path)
       .then((info) => {
         if (cancelled) return;
@@ -370,6 +457,68 @@ export function SheetView({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // v0.63 全量搜索：查询 / 范围 / 当前表变化后防抖 400ms 调后端整表扫描。
+  // 结果面板展示跨表命中；网格内原有「已载行过滤」仍即时生效，两者并存。
+  useEffect(() => {
+    const q = filter.trim();
+    searchReqRef.current += 1;
+    if (!q || !activeName || !info) {
+      setSearching(false);
+      setSearchError(false);
+      setSearchResult(null);
+      setActiveHit(null);
+      setResultsOpen(false);
+      return;
+    }
+    const cacheKey = `${searchScope}\u0000${searchScope === "current" ? activeName : ""}\u0000${q.toLowerCase()}`;
+    const cached = searchCacheRef.current.get(cacheKey);
+    if (cached) {
+      setSearching(false);
+      setSearchError(false);
+      setSearchResult(cached);
+      setResultsOpen(true);
+      return;
+    }
+    setSearching(true);
+    setSearchError(false);
+    setSearchResult(null);
+    setActiveHit(null);
+    setResultsOpen(true);
+    const req = searchReqRef.current;
+    const budgetMb = loadPreviewPrefs().sheetSearchBudgetMb;
+    const timer = window.setTimeout(() => {
+      const budgetBytes = budgetBypassRef.current || budgetMb <= 0 ? 0 : budgetMb * 1024 * 1024;
+      sheetSearch(
+        path,
+        searchScope === "current" ? activeName : null,
+        searchScope,
+        q,
+        SEARCH_MAX_HITS,
+        budgetBytes,
+      )
+        .then((r) => {
+          if (req !== searchReqRef.current) return;
+          if (!r) {
+            setSearchResult(null);
+            return;
+          }
+          // 预算超限结果不缓存：解除限制/换查询后可重新发起
+          if (!r.budgetExceeded) searchCacheRef.current.set(cacheKey, r);
+          setSearchResult(r);
+        })
+        .catch(() => {
+          if (req === searchReqRef.current) {
+            setSearchResult(null);
+            setSearchError(true);
+          }
+        })
+        .finally(() => {
+          if (req === searchReqRef.current) setSearching(false);
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [filter, searchScope, activeName, path, info, searchTick]);
 
   const rows = data?.cells ?? [];
   const colCount = rows[0]?.length ?? 0;
@@ -451,7 +600,8 @@ export function SheetView({
       data.cells.length < Math.min(data.totalRows, previewRowCap) &&
       el.scrollTop + el.clientHeight * 2 >= totalFlow * rowH
     ) {
-      fetchWindow(activeRef.current!, data.cells.length);
+      // v0.63：续载起点按绝对行号（跳转后窗口不一定从 0 行开始）
+      fetchWindow(activeRef.current!, data.startRow + data.cells.length);
     }
   };
 
@@ -821,7 +971,7 @@ export function SheetView({
 
   return (
     <div
-      className={cn("sheet-view flex h-full min-h-0 flex-col", className)}
+      className={cn("sheet-view relative flex h-full min-h-0 flex-col", className)}
       data-mode={modeAttr}
       data-testid="preview-sheet"
     >
@@ -860,33 +1010,67 @@ export function SheetView({
           ))
         )}
       </div>
-      {/* 工具栏:搜索 + 表头开关 + 密度 + 复制 */}
+      {/* 工具栏:搜索 + 范围 + 表头开关 + 密度 + 复制 */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--sv-line)] bg-[var(--sv-surface)] px-2 py-1.5">
-        <label className="flex h-7 min-w-40 flex-1 items-center gap-1.5 rounded-md border border-[var(--sv-line-strong)] bg-[var(--sv-surface)] px-2 text-[var(--sv-faint)] focus-within:border-[var(--sv-accent)] sm:max-w-72">
-          <Search className="h-3.5 w-3.5 shrink-0" />
-          <input
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value);
-              setSel(null);
-            }}
-            placeholder={t("搜索表格内容…")}
-            className="min-w-0 flex-1 bg-transparent text-xs text-[var(--sv-text)] outline-none placeholder:text-[var(--sv-faint)]"
-            data-testid="sheet-search"
-            aria-label={t("搜索表格内容…")}
-          />
-          {filter && (
-            <button
-              type="button"
-              onClick={() => setFilter("")}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-[var(--sv-hover)]"
-              title={t("清空搜索")}
-              aria-label={t("清空搜索")}
+        <div className="relative flex min-w-40 flex-1 items-center gap-1 sm:max-w-[22rem]">
+          <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[var(--sv-line-strong)] bg-[var(--sv-surface)] px-2 text-[var(--sv-faint)] focus-within:border-[var(--sv-accent)]">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <input
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setSel(null);
+                hitCursorRef.current = 0;
+              }}
+              onFocus={() => {
+                if (searchResult) setResultsOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && searchResult && searchResult.hits.length > 0) {
+                  e.preventDefault();
+                  const hits = searchResult.hits;
+                  const i = hitCursorRef.current % hits.length;
+                  hitCursorRef.current = (i + 1) % hits.length;
+                  jumpToHit(hits[i], i);
+                }
+              }}
+              placeholder={t("搜索表格内容…")}
+              className="min-w-0 flex-1 bg-transparent text-xs text-[var(--sv-text)] outline-none placeholder:text-[var(--sv-faint)]"
+              data-testid="sheet-search"
+              aria-label={t("搜索表格内容…")}
+            />
+            {filter && (
+              <button
+                type="button"
+                onClick={() => setFilter("")}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-[var(--sv-hover)]"
+                title={t("清空搜索")}
+                aria-label={t("清空搜索")}
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </label>
+          {/* v0.63 搜索范围：当前工作表 / 全部工作表（两者都由后端扫描整表全部行） */}
+          <div className="relative shrink-0">
+            <select
+              value={searchScope}
+              onChange={(e) => {
+                setSearchScope(e.target.value as SheetSearchScope);
+                hitCursorRef.current = 0;
+              }}
+              data-testid="sheet-search-scope"
+              aria-label={t("搜索范围")}
+              title={t("搜索范围")}
+              className="h-7 appearance-none rounded-md border border-[var(--sv-line-strong)] bg-[var(--sv-surface)] pl-1.5 pr-5 text-[11px] text-[var(--sv-text)] outline-none focus:border-[var(--sv-accent)]"
             >
-              <X className="h-3 w-3" />
-            </button>
-          )}
-        </label>
+              <option value="current">{t("当前")}</option>
+              <option value="all">{t("全表")}</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--sv-muted)]" />
+          </div>
+
+        </div>
         <label
           className="flex shrink-0 items-center gap-1.5 text-[10px] text-[var(--sv-muted)]"
           data-testid="sheet-header-toggle"
@@ -971,6 +1155,157 @@ export function SheetView({
           {darkPalette ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
         </button>
       </div>
+
+      {/* v0.63 全工作簿搜索结果窗口（Excel「查找全部」口径）：单击选中、双击跳转，
+          跳转后窗口保持打开（可连续双击多条）；X / 清空查询 / 换文件时关闭。 */}
+      {resultsOpen && filter.trim() && (
+        <div
+          data-testid="sheet-search-results"
+          className="absolute right-3 top-24 z-30 flex max-h-[62%] w-[min(480px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-lg border border-[var(--sv-line-strong)] bg-[var(--sv-surface)] shadow-xl"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setResultsOpen(false);
+            }
+          }}
+        >
+          <div className="flex shrink-0 items-center gap-2 border-b border-[var(--sv-line)] px-2.5 py-1.5 text-[11px] text-[var(--sv-text)]">
+            <span className="min-w-0 flex-1 truncate font-medium">
+              {searching
+                ? t("搜索中…")
+                : searchError
+                  ? t("搜索失败")
+                  : searchResult?.budgetExceeded
+                    ? t("搜索未执行")
+                    : searchResult
+                      ? searchScope === "all"
+                        ? t("全工作簿 {n} 处匹配", { n: searchResult.totalHits.toLocaleString() })
+                        : t("当前工作表 {n} 处匹配", { n: searchResult.totalHits.toLocaleString() })
+                      : t("搜索中…")}
+            </span>
+            <span className="shrink-0 rounded bg-[var(--sv-surface-2)] px-1 py-0.5 text-[10px] text-[var(--sv-muted)]">
+              {searchScope === "current" ? t("当前") : t("全表")}
+            </span>
+            <button
+              type="button"
+              data-testid="sheet-search-close"
+              onClick={() => setResultsOpen(false)}
+              title={t("关闭")}
+              aria-label={t("关闭")}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--sv-muted)] transition-colors hover:bg-[var(--sv-hover)] hover:text-[var(--sv-text)]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+
+          {searchResult?.budgetExceeded ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2 text-[11px] leading-5 text-[var(--sv-text)]">
+              <p>
+                {t("全量搜索预计占用约 {mb} MB（上限 {limit} MB），建议用 Excel 等软件打开。", {
+                  mb: String(Math.max(1, Math.ceil(searchResult.estimatedBytes / 1024 / 1024))),
+                  limit: String(Math.max(0, loadPreviewPrefs().sheetSearchBudgetMb)),
+                })}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="sheet-search-force"
+                  onClick={() => {
+                    budgetBypassRef.current = true;
+                    searchCacheRef.current.clear();
+                    setSearchTick((n) => n + 1);
+                  }}
+                  className="rounded border border-[var(--sv-line-strong)] px-2 py-1 text-[11px] text-[var(--sv-accent)] transition-colors hover:bg-[var(--sv-hover)]"
+                >
+                  {t("仍然搜索")}
+                </button>
+                {onOpenExternal && (
+                  <button
+                    type="button"
+                    data-testid="sheet-search-open-external"
+                    onClick={() => onOpenExternal(path)}
+                    className="flex items-center gap-1 rounded border border-[var(--sv-line-strong)] px-2 py-1 text-[11px] text-[var(--sv-text)] transition-colors hover:bg-[var(--sv-hover)]"
+                  >
+                    <ExternalLink className="h-3 w-3" /> {t("用 Excel 打开")}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {searchResult?.columnTruncated && (
+                <div className="shrink-0 border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-2.5 py-1 text-[10px] text-[var(--sv-muted)]">
+                  {t("仅搜索前 {n} 列", { n: String(MAX_COLS) })}
+                </div>
+              )}
+              {searchResult && searchResult.hits.length > 0 && (
+                <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1.6fr)] gap-2 border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-2.5 py-1 text-[10px] text-[var(--sv-muted)]">
+                  <span>{t("工作表")}</span>
+                  <span>{t("单元格")}</span>
+                  <span>{t("内容")}</span>
+                </div>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {searching && !searchResult ? (
+                  <div className="px-2 py-3 text-center text-[11px] text-[var(--sv-muted)]">
+                    {t("搜索中…")}
+                  </div>
+                ) : searchError ? (
+                  <div className="px-2 py-3 text-center text-[11px] text-[var(--sv-muted)]">
+                    {t("搜索失败，请换个搜索词重试")}
+                  </div>
+                ) : searchResult && searchResult.hits.length > 0 ? (
+                  searchResult.hits.map((hit, index) => (
+                    <button
+                      key={`${hit.sheet}:${hit.row}:${hit.col}:${index}`}
+                      type="button"
+                      data-testid="sheet-search-hit"
+                      data-active={activeHit === index || undefined}
+                      title={t("双击跳转到该单元格")}
+                      onClick={() => setActiveHit(index)}
+                      onDoubleClick={() => jumpToHit(hit, index)}
+                      className={cn(
+                        "grid w-full grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1.6fr)] items-center gap-2 px-2.5 py-1 text-left text-[11px] transition-colors",
+                        activeHit === index
+                          ? "bg-[var(--sv-hover)] text-[var(--sv-text)]"
+                          : "text-[var(--sv-text)] hover:bg-[var(--sv-hover)]",
+                      )}
+                    >
+                      <span className="truncate">
+                        {hit.sheet}
+                        {hit.hidden ? " ·" : ""}
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--sv-accent)]">
+                        {colLabel(hit.col)}
+                        {hit.row + 1}
+                      </span>
+                      <span className="truncate">{hit.value}</span>
+                    </button>
+                  ))
+                ) : (
+                  <div className="px-2 py-3 text-center text-[11px] text-[var(--sv-muted)]">
+                    {t("没有匹配的行")}
+                  </div>
+                )}
+              </div>
+              {searchResult && searchResult.truncated && (
+                <div className="shrink-0 border-t border-[var(--sv-line)] px-2.5 py-1 text-[10px] text-[var(--sv-muted)]">
+                  {t("仅显示前 {shown} 条（共 {total} 处）", {
+                    shown: String(searchResult.hits.length),
+                    total: searchResult.totalHits.toLocaleString(),
+                  })}
+                </div>
+              )}
+              {searchResult && searchResult.hits.length > 0 && (
+                <div className="shrink-0 border-t border-[var(--sv-line)] px-2.5 py-1 text-[10px] text-[var(--sv-muted)]">
+                  {t("单击选中，双击跳转到对应工作表 / 单元格")}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {data?.truncated && (
         <div className="border-b border-[var(--sv-line)] bg-[var(--sv-surface-2)] px-3 py-1 text-[10px] text-[var(--sv-muted)]">
           {t("列数较多，仅展示前 {n} 列", { n: String(MAX_COLS) })}

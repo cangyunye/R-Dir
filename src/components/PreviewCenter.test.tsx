@@ -165,4 +165,19 @@ describe("PreviewCenter（v0.54 居中大窗）", () => {
     });
     expect(screen.getAllByTestId("preview-center")[1]).toHaveStyle({ width: "501px", height: "792px" });
   });
+
+  it("v0.63 全屏：wrapper 固定定位 z-48，面板铺满量测容器（1200×900）", () => {
+    setup({
+      entry: entry({ name: "settings.yaml", path: "/mock/home/settings.yaml", extension: "yaml" }),
+      structuredFullscreen: true,
+      onToggleStructuredFullscreen: () => {},
+    });
+    const wrap = screen.getByTestId("preview-center-wrap");
+    expect(wrap.className).toContain("fixed");
+    expect(wrap.className).toContain("z-[48]");
+    const panel = screen.getByTestId("preview-center");
+    expect(panel.style.width).toBe("1200px");
+    expect(panel.style.height).toBe("900px");
+    expect(panel.className).toContain("rounded-none");
+  });
 });

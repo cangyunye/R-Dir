@@ -435,6 +435,51 @@ test.describe("YAML / TOML 树形预览（v0.61）", () => {
     await expect(tomlPanel).toContainText("guest");
     await expect(tomlPanel).not.toContainText("deploy");
   });
+
+  test("P15 结构化预览全屏：铺满窗口、搜索词保留、Esc 还原", async ({ page }) => {
+    await openPreview(page);
+    await gotoConfig(page);
+    await page.locator(`[data-path="${CONFIG}/app.yaml"]`).click();
+    const yamlPanel = page.getByTestId("preview-yaml");
+    await expect(yamlPanel).toBeVisible();
+    await yamlPanel.getByLabel("搜索键或值").fill("deploy");
+    await expect(yamlPanel).toContainText("命中 1/1");
+
+    const drawer = page.getByTestId("preview-drawer");
+    await expect(drawer).toHaveClass(/absolute/);
+    await yamlPanel.getByRole("button", { name: /全屏/ }).click();
+    await expect(drawer).toHaveClass(/fixed/);
+    await expect(drawer).toHaveClass(/z-\[48\]/);
+    // 铺满窗口（fixed inset-0；允许 2px 舍入）
+    const box = await drawer.boundingBox();
+    const vp = page.viewportSize()!;
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(vp.width - 2);
+    expect(box!.height).toBeGreaterThanOrEqual(vp.height - 2);
+    // 同一实例不卸载：搜索词与命中计数保留
+    await expect(yamlPanel).toContainText("命中 1/1");
+
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/absolute/);
+    await expect(yamlPanel).toBeVisible();
+    await expect(yamlPanel).toContainText("命中 1/1");
+
+    // v0.63 快捷键全局生效：焦点在文件列表（面板外）也能 Ctrl+Enter 全屏
+    await page.locator(`[data-path="${CONFIG}/app.yaml"]`).click();
+    await page.keyboard.press("Control+Enter");
+    await expect(drawer).toHaveClass(/fixed/);
+    await page.keyboard.press("Control+Enter");
+    await expect(drawer).toHaveClass(/absolute/);
+    // 点过树内容后（焦点在面板内）同样可用
+    await yamlPanel.getByText("server").first().click();
+    await page.keyboard.press("Control+Enter");
+    await expect(drawer).toHaveClass(/fixed/);
+    // Esc 先清搜索词（面板内既有语义），再按一次才退出全屏
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/fixed/);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/absolute/);
+  });
 });
 
 test.describe("表格预览与原生图标（v0.55）", () => {
@@ -527,7 +572,8 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect(page.getByTitle("左转90°")).toHaveCount(0);
     await expect(page.getByTitle("相册面板")).toHaveCount(0);
     // 缩略图条保留(表格也能切换):直接点条目切换,免排序位置假设
-    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 4/);
+    // （v0.63 夹具新增 大表.xlsx → 可预览条目 5 个）
+    await expect(page.getByTestId("browse-counter")).toHaveText(/\d+ \/ 5/);
     await page.getByTestId("browse-mode").locator('button[title="文档.docx"]').click();
     await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "doc");
     await expect(page.getByTitle("左转90°")).toHaveCount(0);
@@ -676,6 +722,46 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect
       .poll(async () => Math.abs((await head.boundingBox())!.width - before!.width))
       .toBeLessThanOrEqual(3);
+  });
+
+  test("S12 全量搜索：当前/全表范围、命中面板跳转、预算超限提示与仍然搜索", async ({ page }) => {
+    await openPreview(page);
+    await gotoSheets(page);
+    await page.locator(`[data-path="${SHEETS}/销售数据.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toContainText("SO-001");
+
+    // 默认「当前」范围：后端返回未载行的命中 → 结果面板
+    const search = page.getByTestId("sheet-search");
+    await search.fill("SO-002");
+    const results = page.getByTestId("sheet-search-results");
+    await expect(results).toBeVisible();
+    await expect(results).toContainText("当前工作表 1 处匹配");
+    await expect(results).toContainText("A3");
+    // Excel 口径：单击选中、双击跳转；跳转后结果窗口保持打开
+    await page.getByTestId("sheet-search-hit").dblclick();
+    await expect(results).toBeVisible();
+    await expect(page.getByTestId("sheet-sel-status")).toContainText("A3");
+
+    // 全表范围：跨表命中（含隐藏表标记），点隐藏表命中切表
+    await page.getByTestId("sheet-search-scope").selectOption("all");
+    await search.fill("SO-001");
+    await expect(results).toContainText("全工作簿 2 处匹配");
+    await expect(results).toContainText("废稿 ·");
+    await page.getByTestId("sheet-search-hit").nth(1).dblclick();
+    await expect(page.locator('[data-sheet="废稿"]')).toHaveClass(/font-semibold/);
+
+    // 预算超限：提示 + 用 Excel 打开 + 仍然搜索（不限预算重跑）
+    await page.locator(`[data-path="${SHEETS}/大表.xlsx"]`).click();
+    await expect(page.getByTestId("preview-sheet")).toBeVisible();
+    await page.getByTestId("sheet-search").fill("远行");
+    await expect(page.getByTestId("sheet-search-results")).toContainText("建议用 Excel 等软件打开");
+    await expect(page.getByTestId("sheet-search-open-external")).toBeVisible();
+    await page.getByTestId("sheet-search-force").click();
+    await expect(page.getByTestId("sheet-search-force")).toBeHidden();
+    await expect(page.getByTestId("sheet-search-results")).toContainText("0 处匹配");
+    // X 关闭结果窗口（双击跳转不会自动关闭）
+    await page.getByTestId("sheet-search-close").click();
+    await expect(page.getByTestId("sheet-search-results")).toBeHidden();
   });
 
   test("S4 原生图标：docx 行图标为原生 data URL；其他扩展名回退内置", async ({ page }) => {

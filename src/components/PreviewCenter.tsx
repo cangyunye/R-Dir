@@ -36,6 +36,8 @@ export function PreviewCenter({
   onSwitchSide,
   archiveUi,
   onToast,
+  structuredFullscreen = false,
+  onToggleStructuredFullscreen,
 }: {
   /** 焦点窗格主选中（null = 占位提示） */
   entry: FileEntry | null;
@@ -53,6 +55,9 @@ export function PreviewCenter({
   archiveUi?: import("@/components/preview/ArchiveInline").ArchiveUiProps;
   /** v0.55 操作反馈（表格复制成功等） */
   onToast?: (text: string) => void;
+  /** v0.63 JSON/YAML/TOML 全屏：大窗铺满整个应用窗口（不卸载内容，状态保留） */
+  structuredFullscreen?: boolean;
+  onToggleStructuredFullscreen?: () => void;
 }) {
   const t = useT();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -123,19 +128,25 @@ export function PreviewCenter({
 
   if (!enabled) return null;
 
-  const size = computeCenterWindowSize(box.w, box.h, aspect, chromeH);
+  const size = structuredFullscreen
+    ? { w: box.w, h: box.h }
+    : computeCenterWindowSize(box.w, box.h, aspect, chromeH);
 
   return (
     <div
       ref={wrapRef}
       data-testid="preview-center-wrap"
-      className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
+      className={cn(
+        "pointer-events-none inset-0 flex items-center justify-center",
+        structuredFullscreen ? "fixed z-[48]" : "absolute z-40",
+      )}
     >
       {box.w > 0 && (
         <div
           data-testid="preview-center"
           className={cn(
             "pointer-events-auto flex flex-col overflow-hidden rounded-lg border bg-background/95 shadow-2xl backdrop-blur-sm transition-opacity duration-200 ease-out motion-reduce:transition-none",
+            structuredFullscreen && "rounded-none border-0 bg-background backdrop-blur-none",
             expanded ? "opacity-100" : "pointer-events-none opacity-0",
           )}
           style={{ width: size.w, height: size.h }}
@@ -173,7 +184,15 @@ export function PreviewCenter({
 
           {/* 内容 */}
           <div className="min-h-0 flex-1 overflow-hidden">
-            <PreviewBody entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={handleNaturalSize} archiveUi={archiveUi} onToast={onToast} />
+            <PreviewBody
+              entry={entry}
+              onOpenExternal={onOpenExternal}
+              onImageNaturalSize={handleNaturalSize}
+              archiveUi={archiveUi}
+              onToast={onToast}
+              structuredFullscreen={structuredFullscreen}
+              onToggleStructuredFullscreen={onToggleStructuredFullscreen}
+            />
           </div>
 
           {/* 底部操作条（与拉门一致） */}

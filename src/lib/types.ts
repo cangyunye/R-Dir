@@ -445,6 +445,32 @@ export interface SheetData {
   truncated: boolean;
 }
 
+/** v0.63 全量搜索命中（绝对单元格坐标,0 起） */
+export interface SheetSearchHit {
+  sheet: string;
+  hidden: boolean;
+  row: number;
+  col: number;
+  value: string;
+}
+
+/** v0.63 全量搜索结果。budgetExceeded = 解析前估算超限（未解析,hits 为空） */
+export interface SheetSearchResult {
+  hits: SheetSearchHit[];
+  /** 命中总数(不受 hits 收集上限影响) */
+  totalHits: number;
+  /** hits 被 maxHits 截断 */
+  truncated: boolean;
+  budgetExceeded: boolean;
+  /** 解析前内存估算(字节) */
+  estimatedBytes: number;
+  /** 工作表实际列数超过搜索列上限(仅搜前 256 列) */
+  columnTruncated: boolean;
+}
+
+/** 搜索范围:current = 当前工作表;all = 全部工作表(含隐藏表) */
+export type SheetSearchScope = "current" | "all";
+
 // ---- v0.57 XML 树形预览（xml_preview::xml_outline；只读结构树） ----
 
 export interface XmlAttr {

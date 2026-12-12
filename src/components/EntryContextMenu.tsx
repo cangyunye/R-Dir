@@ -33,6 +33,7 @@ import {
   RefreshCw,
   Scissors,
   Share2,
+  ShieldCheck,
   SquareCode,
   Star,
   TerminalSquare,
@@ -141,6 +142,24 @@ export function QuickToolsStrip({
 /** 常用条可见性：仅本地路径（工具只能开本地），受「打开方式」插件开关控制 */
 export function quickStripVisible(pluginOpener: boolean, path: string): boolean {
   return pluginOpener && !isSftpPath(path) && !isNfsPath(path) && !isHttpPath(path);
+}
+
+/** v0.63 可「以管理员身份运行」的扩展名（与后端 elevate::admin_runnable_ext 同口径） */
+const ADMIN_RUN_EXTS = new Set(["exe", "bat", "cmd", "com", "msi"]);
+
+/** v0.63 右键项显隐：R-Dir 已提权 + 本地常规文件 + 可执行类型（目录/远程不出现） */
+export function adminRunVisible(
+  elevated: boolean,
+  entry: { is_dir: boolean; extension: string; path: string },
+): boolean {
+  return (
+    elevated &&
+    !entry.is_dir &&
+    !isSftpPath(entry.path) &&
+    !isNfsPath(entry.path) &&
+    !isHttpPath(entry.path) &&
+    ADMIN_RUN_EXTS.has(entry.extension.toLowerCase())
+  );
 }
 
 /**
@@ -364,6 +383,9 @@ export interface EntryMenuProps {
   onToggleGroup: (id: string) => void;
   onOpen: (entry: FileEntry) => void;
   onOpenWith: (toolId: string, path: string) => void;
+  /** v0.63 R-Dir 是否以管理员身份运行（右键「以管理员身份运行」显隐） */
+  elevated: boolean;
+  onRunAsAdmin: (path: string) => void;
   onAddCustomOpener: (path?: string, ext?: string) => Promise<void>;
   onOpenTerminal: (shellId: string, path: string) => void;
   onShareDir: (dir: string) => void;
@@ -432,6 +454,8 @@ export function EntryContextMenuContent({
   onToggleGroup,
   onOpen,
   onOpenWith,
+  elevated,
+  onRunAsAdmin,
   onAddCustomOpener,
   onOpenTerminal,
   onShareDir,
@@ -506,6 +530,11 @@ export function EntryContextMenuContent({
       <ContextMenuItem onClick={() => onOpen(entry)}>
         <FolderInput className="mr-2 h-4 w-4" /> {t("打开")}
       </ContextMenuItem>
+      {show("runAsAdmin") && adminRunVisible(elevated, entry) && (
+        <ContextMenuItem onClick={() => onRunAsAdmin(entry.path)}>
+          <ShieldCheck className="mr-2 h-4 w-4" /> {t("以管理员身份运行")}
+        </ContextMenuItem>
+      )}
       {show("vscode") && pluginOpener && textEditorOk && !vscodeInQuick && (
         // v0.29.0 内置直启：文件=VSCode 打开该文件，目录=作为工作区打开；未安装置灰
         <ContextMenuItem

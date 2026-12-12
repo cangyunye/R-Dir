@@ -1,16 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { SheetView, autoScrollVelocity, fitAllVisibleFor, previewRowCapFor } from "./SheetView";
-import { sheetInfo, sheetRead } from "@/lib/api";
-import type { SheetCell, SheetData, SheetInfo } from "@/lib/types";
+import { sheetInfo, sheetRead, sheetSearch } from "@/lib/api";
+import type { SheetCell, SheetData, SheetInfo, SheetSearchResult } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   sheetInfo: vi.fn(),
   sheetRead: vi.fn(),
+  sheetSearch: vi.fn(),
 }));
 const mockInfo = vi.mocked(sheetInfo);
 const mockRead = vi.mocked(sheetRead);
+const mockSearch = vi.mocked(sheetSearch);
 
 const S = (v: string): SheetCell => ({ t: "s", v });
 const F = (v: number): SheetCell => ({ t: "f", v });
@@ -567,5 +569,186 @@ describe("SheetView 列宽拖动与内容自适应(v0.62)", () => {
     expect(fitAllVisibleFor(20)).toBe(true);
     expect(fitAllVisibleFor(21)).toBe(false);
     expect(fitAllVisibleFor(256)).toBe(false);
+  });
+});
+
+// ---- v0.63 全量搜索：范围下拉 / 结果面板 / 跳转 / 内存预算 ----
+describe("SheetView 全量搜索(v0.63)", () => {
+  const hitResult = (over: Partial<SheetSearchResult> = {}): SheetSearchResult => ({
+    hits: [
+      { sheet: "数据", hidden: false, row: 600, col: 1, value: "远行命中" },
+    ],
+    totalHits: 1,
+    truncated: false,
+    budgetExceeded: false,
+    estimatedBytes: 4096,
+    columnTruncated: false,
+    ...over,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mockInfo.mockResolvedValue(info);
+    mockRead.mockResolvedValue(win);
+    mockSearch.mockResolvedValue(hitResult());
+  });
+
+  const renderAndWait = async () => {
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+  };
+
+  const typeQuery = async (text: string) => {
+    fireEvent.change(screen.getByTestId("sheet-search"), { target: { value: text } });
+    // 防抖 400ms
+    await waitFor(() => expect(screen.getByTestId("sheet-search-results")).toBeTruthy(), {
+      timeout: 2000,
+    });
+    await waitFor(() => expect(mockSearch).toHaveBeenCalled(), { timeout: 2000 });
+  };
+
+  it("默认「当前」范围：未载行的命中出现在结果面板，点击跳转并选中命中格", async () => {
+    const jumpWin: SheetData = {
+      startRow: 580,
+      startCol: 0,
+      totalRows: 2000,
+      totalCols: 2,
+      truncated: false,
+      cells: Array.from({ length: 500 }, (_, i) =>
+        i === 20 ? [S(`远行命中${i}`), F(i)] : [S(`R${580 + i}`), F(i)],
+      ),
+    };
+    await renderAndWait();
+    mockRead.mockResolvedValue(jumpWin);
+    await typeQuery("远行");
+    expect(mockSearch).toHaveBeenCalledWith(
+      "/mock/a.xlsx",
+      "数据",
+      "current",
+      "远行",
+      500,
+      50 * 1024 * 1024,
+    );
+    const panel = screen.getByTestId("sheet-search-results");
+    expect(panel.textContent).toContain("当前工作表 1 处匹配");
+    expect(panel.textContent).toContain("数据");
+    expect(panel.textContent).toContain("B601");
+    fireEvent.doubleClick(screen.getByTestId("sheet-search-hit"));
+    // 命中行 600 前留 20 行上下文
+    await waitFor(() =>
+      expect(mockRead).toHaveBeenCalledWith("/mock/a.xlsx", "数据", 580, 1079, 256),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sheet-sel-status").textContent).toContain("B601"),
+    );
+  });
+
+  it("切「全表」→ 以 null 表名重搜，结果含隐藏表标记", async () => {
+    mockSearch.mockResolvedValue(
+      hitResult({
+        hits: [
+          { sheet: "汇总", hidden: false, row: 1, col: 0, value: "华东" },
+          { sheet: "废稿", hidden: true, row: 0, col: 0, value: "作废 SO-001" },
+        ],
+        totalHits: 2,
+      }),
+    );
+    render(<SheetView path="/mock/a.xlsx" className="h-full" />);
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("sheet-search-scope"), { target: { value: "all" } });
+    fireEvent.change(screen.getByTestId("sheet-search"), { target: { value: "SO-001" } });
+    await waitFor(
+      () => expect(mockSearch).toHaveBeenLastCalledWith(
+        "/mock/a.xlsx",
+        null,
+        "all",
+        "SO-001",
+        500,
+        50 * 1024 * 1024,
+      ),
+      { timeout: 2000 },
+    );
+    const panel = screen.getByTestId("sheet-search-results");
+    await waitFor(() => expect(panel.textContent).toContain("全工作簿 2 处匹配"));
+    expect(panel.textContent).toContain("废稿 ·");
+    // 点隐藏表命中 → 切表加载
+    fireEvent.doubleClick(within(panel).getAllByTestId("sheet-search-hit")[1]);
+    await waitFor(() =>
+      expect(mockRead).toHaveBeenCalledWith("/mock/a.xlsx", "废稿", 0, 499, 256),
+    );
+  });
+
+  it("预算超限：提示改用 Excel；「仍然搜索」以不限预算重跑", async () => {
+    mockSearch.mockResolvedValue(
+      hitResult({
+        hits: [],
+        totalHits: 0,
+        budgetExceeded: true,
+        estimatedBytes: 200 * 1024 * 1024,
+      }),
+    );
+    const onOpenExternal = vi.fn();
+    render(
+      <SheetView path="/mock/a.xlsx" className="h-full" onOpenExternal={onOpenExternal} />,
+    );
+    await waitFor(() => expect(screen.getByText("SO-001")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("sheet-search"), { target: { value: "远行" } });
+    await waitFor(() => expect(screen.getByTestId("sheet-search-force")).toBeTruthy(), {
+      timeout: 2000,
+    });
+    const panel = screen.getByTestId("sheet-search-results");
+    expect(panel.textContent).toContain("200 MB");
+    expect(panel.textContent).toContain("50 MB");
+    fireEvent.click(screen.getByTestId("sheet-search-open-external"));
+    expect(onOpenExternal).toHaveBeenCalledWith("/mock/a.xlsx");
+    // 仍然搜索 → budgetBytes = 0
+    mockSearch.mockResolvedValue(hitResult());
+    fireEvent.click(screen.getByTestId("sheet-search-force"));
+    await waitFor(
+      () =>
+        expect(mockSearch).toHaveBeenLastCalledWith(
+          "/mock/a.xlsx",
+          "数据",
+          "current",
+          "远行",
+          500,
+          0,
+        ),
+      { timeout: 2000 },
+    );
+  });
+
+  it("远距跳转后续载按绝对行号续接（startRow + 已载行数）", async () => {
+    const jumpWin: SheetData = {
+      startRow: 580,
+      startCol: 0,
+      totalRows: 5000,
+      totalCols: 2,
+      truncated: false,
+      cells: Array.from({ length: 500 }, (_, i) => [S(`R${580 + i}`), F(i)]),
+    };
+    await renderAndWait();
+    mockRead.mockResolvedValue(jumpWin);
+    await typeQuery("远行");
+    fireEvent.doubleClick(screen.getByTestId("sheet-search-hit"));
+    await waitFor(() =>
+      expect(mockRead).toHaveBeenCalledWith("/mock/a.xlsx", "数据", 580, 1079, 256),
+    );
+    mockRead.mockClear();
+    // 清空查询（过滤态暂停续载）→ 近底滚动从 580 + 500 = 1080 行续接
+    fireEvent.change(screen.getByTestId("sheet-search"), { target: { value: "" } });
+    fireEvent.scroll(screen.getByTestId("sheet-grid"), { target: { scrollTop: 20000 } });
+    await waitFor(() =>
+      expect(mockRead).toHaveBeenCalledWith("/mock/a.xlsx", "数据", 1080, 1579, 256),
+    );
+  });
+
+  it("清空查询后结果面板关闭", async () => {
+    await renderAndWait();
+    await typeQuery("远行");
+    expect(screen.getByTestId("sheet-search-results")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("sheet-search"), { target: { value: "" } });
+    await waitFor(() => expect(screen.queryByTestId("sheet-search-results")).toBeNull());
   });
 });

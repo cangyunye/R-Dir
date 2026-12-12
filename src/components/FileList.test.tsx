@@ -78,6 +78,8 @@ function makeProps(overrides: Partial<FileListProps> = {}) {
     onGitAction: noop,
     quickTools: [],
     onOpenWith: noop,
+    elevated: false,
+    onRunAsAdmin: noop,
     onOpenTerminal: noop,
     onOpenVscode: noop,
     onOpenGitTool: noop,

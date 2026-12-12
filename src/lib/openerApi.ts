@@ -69,6 +69,15 @@ export const openExternal = (url: string): Promise<void> => {
   return openUrl(url);
 };
 
+// ==================== v0.63 以管理员身份运行 ====================
+
+/** 当前 R-Dir 是否以管理员身份运行（仅 Windows 可能为 true；web 模式恒 false） */
+export const isAppElevated = () => invoke<boolean>("app_is_elevated");
+
+/** 以管理员身份启动本地可执行文件（exe/bat/cmd/com/msi）。
+ *  前提：R-Dir 自身已提权；未提权时后端返回 NOT_ELEVATED。 */
+export const openAsAdmin = (path: string) => invoke<void>("open_as_admin", { path });
+
 // ==================== v0.29.0 右键 VSCode / Git 打开 ====================
 
 /** 「Git 打开」工具条目（未安装的 detected=false，前端折叠组内置灰展示） */

@@ -56,6 +56,8 @@ export function PreviewBody({
   imageZoomScale,
   onImageZoomScaleChange,
   onToast,
+  structuredFullscreen,
+  onToggleStructuredFullscreen,
 }: {
   entry: FileEntry | null;
   /** 远程文件信息卡上的「下载并打开 / 浏览器打开」按钮（与双击同一条链路） */
@@ -73,6 +75,9 @@ export function PreviewBody({
   onImageZoomScaleChange?: (z: number) => void;
   /** v0.55 操作反馈（表格复制成功等；App.flashClipboardTip 下发） */
   onToast?: (text: string) => void;
+  /** v0.63 JSON/YAML/TOML 全屏态与切换（仅结构化预览分支透传；缺省 = 不出全屏按钮） */
+  structuredFullscreen?: boolean;
+  onToggleStructuredFullscreen?: () => void;
 }) {
   if (!entry) return <Placeholder />;
   const kind = previewKindOf(entry);
@@ -114,7 +119,12 @@ export function PreviewBody({
       return entry.size > PREVIEW_JSON_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
-        <JsonView entry={entry} onToast={onToast} />
+        <JsonView
+          entry={entry}
+          onToast={onToast}
+          fullscreen={structuredFullscreen}
+          onToggleFullscreen={onToggleStructuredFullscreen}
+        />
       );
     case "yaml":
     case "toml":
@@ -122,9 +132,19 @@ export function PreviewBody({
       return entry.size > PREVIEW_CONFIG_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : kind === "yaml" ? (
-        <YamlView entry={entry} onToast={onToast} />
+        <YamlView
+          entry={entry}
+          onToast={onToast}
+          fullscreen={structuredFullscreen}
+          onToggleFullscreen={onToggleStructuredFullscreen}
+        />
       ) : (
-        <TomlView entry={entry} onToast={onToast} />
+        <TomlView
+          entry={entry}
+          onToast={onToast}
+          fullscreen={structuredFullscreen}
+          onToggleFullscreen={onToggleStructuredFullscreen}
+        />
       );
     case "sheet":
       // v0.55 表格预览：calamine 只读解析，仅表格内容；50MB 前守卫回信息卡

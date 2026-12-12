@@ -29,6 +29,8 @@ export function PreviewDrawer({
   archiveUi,
   onSwitchCenter,
   onToast,
+  structuredFullscreen = false,
+  onToggleStructuredFullscreen,
 }: {
   /** 焦点窗格主选中（null = 占位提示） */
   entry: FileEntry | null;
@@ -48,6 +50,9 @@ export function PreviewDrawer({
   onSwitchCenter?: () => void;
   /** v0.55 操作反馈（表格复制成功等） */
   onToast?: (text: string) => void;
+  /** v0.63 JSON/YAML/TOML 全屏：拉门铺满整个应用窗口（不卸载内容，状态保留） */
+  structuredFullscreen?: boolean;
+  onToggleStructuredFullscreen?: () => void;
 }) {
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const t = useT();
@@ -83,25 +88,32 @@ export function PreviewDrawer({
         </button>
       )}
 
-      {/* 拉门面板（收起时平移出视口，保留 200ms 滑动动画） */}
+      {/* 拉门面板（收起时平移出视口，保留 200ms 滑动动画）。
+          v0.63 结构化预览全屏：改为 fixed 铺满窗口（z-48 低于对话框），
+          内容组件不卸载 → 展开状态/搜索词/滚动位置保留。 */}
       <div
         data-testid="preview-drawer"
         className={cn(
-          "absolute bottom-0 right-0 top-0 z-40 flex flex-col border-l bg-background/95 shadow-2xl backdrop-blur-sm transition-transform duration-200 ease-out",
-          expanded ? "translate-x-0" : "translate-x-full",
+          "bottom-0 right-0 top-0 flex flex-col border-l bg-background/95 shadow-2xl backdrop-blur-sm",
+          structuredFullscreen
+            ? "fixed left-0 z-[48] w-full border-l-0 bg-background backdrop-blur-none"
+            : "absolute z-40 transition-transform duration-200 ease-out",
+          !structuredFullscreen && (expanded ? "translate-x-0" : "translate-x-full"),
         )}
-        style={{ width }}
+        style={structuredFullscreen ? undefined : { width }}
         aria-hidden={!expanded}
       >
-        {/* 左缘拖宽手柄 */}
-        <div
-          className="absolute inset-y-0 left-0 z-10 w-1 cursor-ew-resize transition-colors hover:bg-primary/40"
-          onPointerDown={startResize}
-          onPointerMove={onResize}
-          onPointerUp={endResize}
-          onPointerCancel={endResize}
-          title={t("拖拽调宽")}
-        />
+        {/* 左缘拖宽手柄（全屏时不可拖） */}
+        {!structuredFullscreen && (
+          <div
+            className="absolute inset-y-0 left-0 z-10 w-1 cursor-ew-resize transition-colors hover:bg-primary/40"
+            onPointerDown={startResize}
+            onPointerMove={onResize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            title={t("拖拽调宽")}
+          />
+        )}
 
         {/* 头部 */}
         <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
@@ -136,7 +148,14 @@ export function PreviewDrawer({
 
         {/* 内容 */}
         <div className="min-h-0 flex-1 overflow-hidden">
-          <PreviewBody entry={entry} onOpenExternal={onOpenExternal} archiveUi={archiveUi} onToast={onToast} />
+          <PreviewBody
+            entry={entry}
+            onOpenExternal={onOpenExternal}
+            archiveUi={archiveUi}
+            onToast={onToast}
+            structuredFullscreen={structuredFullscreen}
+            onToggleStructuredFullscreen={onToggleStructuredFullscreen}
+          />
         </div>
 
         {/* 底部操作条 */}
