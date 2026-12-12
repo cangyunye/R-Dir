@@ -4704,7 +4704,7 @@ dependencies = [
 
 [[package]]
 name = "rust-file-manager"
-version = "0.63.0"
+version = "0.64.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
