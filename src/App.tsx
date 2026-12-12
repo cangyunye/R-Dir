@@ -1297,7 +1297,10 @@ useEffect(() => {
       .catch(() => {});
     void getVersion()
       .then(setAppVersion)
-      .catch(() => {});
+      .catch(() =>
+        // web 模式没有 Tauri 的 getVersion：退回构建期注入的版本，页脚/关于不显示「v—」
+        setAppVersion(typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : ""),
+      );
   }, []);
 
   /** 打开 GitHub 仓库 */
