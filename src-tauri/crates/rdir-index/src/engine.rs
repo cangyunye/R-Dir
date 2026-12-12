@@ -776,6 +776,40 @@ mod tests {
         EngineState::build(entries, 42, vec![100])
     }
 
+    /// 等目录 mtime 落盘：Windows/NTFS 上目录时间戳的更新可能晚于写操作本身
+    /// （实测 1ms 级迟到），而 `rescan` 用严格相等判定目录变更——快照前先等到
+    /// 连续 3 次采样不变，否则「无变化应返回 None」会随机假红。
+    /// 生产侧不加大容忍窗口：1ms 抖动至多换来一次保守重建（正确性不受影响）。
+    fn settle_dir_mtimes(paths: &[&std::path::Path]) {
+        let mut last: Option<Vec<i64>> = None;
+        let mut stable = 0u32;
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            let now: Vec<i64> = paths
+                .iter()
+                .map(|p| {
+                    std::fs::symlink_metadata(p)
+                        .map(|md| mtime_ms(&md))
+                        .unwrap_or(0)
+                })
+                .collect();
+            if now.iter().any(|&v| v == 0) {
+                last = None;
+                stable = 0;
+                continue;
+            }
+            if last.as_deref() == Some(now.as_slice()) {
+                stable += 1;
+                if stable >= 3 {
+                    return;
+                }
+            } else {
+                stable = 0;
+                last = Some(now);
+            }
+        }
+    }
+
     #[test]
     fn query_exts_filter() {
         let st = state_with(vec![
@@ -1068,7 +1102,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(root.join("top.txt"), "t").unwrap();
         std::fs::write(b.join("deep.txt"), "d").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        settle_dir_mtimes(&[&root, &a, &b]);
 
         let roots = vec![root.to_str().unwrap().to_string()];
         let excl = Exclusions::default();
@@ -1081,8 +1115,8 @@ mod tests {
         assert!(EngineState::rescan(&st0, &roots, &excl, fp).is_none());
 
         // 深层新增（root mtime 不变，a/b 变）
-        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(b.join("new.txt"), "n").unwrap();
+        settle_dir_mtimes(&[&b]);
         let st1 = EngineState::rescan(&st0, &roots, &excl, fp).expect("应检测到变更");
         assert!(st1
             .exact_lookup(b.join("new.txt").to_str().unwrap())
@@ -1095,9 +1129,9 @@ mod tests {
             .is_some());
 
         // 顶层新增 + 深层删除
-        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(root.join("second.log"), "s").unwrap();
         std::fs::remove_file(b.join("deep.txt")).unwrap();
+        settle_dir_mtimes(&[&root, &b]);
         let st2 = EngineState::rescan(&st1, &roots, &excl, fp).expect("应检测到变更");
         assert!(st2
             .exact_lookup(&root.join("second.log").to_string_lossy())
@@ -1128,14 +1162,14 @@ mod tests {
         let deep = root.join("l1").join("l2").join("l3");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("old.txt"), "o").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        settle_dir_mtimes(&[&root, &root.join("l1"), &root.join("l2"), &deep]);
         let roots = vec![root.to_str().unwrap().to_string()];
         let excl = Exclusions::default();
         let fp = roots_fingerprint(&roots, &excl);
         let st0 = EngineState::build_full(&roots, &excl, fp).0;
 
-        std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(deep.join("fresh.txt"), "f").unwrap();
+        settle_dir_mtimes(&[&deep]);
         let st1 = EngineState::rescan(&st0, &roots, &excl, fp).expect("深层变更必须被检出");
         assert!(st1
             .exact_lookup(deep.join("fresh.txt").to_str().unwrap())
@@ -1155,7 +1189,7 @@ mod tests {
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(root.join("doc.txt"), "d").unwrap();
         std::fs::write(inner.join("snapshot.bin"), "s").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        settle_dir_mtimes(&[&root, &appdir, &inner]);
         let roots = vec![root.to_str().unwrap().to_string()];
         let excl_none = Exclusions::default();
         let fp = roots_fingerprint(&roots, &excl_none);
