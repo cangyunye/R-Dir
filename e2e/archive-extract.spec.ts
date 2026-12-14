@@ -6,7 +6,8 @@ import { installTauriMock } from "./tauri-mock";
  * 1) 「解压」折叠组仅对可解压的压缩包出现（裸 .xz 例外——后端暂不支持）；
  * 2) 三个落点项触发 extract_archive 的 mode 参数正确（smart / folder / choose）；
  * 3) 加密包：未提供密码 → 后端「需要密码」→ 弹密码框 → 提交后就地重试成功；
- * 4) 解压失败 → 状态栏可见错误。
+ * 4) 解压失败 → 错误可见；
+ * 5)「已解压到 …」走左下角气泡卡片（与「已粘贴」同款），不再落状态栏。
  * 后端 extract_archive 由 tauri-mock 桩化（记录调用 + __rdirExtract 注入行为），
  * 真实解压链路由 Rust 单测覆盖（zip_encrypted_password_flow 等）。
  * 夹具目录 /mock/archives 独立于家目录（smoke 固定断言家目录 6 项）。
@@ -14,6 +15,9 @@ import { installTauriMock } from "./tauri-mock";
 
 const HOME = "/mock/home";
 const ARCHIVES = "/mock/archives";
+
+/** 左下角气泡卡片（App.tsx clipboardTip，与粘贴提示同款） */
+const toastCard = (page: Page) => page.locator("[data-toast-card]");
 
 test.beforeEach(async ({ page }) => {
   await installTauriMock(page);
@@ -89,7 +93,7 @@ test.describe("32B. 三种落点", () => {
     await gotoArchives(page);
     const menu = await expandExtractGroup(page, `${ARCHIVES}/sample.zip`);
     await menu.getByText("解压到此处").click();
-    await expect(page.getByText("已解压到 sample（3 项）")).toBeVisible();
+    await expect(toastCard(page)).toContainText("已解压到 sample（3 项）");
     expect(await extractCalls(page)).toHaveLength(1);
     const last = (await extractCalls(page)).at(-1)!;
     expect(last).toMatchObject({
@@ -123,7 +127,7 @@ test.describe("32B. 三种落点", () => {
     const menu = await expandExtractGroup(page, `${ARCHIVES}/sample.zip`);
     await menu.getByText("解压到…").click();
     // 提示的落点 = 新建的文件夹名（<所选目录>/sample/），不是所选目录本身
-    await expect(page.getByText("已解压到 sample（3 项）")).toBeVisible();
+    await expect(toastCard(page)).toContainText("已解压到 sample（3 项）");
     const last = (await extractCalls(page)).at(-1)!;
     expect(last).toMatchObject({
       path: `${ARCHIVES}/sample.zip`,
@@ -151,7 +155,7 @@ test.describe("32C. 加密包与失败", () => {
     await dialog.getByRole("button", { name: "解压", exact: true }).click();
     // 第二次调用带密码且成功 → 框关闭 + 成功提示
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText("已解压到 sample（3 项）")).toBeVisible();
+    await expect(toastCard(page)).toContainText("已解压到 sample（3 项）");
     const calls = await extractCalls(page);
     expect(calls).toHaveLength(2);
     expect(calls[0].password).toBeNull();
@@ -179,7 +183,7 @@ test.describe("32C. 加密包与失败", () => {
     expect(await extractCalls(page)).toHaveLength(2);
   });
 
-  test("解压失败 → 错误可见（状态栏留底）", async ({ page }) => {
+  test("解压失败 → 红色气泡可见（状态栏留底）", async ({ page }) => {
     await page.evaluate(() => {
       (window as unknown as { __rdirExtract?: () => string | undefined }).__rdirExtract =
         () => "boom: archive corrupted";
@@ -187,6 +191,7 @@ test.describe("32C. 加密包与失败", () => {
     await gotoArchives(page);
     const menu = await expandExtractGroup(page, `${ARCHIVES}/sample.zip`);
     await menu.getByText("解压到此处").click();
-    await expect(page.getByText(/boom: archive corrupted/).first()).toBeVisible();
+    await expect(toastCard(page)).toContainText(/boom: archive corrupted/);
+    await expect(page.locator("[data-statusbar]")).toContainText(/boom: archive corrupted/);
   });
 });

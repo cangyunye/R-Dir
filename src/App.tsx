@@ -6170,12 +6170,13 @@ useEffect(() => {
         );
         const out = await compressItems(paths, pane.path, format);
         refreshPane(paneId);
-        showError(t("已生成 {name}", { name: basename(out) }));
+        // 归档消息改走左下角气泡（与「已粘贴」同一张卡片），不再落状态栏小字
+        flashClipboardTip(t("已生成 {name}", { name: basename(out) }), 2400);
       } catch (e) {
-        showError(t("压缩失败：{msg}", { msg: String(e) }));
+        flashErrorTip(t("压缩失败：{msg}", { msg: String(e) }));
       }
     },
-    [tabs, refreshPane, showError],
+    [tabs, refreshPane, flashClipboardTip, flashErrorTip],
   );
 
   /** v0.32 弹解压密码框（Promise 在提交/关闭时兑现：true=已解压成功 / false=放弃） */
@@ -6226,7 +6227,8 @@ useEffect(() => {
                 .map((p) => p.id);
               if (ids.length > 0) refreshPanes(ids);
             }
-            showError(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }));
+            // 归档消息改走左下角气泡（与「已粘贴」同一张卡片），不再落状态栏小字
+            flashClipboardTip(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }), 2400);
             break;
           } catch (e) {
             const msg = String(e);
@@ -6263,7 +6265,7 @@ useEffect(() => {
         }
       }
     },
-    [tabs, refreshPane, refreshPanes, showError, showTransferError, promptExtractPassword, appConfirm],
+    [tabs, refreshPane, refreshPanes, flashClipboardTip, showTransferError, promptExtractPassword, appConfirm],
   );
 
   // 快捷键：统一 keydown 分发（动作注册表 keymap.ts）
@@ -7543,7 +7545,8 @@ useEffect(() => {
             registerTaskMeta("extract", basename(extractPw.archivePath), basename(extractPw.targetDir));
             const out = await extractArchive(extractPw.archivePath, extractPw.targetDir, "smart", password);
             refreshPane(extractPw.paneId);
-            showError(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }));
+            // 归档消息改走左下角气泡（与「已粘贴」同一张卡片）
+            flashClipboardTip(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }), 2400);
             extractPw.resolve(true);
           } catch (e) {
             const msg = String(e);

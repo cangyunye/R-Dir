@@ -42,11 +42,11 @@ test("解压撞名弹覆盖确认：覆盖重试成功 / 取消放弃", async ({
   await page.getByRole("button", { name: "取消" }).click();
   await expect(page.getByText("解压目标已存在")).toHaveCount(0);
 
-  // 再解压 → 覆盖 → 成功提示
+  // 再解压 → 覆盖 → 成功提示（走左下角气泡卡片）
   await zip.click({ button: "right" });
   await menu.getByText("解压", { exact: true }).click();
   await menu.getByText("解压到此处").click();
   await expect(page.getByText("解压目标已存在")).toBeVisible();
   await page.getByRole("button", { name: "覆盖解压" }).click();
-  await expect(page.getByText(/已解压到 sample（3 项）/)).toBeVisible({ timeout: 5000 });
+  await expect(page.locator("[data-toast-card]")).toContainText(/已解压到 sample（3 项）/);
 });

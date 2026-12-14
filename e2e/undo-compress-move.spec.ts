@@ -144,6 +144,8 @@ test.describe("Z. 压缩为 zip", () => {
       .poll(async () => (await mock(page)).compressCalls.at(-1), { timeout: 5000 })
       .toMatchObject({ paths: [`${HOME}/Notes.txt`], targetDir: HOME, format: "zip" });
     await expect(page.locator(`[data-path="${HOME}/Notes.zip"]`)).toBeVisible();
+    // 「已生成 …」走左下角气泡卡片（此前落状态栏小字）
+    await expect(page.locator("[data-toast-card]")).toContainText("已生成 Notes.zip");
   });
 
   test("Z2 多选压缩：两项一起进同一归档调用", async ({ page }) => {
