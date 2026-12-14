@@ -70,6 +70,7 @@ import type {
 import { dedupeName } from "@/lib/favorites";
 import { normalizeScpLikeSftp, parseSftpAuthority, isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
 import { backendCaps, backendKind, maxDiffLevelFor, pathScheme } from "@/lib/backends";
+import { resolvePasteSource, samePathList, systemClipboardKey } from "@/lib/clipboard-source";
 import {
   computeAlignment,
   marksFromOutcome,
@@ -269,7 +270,7 @@ import { setAnimLevelRef } from "@/lib/anim";
 import { DragGhostCards } from "@/components/DragGhost";
 import { shareStopByDir, shareList, type IconPositionMap } from "@/lib/api";
 import { loadAutoArrangeDirs, saveAutoArrangeDirs } from "@/lib/persist";
-import { type IconSize, type ViewMode } from "@/lib/types";
+import { type ClipOp, type IconSize, type ViewMode } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Scissors } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -533,6 +534,12 @@ export default function App() {
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [homePath, setHomePath] = useState("");
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
+  /** 剪贴板状态的 ref 镜像：doPasteInner 等异步流程 await 之后要读最新值（闭包可能滞后一拍） */
+  const clipboardRef = useRef<ClipboardState | null>(null);
+  const commitClipboard = useCallback((next: ClipboardState | null) => {
+    clipboardRef.current = next;
+    setClipboard(next);
+  }, []);
   /** v0.52 剪切置灰（Windows 语义）：op=cut 的路径整批半透明；随后 copy 覆盖剪贴板
    *  或粘贴/清空后自动解除——置灰派生自剪贴板，无独立状态 */
   const cutPaths = useMemo(
@@ -3440,17 +3447,42 @@ useEffect(() => {
 
   // M1 文件操作
 
+  /** 最近一次复制/剪切发起的系统剪贴板同步（写入 + 快照）。粘贴前等它落地：否则可能
+   *  读到写入前的旧文件列表，把刚复制的内容误判成「别的应用动过」 */
+  const clipboardSyncRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** 应用内复制/剪切：置应用内剪贴板，并与系统剪贴板对齐（v0.64.1）——本地路径写进
+   *  系统剪贴板（供其他应用粘贴），随后给系统文件列表拍快照存进 sysKey；粘贴时重读
+   *  比对，判断期间是否有别的应用复制/剪切过（lib/clipboard-source.ts） */
+  const stageClipboard = useCallback(
+    (op: ClipOp, list: string[]) => {
+      commitClipboard({ op, paths: list });
+      clipboardSyncRef.current = (async () => {
+        // 远程路径（SFTP/NFS）系统剪贴板放不下：不写入，只拍快照
+        if (list.every((p) => !isSftpPath(p) && !isNfsPath(p))) {
+          // best-effort：写失败不影响应用内粘贴
+          await clipboardWriteFiles(list, op === "cut").catch(() => {});
+        }
+        const key = systemClipboardKey(await clipboardReadFiles().catch(() => null));
+        // 期间已被新一轮复制/剪切或粘贴改写：不回写旧快照
+        const cur = clipboardRef.current;
+        if (cur && cur.op === op && cur.sysKey === undefined && samePathList(cur.paths, list)) {
+          commitClipboard({ ...cur, sysKey: key });
+        }
+      })();
+    },
+    [commitClipboard],
+  );
+
   const doCopy = useCallback(
     (paneId?: number, paths?: string[]) => {
       const p = paneId !== undefined ? paneId : activePane?.id;
       const list = paths ?? activePane?.selection ?? [];
       if (p === undefined || list.length === 0) return;
-      setClipboard({ op: "copy", paths: list });
+      stageClipboard("copy", list);
       flashClipboardTip(t("已复制"), 900, "copy");
-      // 跨应用：同时写入系统剪贴板文件列表（best-effort，失败不影响应用内粘贴）
-      void clipboardWriteFiles(list, false).catch(() => {});
     },
-    [activePane, flashClipboardTip],
+    [activePane, flashClipboardTip, stageClipboard],
   );
 
   const doCut = useCallback(
@@ -3458,12 +3490,10 @@ useEffect(() => {
       const p = paneId !== undefined ? paneId : activePane?.id;
       const list = paths ?? activePane?.selection ?? [];
       if (p === undefined || list.length === 0) return;
-      setClipboard({ op: "cut", paths: list });
+      stageClipboard("cut", list);
       flashClipboardTip(t("已剪切"), 900, "cut");
-      // cut=true：写 Windows DropEffect 剪切标志，资源管理器粘贴时按移动处理
-      void clipboardWriteFiles(list, true).catch(() => {});
     },
-    [activePane, flashClipboardTip],
+    [activePane, flashClipboardTip, stageClipboard],
   );
 
   /** 弹出冲突裁决弹窗，等待用户完成全部裁决；返回方案或 null（停止） */
@@ -4414,19 +4444,34 @@ useEffect(() => {
         .find((p) => p.id === pid);
       if (!pane) return;
       const dest = pane.path;
-      // 优先应用内剪贴板；为空则读系统剪贴板文件列表（跨应用粘贴）
-      let op: "copy" | "cut" = clipboard?.op ?? "copy";
-      let srcs = clipboard?.paths ?? [];
-      // 剪切数据是否来自系统剪贴板：移动成功后需清空，避免残留失效剪切项
-      let fromSystem = false;
-      if (srcs.length === 0) {
-        const sys = await clipboardReadFiles().catch(() => null);
-        if (!sys || sys.paths.length === 0) return;
-        srcs = sys.paths;
-        op = sys.cut ? "cut" : "copy";
-        fromSystem = sys.cut;
+      // 等本应用最近一次复制/剪切对系统剪贴板的写入/快照落地，再裁决来源
+      await clipboardSyncRef.current;
+      // 系统剪贴板与应用内剪贴板谁更新用谁（v0.64.1）：资源管理器 / Finder 里的复制、
+      // 剪切要能粘进来。此前应用内剪贴板非空就完全不读系统剪贴板——外部刚复制的
+      // 文件粘不进来，粘出来的是应用内上次记录的旧内容
+      const sys = await clipboardReadFiles().catch(() => null);
+      const source = resolvePasteSource(clipboardRef.current, sys);
+      if (source.kind === "none") {
+        // 此前静默返回，用户只看到「按了没反应」
+        flashClipboardTip(t("剪贴板中没有可粘贴的文件"), 1200);
+        return;
+      }
+      const op = source.op;
+      const srcs = source.paths;
+      // 系统剪贴板里有应用内没记录的内容：把应用内状态对齐过去——剪切置灰与之后的
+      // 粘贴都以它为准（冲突弹窗「停止」等中途退出时两边仍一致）
+      if (source.fresh) {
+        const cur = clipboardRef.current;
+        if (!cur || cur.op !== op || !samePathList(cur.paths, srcs)) {
+          commitClipboard({ op, paths: srcs, sysKey: systemClipboardKey(sys) });
+        }
       }
       const isCut = op === "cut";
+      /** 系统剪贴板此刻就是这批源：外部剪切，或本应用复制/剪切时写入的镜像。移动完成后
+       *  清空系统剪贴板——对齐资源管理器「剪切只粘一次」，避免残留指向已移走文件的失效
+       *  剪切项（之后在资源管理器里粘贴会报找不到源文件） */
+      const clearSystemAfterMove =
+        isCut && !!sys && sys.paths.length > 0 && samePathList(sys.paths, srcs);
       const localSrcs = srcs.filter((p) => !isSftpPath(p) && !isNfsPath(p));
       const sftpSrcs = srcs.filter((p) => isSftpPath(p));
       const nfsSrcs = srcs.filter((p) => isNfsPath(p));
@@ -4590,7 +4635,7 @@ useEffect(() => {
             // 远程剪切（跨服务器部分）：中转按复制处理，不删源
             showError(t("远程剪切暂按复制处理（不删除源文件）"));
           }
-        setClipboard(null);
+        commitClipboard(null);
         if (pasted.length > 0) {
           flashClipboardTip(t("已粘贴"), 900, "paste");
           pendingSelectRef.current = pasted;
@@ -4645,8 +4690,8 @@ useEffect(() => {
             pushOp({ kind: "move", pairs: r.moved, dest, srcPane: pid, destPane: pid });
             pasted.push(...r.moved.map(([, to]) => to));
             movedFrom.push(...r.moved.map(([from]) => from));
-            // 消费外部剪切：源已移走，清空系统剪贴板（与资源管理器行为一致）
-            if (isCut && fromSystem) void clipboardClearFiles().catch(() => {});
+            // 剪切已消费：源已移走，清空系统剪贴板里的这批文件（与资源管理器行为一致）
+            if (clearSystemAfterMove) void clipboardClearFiles().catch(() => {});
           } else if (r.created) {
             pushOp({
               kind: "copy",
@@ -4663,7 +4708,7 @@ useEffect(() => {
           // 纯远程剪切粘贴：v0.2 按复制处理（不删源）
           showError(t("远程剪切暂按复制处理（不删除源文件）"));
         }
-        setClipboard(null);
+        commitClipboard(null);
         if (pasted.length > 0) {
           // v0.53 粘贴完成也发中央气泡（与已复制/已剪切同款，此前只有状态栏进度）
           flashClipboardTip(t("已粘贴"), 900, "paste");
@@ -4690,7 +4735,7 @@ useEffect(() => {
         showTransferError(e, localSrcs);
       }
     },
-    [clipboard, activePane, tabs, refreshPane, refreshPanes, listDir, showError, showTransferError, pushOp, isSftpPath, runTransfer, promptConflicts, flashClipboardTip],
+    [commitClipboard, activePane, tabs, refreshPane, refreshPanes, listDir, showError, showTransferError, pushOp, isSftpPath, runTransfer, promptConflicts, flashClipboardTip],
   );
   doPasteLatestRef.current = doPasteInner;
 

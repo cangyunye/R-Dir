@@ -98,6 +98,10 @@ export type ClipOp = "copy" | "cut";
 export interface ClipboardState {
   op: ClipOp;
   paths: string[];
+  /** 复制/剪切发起后系统剪贴板文件列表的快照指纹（lib/clipboard-source.ts）：
+   *  粘贴时比对，判断期间是否有别的应用动过系统剪贴板。
+   *  undefined = 快照还没拍完；null = 当时读不到系统剪贴板 */
+  sysKey?: string | null;
 }
 
 /** 一条同名冲突（Rust ops::Conflict，camelCase） */

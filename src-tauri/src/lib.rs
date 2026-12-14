@@ -3237,12 +3237,13 @@ fn clipboard_write_files(paths: Vec<String>, cut: Option<bool>) -> Result<(), St
     clipboard::write_file_list(&paths, cut.unwrap_or(false))
 }
 
-/// 系统剪贴板文件列表（跨应用粘贴）：paths + 剪切标志
+/// 系统剪贴板文件列表（跨应用粘贴）：paths + 剪切标志。
+/// cut=null：该平台系统剪贴板不表达剪切语义（macOS），前端沿用应用内剪贴板的 op
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClipboardFilesPayload {
     paths: Vec<String>,
-    cut: bool,
+    cut: Option<bool>,
 }
 
 /// 从系统剪贴板读取文件列表（跨应用粘贴），含剪切/移动语义标志。

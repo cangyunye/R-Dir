@@ -8,8 +8,10 @@
 /// 系统剪贴板中的文件列表及语义标志
 pub struct ClipboardFiles {
     pub paths: Vec<String>,
-    /// true = 剪切（移动语义）：粘贴方完成移动后应删除源；资源管理器同理
-    pub cut: bool,
+    /// true = 剪切（移动语义）：粘贴方完成移动后应删除源；资源管理器同理。
+    /// None = 该平台的系统剪贴板不表达剪切语义（macOS Finder 无文件剪切，读到的
+    /// 一律按 None 返回，由前端沿用应用内剪贴板的 op）
+    pub cut: Option<bool>,
 }
 
 /// 把一批文件路径写入系统剪贴板（供其他应用粘贴）；cut=true 表示剪切。
@@ -62,7 +64,7 @@ mod imp {
             let Some(objs) = pb.readObjectsForClasses_options(&classes, None) else {
                 return Ok(ClipboardFiles {
                     paths: Vec::new(),
-                    cut: false,
+                    cut: None,
                 });
             };
             let mut out = Vec::new();
@@ -74,10 +76,7 @@ mod imp {
                     }
                 }
             }
-            Ok(ClipboardFiles {
-                paths: out,
-                cut: false,
-            })
+            Ok(ClipboardFiles { paths: out, cut: None })
         }
     }
 
@@ -97,9 +96,14 @@ mod imp {
     /// 剪切标志所在注册格式：Explorer 写 Preferred，部分旧程序只认 DropEffect
     const DROP_EFFECT_FORMATS: [&str; 2] = ["Preferred DropEffect", "DropEffect"];
 
+    /// 剪贴板打开尝试数：被其他进程（剪贴板历史服务、剪贴板管理器…）占着时
+    /// OpenClipboard 报拒绝访问，clipboard-win 每次重试间隔 5ms（≥5.4.3；5.4.1 及
+    /// 之前是 Sleep(0)，占用期间 10 次重试在微秒内全部失败）
+    const OPEN_ATTEMPTS: usize = 10;
+
     pub fn write_file_list(paths: &[String], cut: bool) -> Result<(), String> {
         // Clipboard 需在操作期间保持打开
-        let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+        let _clip = Clipboard::new_attempts(OPEN_ATTEMPTS).map_err(|e| e.to_string())?;
         // FileList setter 不清空剪贴板，先手动清，避免上一次的 DropEffect 等旧格式残留
         let _ = raw::empty();
         formats::FileList
@@ -124,17 +128,17 @@ mod imp {
         if !formats::FileList.is_format_avail() {
             return Ok(ClipboardFiles {
                 paths: Vec::new(),
-                cut: false,
+                cut: None,
             });
         }
-        let _clip = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+        let _clip = Clipboard::new_attempts(OPEN_ATTEMPTS).map_err(|e| e.to_string())?;
         let mut out: Vec<String> = Vec::new();
         formats::FileList
             .read_clipboard(&mut out)
             .map_err(|e| format!("读取系统剪贴板失败：{e}"))?;
         Ok(ClipboardFiles {
             paths: out,
-            cut: read_cut_flag(),
+            cut: Some(read_cut_flag()),
         })
     }
 
@@ -159,7 +163,7 @@ mod imp {
     }
 
     pub fn clear() {
-        if let Ok(clip) = Clipboard::new_attempts(10) {
+        if let Ok(clip) = Clipboard::new_attempts(OPEN_ATTEMPTS) {
             let _ = raw::empty();
             drop(clip);
         }
@@ -176,7 +180,7 @@ mod imp {
     pub fn read_file_list() -> Result<ClipboardFiles, String> {
         Ok(ClipboardFiles {
             paths: Vec::new(),
-            cut: false,
+            cut: None,
         })
     }
     pub fn clear() {}
@@ -201,7 +205,60 @@ mod tests {
             "读回应包含 {p}，实际 {:?}",
             got.paths
         );
-        assert!(!got.cut);
+        assert_eq!(got.cut, None, "Finder 无文件剪切，系统剪贴板不表达剪切语义");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    /// 建临时文件并返回其路径（系统剪贴板只存路径，粘贴方按路径取文件）
+    fn temp_probe() -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("rdir-clip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("clip.txt");
+        std::fs::write(&f, "x").unwrap();
+        let p = f.to_string_lossy().to_string();
+        (dir, p)
+    }
+
+    /// 写入 → 读回：路径一致，剪切标志经 Preferred DropEffect 往返后仍可还原。
+    /// 此前剪贴板往返只有 macOS 用例，Windows 读写路径从未被测试覆盖。
+    fn roundtrip(cut: bool) {
+        let (dir, p) = temp_probe();
+        write_file_list(std::slice::from_ref(&p), cut).unwrap();
+        let got = read_file_list().unwrap();
+        assert!(
+            got.paths.contains(&p),
+            "读回应包含 {p}，实际 {:?}",
+            got.paths
+        );
+        assert_eq!(got.cut, Some(cut));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "会覆盖系统剪贴板，需 cargo test -- --ignored 显式运行"]
+    fn clipboard_roundtrip_copy() {
+        roundtrip(false);
+    }
+
+    #[test]
+    #[ignore = "会覆盖系统剪贴板，需 cargo test -- --ignored 显式运行"]
+    fn clipboard_roundtrip_cut() {
+        roundtrip(true);
+    }
+
+    #[test]
+    #[ignore = "会清空系统剪贴板，需 cargo test -- --ignored 显式运行"]
+    fn clipboard_clear_empties_file_list() {
+        let (dir, p) = temp_probe();
+        write_file_list(std::slice::from_ref(&p), false).unwrap();
+        clear();
+        let got = read_file_list().unwrap();
+        assert!(got.paths.is_empty(), "清空后不应再读到文件，实际 {:?}", got.paths);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

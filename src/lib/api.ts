@@ -268,10 +268,11 @@ export const moveEntriesPlan = async (
   return pairs;
 };
 
-/** 系统剪贴板中的文件列表（跨应用粘贴）；cut=true 表示剪切/移动语义 */
+/** 系统剪贴板中的文件列表（跨应用粘贴）；cut=true 表示剪切/移动语义，
+ *  null = 该平台系统剪贴板不表达剪切语义（macOS Finder 无文件剪切） */
 export interface ClipboardFiles {
   paths: string[];
-  cut: boolean;
+  cut: boolean | null;
 }
 
 /** 把文件列表写入系统剪贴板（跨应用复制/剪切，best-effort；cut=true 资源管理器按移动处理） */

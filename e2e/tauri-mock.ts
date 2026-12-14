@@ -605,6 +605,20 @@ export async function installTauriMock(page: Page): Promise<void> {
         return moveInFs(paths, dest);
       },
       move_entries: (a) => moveInFs((a.paths as string[]) ?? [], String(a.dest)),
+      // v0.64.1 系统剪贴板（与资源管理器 / Finder 互操作的粘贴来源裁决）：桩内维护一份
+      // 「系统剪贴板」，clipboard_write_files 写入、clipboard_read_files 读出。用例直接改写
+      // __RDIR_E2E_MOCK__.sysClipboard，模拟在外部应用里复制（cut=false）/ 剪切（cut=true）；
+      // cut=null 模拟 macOS（系统剪贴板不表达剪切语义）
+      clipboard_read_files: () => ({ paths: [...sysClipboard.paths], cut: sysClipboard.cut }),
+      clipboard_write_files: (a) => {
+        sysClipboard.paths = [...((a.paths as string[]) ?? [])];
+        sysClipboard.cut = Boolean(a.cut);
+      },
+      clipboard_clear_files: () => {
+        sysClipboard.paths = [];
+        sysClipboard.cut = null;
+        clipboardClears.push(null);
+      },
       // v0.34.1 压缩回归：目标目录追加 <首项去扩展名>.<zip|tar|tar.gz> 归档条目，返回归档路径
       compress_items: (a) => {
         const paths = (a.paths as string[]) ?? [];
@@ -1648,6 +1662,10 @@ export async function installTauriMock(page: Page): Promise<void> {
     const sftpConnectCancels: string[] = [];
     /** 挂起模式下的在途连接：requestId → reject（sftp_cancel_connect 命中即以 CANCELLED 落定） */
     const sftpConnectPending = new Map<string, (reason: unknown) => void>();
+    /** v0.64.1 系统剪贴板桩：见 handlers.clipboard_read_files。用例改写它 = 模拟外部应用复制/剪切 */
+    const sysClipboard: { paths: string[]; cut: boolean | null } = { paths: [], cut: false };
+    /** clipboard_clear_files 调用记录（剪切粘贴完成后清空系统剪贴板的回归用） */
+    const clipboardClears: unknown[] = [];
     /** copy_entries_plan 调用记录（v0.32 同名目录「覆盖」裁决回归用） */
     const copyPlans: {
       paths: string[];
@@ -1755,7 +1773,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       }
       return origFetch ? origFetch(input, init) : Promise.reject(new Error("fetch unavailable"));
     }) as typeof window.fetch;
-    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, gitCheckouts, gitOps, zipEdits, servers: SFTP_SERVERS };
+    (window as unknown as Record<string, unknown>).__RDIR_E2E_MOCK__ = { HOME, FS, opened, winCmds, runCmds, listDirCalls, uploads, downloads, sftpExport, sftpImport, sftpDownloads, relays, sftpSetGroup, sftpConnects, sftpConnectRequests, sftpConnectCancels, copyPlans, movePlans, compressCalls, extractCalls, shortcutCalls, gitCheckouts, gitOps, zipEdits, sysClipboard, clipboardClears, servers: SFTP_SERVERS };
   });
 }
 
