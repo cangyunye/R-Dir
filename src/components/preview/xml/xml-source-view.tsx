@@ -1,5 +1,6 @@
 import { useT } from '@/lib/LanguageProvider';
 import { cn } from '@/lib/utils';
+import { splitByHits, type HitRange, type TextHit } from '@/lib/source-search';
 
 type Token = { text: string; kind: 'punct' | 'tag' | 'attr' | 'value' | 'comment' | 'text' };
 
@@ -93,12 +94,17 @@ export type XmlSourceViewProps = {
   source: string;
   /** 解析中断所在行（1 起），高亮该行 */
   errorLine?: number;
+  /** 搜索命中的行内区间（0 起行下标 → 该行命中）；空/缺省 = 不搜索 */
+  hitsByLine?: ReadonlyMap<number, readonly HitRange[]>;
+  /** 当前命中：所在行整行浅底 + 该条命中反色，长行换行里也容易找到 */
+  activeHit?: TextHit;
 };
 
-const MAX_SOURCE_LINES = 5000;
+/** 源码态最多渲染的行数（XmlTreePanel 的源码搜索按同一口径，超出部分搜不到） */
+export const MAX_SOURCE_LINES = 5000;
 
 /** 源码态：左侧行号、右侧高亮文本；长行换行而不是横向滚动。 */
-export function XmlSourceView({ source, errorLine }: XmlSourceViewProps) {
+export function XmlSourceView({ source, errorLine, hitsByLine, activeHit }: XmlSourceViewProps) {
   const t = useT();
   const allLines = source.split('\n');
   const lines = allLines.slice(0, MAX_SOURCE_LINES);
@@ -109,25 +115,70 @@ export function XmlSourceView({ source, errorLine }: XmlSourceViewProps) {
       {lines.map((line, index) => {
         const no = index + 1;
         const isError = no === errorLine;
+        const isActiveLine = !isError && activeHit?.line === index;
+        const hits = hitsByLine?.get(index);
+        // 逐 token 上语法色；有命中的行再按整行区间切段套 <mark>（命中可跨 token）。
+        // 活动命中按区间精确到单条（同一行可能有多条）。
+        let offset = 0;
+        const tokens = tokenizeXmlLine(line).map((token, tokenIndex) => {
+          const from = offset;
+          offset += token.text.length;
+          if (!hits?.length) {
+            return (
+              <span key={tokenIndex} className={KIND_CLASS[token.kind]}>
+                {token.text}
+              </span>
+            );
+          }
+          let partOffset = 0;
+          return splitByHits(token.text, from, hits).map((part, partIndex) => {
+            const start = from + partOffset;
+            partOffset += part.text.length;
+            if (!part.hit) {
+              return (
+                <span key={`${tokenIndex}-${partIndex}`} className={KIND_CLASS[token.kind]}>
+                  {part.text}
+                </span>
+              );
+            }
+            const active =
+              !!activeHit &&
+              activeHit.line === index &&
+              activeHit.start === start &&
+              activeHit.length === part.text.length;
+            return (
+              <mark
+                key={`${tokenIndex}-${partIndex}`}
+                data-xml-hit={active ? 'active' : undefined}
+                className={cn(
+                  'rounded-[2px]',
+                  active
+                    ? 'bg-[var(--xml-hit-fg)] text-[var(--xml-hit-bg)]'
+                    : 'bg-[var(--xml-hit-bg)] text-[var(--xml-hit-fg)]',
+                )}
+              >
+                {part.text}
+              </mark>
+            );
+          });
+        });
         return (
           <div
             key={no}
+            data-line={no}
             data-error-line={isError ? '' : undefined}
             className={cn(
               'flex items-start',
-              isError && 'bg-[color-mix(in_srgb,var(--xml-warn-fg)_14%,transparent)] shadow-[inset_2px_0_0_var(--xml-warn-fg)]',
+              isError &&
+                'bg-[color-mix(in_srgb,var(--xml-warn-fg)_14%,transparent)] shadow-[inset_2px_0_0_var(--xml-warn-fg)]',
+              isActiveLine &&
+                'bg-[color-mix(in_srgb,var(--xml-hit-bg)_22%,transparent)] shadow-[inset_2px_0_0_var(--xml-hit-bg)]',
             )}
           >
             <span className="w-[38px] shrink-0 select-none pr-2.5 text-right text-[10.5px] text-muted-foreground">
               {no}
             </span>
-            <code className="min-w-0 flex-1 pr-3 break-words whitespace-pre-wrap">
-              {tokenizeXmlLine(line).map((token, tokenIndex) => (
-                <span key={tokenIndex} className={KIND_CLASS[token.kind]}>
-                  {token.text}
-                </span>
-              ))}
-            </code>
+            <code className="min-w-0 flex-1 pr-3 break-words whitespace-pre-wrap">{tokens}</code>
           </div>
         );
       })}

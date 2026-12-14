@@ -1097,4 +1097,57 @@ test.describe("XML 树形预览（v0.57）", () => {
     await expect(xml).toContainText("manifest");
     await expect(xml.getByRole("button", { name: "查看源码" })).toBeVisible();
   });
+
+  test("X3 源码态搜索：高亮命中 + 活动命中 + 滚动定位（长文件）", async ({ page }) => {
+    await openPreview(page);
+    await gotoXml(page);
+    await page.locator(`[data-path="${XML}/long.xml"]`).click();
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toContainText("root");
+    await xml.getByRole("button", { name: "源码" }).click();
+    await expect(page.locator("[data-xml-source]")).toContainText("needle");
+    // 窄抽屉：搜索框折叠为图标，点开后输入
+    await xml.getByRole("button", { name: "搜索", exact: true }).click();
+    await xml.getByLabel("搜索标签、属性或文本").fill("needle");
+
+    const active = page.locator('[data-xml-source] mark[data-xml-hit="active"]');
+    await expect(active).toHaveText("needle");
+    await expect(xml.getByText("1 / 1")).toBeVisible();
+    // needle 在第 62 行：源码滚动容器应已离开顶部
+    await expect
+      .poll(async () => page.locator("[data-xml-source]").evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+  });
+
+  test("X4 树态搜到后切源码：查询词保留并自动定位到命中", async ({ page }) => {
+    await openPreview(page);
+    await gotoXml(page);
+    await page.locator(`[data-path="${XML}/long.xml"]`).click();
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toContainText("root");
+    await xml.getByRole("button", { name: "搜索", exact: true }).click();
+    await xml.getByLabel("搜索标签、属性或文本").fill("needle");
+    await expect(xml.getByText("1 / 1")).toBeVisible();
+
+    await xml.getByRole("button", { name: "源码" }).click();
+    await expect(page.locator('[data-xml-source] mark[data-xml-hit="active"]')).toHaveText("needle");
+    await expect
+      .poll(async () => page.locator("[data-xml-source]").evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+  });
+
+  test("X5 源码态无匹配：代码保持可见、不显示命中计数", async ({ page }) => {
+    await openPreview(page);
+    await gotoXml(page);
+    await page.locator(`[data-path="${XML}/AndroidManifest.xml"]`).click();
+    const xml = page.getByTestId("preview-xml");
+    await expect(xml).toContainText("manifest");
+    await xml.getByRole("button", { name: "源码" }).click();
+    await expect(page.locator("[data-xml-source]")).toContainText("manifest");
+    await xml.getByRole("button", { name: "搜索", exact: true }).click();
+    await xml.getByLabel("搜索标签、属性或文本").fill("zzz-no-hit");
+    await expect(page.locator("[data-xml-source] mark")).toHaveCount(0);
+    await expect(xml.getByText(/^\d+ \/ \d+$/)).toHaveCount(0);
+    await expect(page.locator("[data-xml-source]")).toContainText("manifest");
+  });
 });

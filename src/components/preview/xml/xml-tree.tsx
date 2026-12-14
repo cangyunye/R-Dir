@@ -5,7 +5,7 @@ import { ContextMenu, type ContextMenuItem } from './context-menu';
 import { TreeRowView } from './tree-row';
 import { TreeStatusBar } from './tree-status-bar';
 import { TreeToolbar } from './tree-toolbar';
-import { XmlSourceView } from './xml-source-view';
+import { MAX_SOURCE_LINES, XmlSourceView } from './xml-source-view';
 import {
   EXPAND_ALL_LIMIT,
   allExpandableIds,
@@ -17,6 +17,7 @@ import {
   searchHits,
   type TreeRow,
 } from '@/lib/xml-tree';
+import { findTextHits, type TextHit } from '@/lib/source-search';
 import { useT } from '@/lib/LanguageProvider';
 import { cn } from '@/lib/utils';
 import { DEFAULT_VIEWPORT_H, ROW_HEIGHT, visibleRange } from '@/lib/virtual-scroll';
@@ -114,19 +115,48 @@ export function XmlTreePanel({
     setMenu((previous) => ({ ...previous, open: false, row: null }));
   }, [indexed]);
 
-  const hits = useMemo(
+  const treeHits = useMemo(
     () => (indexed ? searchHits(indexed.root, query, nodesOnly) : []),
     [indexed, query, nodesOnly],
   );
 
   const rows = useMemo(
-    () => (indexed ? flattenRows(indexed.root, { expanded, nodesOnly, query }, hits) : []),
-    [indexed, expanded, nodesOnly, query, hits],
+    () => (indexed ? flattenRows(indexed.root, { expanded, nodesOnly, query }, treeHits) : []),
+    [indexed, expanded, nodesOnly, query, treeHits],
   );
 
   useEffect(() => {
-    setHitIndex((current) => (hits.length ? Math.min(current, hits.length - 1) : 0));
-  }, [hits.length]);
+    setHitIndex((current) => (treeHits.length ? Math.min(current, treeHits.length - 1) : 0));
+  }, [treeHits.length]);
+
+  // ===== 源码态搜索：树搜索只覆盖 outline 里的 tag/attr/text，源码按文本另算
+  // 命中（注释、CDATA、超出 outline 截断上限的内容也能搜到并直接定位）。
+  // 两态各用一套命中与计数，切换视图保留查询词。
+  const [sourceHitIndex, setSourceHitIndex] = useState(0);
+  const sourceLines = useMemo(
+    () => (source ? source.split('\n').slice(0, MAX_SOURCE_LINES) : []),
+    [source],
+  );
+  const textHits = useMemo(
+    () => (view === 'source' && query.trim() ? findTextHits(sourceLines, query) : []),
+    [view, sourceLines, query],
+  );
+  const sourceHitsByLine = useMemo(() => {
+    const map = new Map<number, TextHit[]>();
+    for (const hit of textHits) {
+      const list = map.get(hit.line);
+      if (list) list.push(hit);
+      else map.set(hit.line, [hit]);
+    }
+    return map;
+  }, [textHits]);
+  const activeSourceHit = textHits.length
+    ? textHits[Math.min(sourceHitIndex, textHits.length - 1)]
+    : undefined;
+
+  useEffect(() => {
+    setSourceHitIndex((current) => (textHits.length ? Math.min(current, textHits.length - 1) : 0));
+  }, [textHits.length]);
 
   // 窄抽屉（R-Dir 预览栏默认 360）：工具栏搜索折叠成图标，点开后在第二行展开。
   useEffect(() => {
@@ -229,9 +259,21 @@ export function XmlTreePanel({
     return () => cancelAnimationFrame(frame);
   }, [rows, view, selected, scrollToRow]);
 
+  /** 切到源码态的瞬间：从树当前选中节点所在行起定位（右键「在源码中查看」也走这里） */
+  const prevViewRef = useRef<'tree' | 'source'>(view);
+  useEffect(() => {
+    const entering = prevViewRef.current !== 'source' && view === 'source';
+    prevViewRef.current = view;
+    if (!entering) return;
+    const line = selection?.node.line;
+    const index = line ? textHits.findIndex((hit) => hit.line + 1 >= line) : 0;
+    setSourceHitIndex(index > 0 ? index : 0);
+  }, [view, selection, textHits]);
+
   const handleQuery = (next: string) => {
     setQuery(next);
     setHitIndex(0);
+    setSourceHitIndex(0);
     const nextHits = indexed ? searchHits(indexed.root, next, nodesOnly) : [];
     const first = nextHits[0]?.rowId ?? null;
     setSelected(first);
@@ -239,10 +281,17 @@ export function XmlTreePanel({
   };
 
   const jump = (delta: number) => {
-    if (!hits.length) return;
-    const next = (hitIndex + delta + hits.length) % hits.length;
+    // 源码态按文本命中循环（滚动交给定位 effect），树态维持原行为
+    if (view === 'source') {
+      if (!textHits.length) return;
+      const base = Math.min(sourceHitIndex, textHits.length - 1);
+      setSourceHitIndex((base + delta + textHits.length) % textHits.length);
+      return;
+    }
+    if (!treeHits.length) return;
+    const next = (hitIndex + delta + treeHits.length) % treeHits.length;
     setHitIndex(next);
-    const rowId = hits[next].rowId;
+    const rowId = treeHits[next].rowId;
     setSelected(rowId);
     pendingScrollRef.current = rowId;
   };
@@ -385,22 +434,25 @@ export function XmlTreePanel({
     return [...banners].sort((a, b) => priority[a.kind] - priority[b.kind]).slice(0, 2);
   }, [banners]);
 
-  // 源码态定位中断行（XmlSourceView 给滚动容器与错误行挂了 data 属性）。
+  // 源码态滚动定位：有搜索命中滚命中，否则滚解析中断行（XmlSourceView 给滚动容器
+  // 与每行挂了 data 属性）。
   useEffect(() => {
-    if (view !== 'source' || !errorLine) return;
+    if (view !== 'source') return;
+    const line = activeSourceHit ? activeSourceHit.line + 1 : errorLine;
+    if (!line) return;
     const frame = requestAnimationFrame(() => {
       const scroll = containerRef.current?.querySelector<HTMLElement>('[data-xml-source]');
-      const error = scroll?.querySelector<HTMLElement>('[data-error-line]');
-      if (!scroll || !error) return;
+      const target = scroll?.querySelector<HTMLElement>(`[data-line="${line}"]`);
+      if (!scroll || !target) return;
       scroll.scrollTop = Math.max(
         0,
-        error.offsetTop - scroll.offsetTop - (scroll.clientHeight - error.offsetHeight) / 2,
+        target.offsetTop - scroll.offsetTop - (scroll.clientHeight - target.offsetHeight) / 2,
       );
     });
     return () => cancelAnimationFrame(frame);
-  }, [view, errorLine, source]);
+  }, [view, errorLine, source, activeSourceHit]);
 
-  const noMatch = !!indexed && !!query.trim() && hits.length === 0 && !loading;
+  const noMatch = !!indexed && !!query.trim() && treeHits.length === 0 && !loading;
 
   return (
     <section
@@ -438,8 +490,8 @@ export function XmlTreePanel({
           onViewChange={changeView}
           query={query}
           onQueryChange={handleQuery}
-          hitIndex={hitIndex}
-          hitTotal={hits.length}
+          hitIndex={view === 'source' ? sourceHitIndex : hitIndex}
+          hitTotal={view === 'source' ? textHits.length : treeHits.length}
           onPrevHit={() => jump(-1)}
           onNextHit={() => jump(1)}
           nodesOnly={nodesOnly}
@@ -496,7 +548,12 @@ export function XmlTreePanel({
               {sourceError}
             </div>
           ) : (
-            <XmlSourceView source={source ?? ''} errorLine={errorLine} />
+            <XmlSourceView
+              source={source ?? ''}
+              errorLine={errorLine}
+              hitsByLine={textHits.length ? sourceHitsByLine : undefined}
+              activeHit={activeSourceHit}
+            />
           )
         ) : binaryNotice ? (
           <div className="grid h-full place-items-center gap-2 p-6 text-center">

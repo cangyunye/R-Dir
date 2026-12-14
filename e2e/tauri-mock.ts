@@ -46,6 +46,13 @@ export async function installTauriMock(page: Page): Promise<void> {
       ["/mock/xml/AndroidManifest.xml"]:
         '<?xml version="1.0" encoding="utf-8"?>\n<manifest package="com.example.mewmew">\n  <uses-permission android:name="android.permission.INTERNET" />\n  <application android:name=".App">\n    <activity android:name=".MainActivity" />\n  </application>\n</manifest>',
       ["/mock/xml/broken.xml"]: '<manifest>\n  <application>\n    <activity android:name=".Broken"',
+      // 源码态搜索夹具：62 行，needle 在末尾附近——用于验证「源码搜索高亮 + 滚动定位」
+      ["/mock/xml/long.xml"]: [
+        "<root>",
+        ...Array.from({ length: 60 }, (_, i) => `  <item id="i${i + 1}"/>`),
+        "  <needle/>",
+        "</root>",
+      ].join("\n"),
       // v0.42 未知类型试探夹具：无扩展名文本（有内容；注意夹具目录是 /mock/probe，不在家目录下）
       ["/mock/probe/payload"]: "payload probe line\n第二行\n",
       // v0.61 YAML / TOML 树形预览夹具（独立目录，避开家目录/配置目录既有计数断言）
@@ -72,6 +79,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       "/mock/xml": [
         { name: "AndroidManifest.xml", size: 512 },
         { name: "broken.xml", size: 256 },
+        { name: "long.xml", size: 4096 },
       ],
       // v0.61 YAML / TOML 树形预览夹具（独立顶层目录）
       "/mock/config": [
@@ -137,7 +145,7 @@ export async function installTauriMock(page: Page): Promise<void> {
       // 超出详情名称列但装得进行宽（重命名扩宽后应完整可见）；ASCII 长名用于
       // 大图标重命名框向右重叠邻格文件名的层级断言
       "/mock/longnames": [
-        { name: "超长文件名悬停与重命名完整展示测试".repeat(3) + ".txt", size: 123 },
+        { name: "超长文件名悬停与重命名完整展示测试".repeat(4) + ".txt", size: 123 },
         { name: "A".repeat(96) + ".txt", size: 456 },
         // 树形列表悬停夹具：宽度超过整行（无大小/时间列可盖，重命名也放不下全名）
         { name: "B".repeat(130) + ".txt", size: 789 },
@@ -479,6 +487,31 @@ export async function installTauriMock(page: Page): Promise<void> {
             encoding: "GBK",
             lossy: false,
             issue: { kind: "parse", line: 3, message: "XML 提前结束（缺少闭合标签）" },
+          };
+        }
+        if (p === "/mock/xml/long.xml") {
+          const items = Array.from({ length: 60 }, (_, i) => ({
+            tag: "item",
+            attrs: [{ name: "id", value: `i${i + 1}` }],
+            text: "",
+            line: i + 2,
+            children: [],
+          }));
+          return {
+            root: {
+              tag: "root",
+              attrs: [],
+              text: "",
+              line: 1,
+              children: [
+                ...items,
+                { tag: "needle", attrs: [], text: "", line: 62, children: [] },
+              ],
+            },
+            nodeCount: 62,
+            truncated: false,
+            encoding: "UTF-8",
+            lossy: false,
           };
         }
         if (p !== "/mock/xml/AndroidManifest.xml") return null;

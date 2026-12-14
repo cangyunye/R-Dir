@@ -118,6 +118,57 @@ describe("XmlView 树形预览（v0.57）", () => {
     expect(document.querySelector("[data-xml-source]")?.textContent).toContain("manifest");
   });
 
+  it("源码态搜索：按文本高亮 <mark>、计数指向源码命中、可跳下一个", async () => {
+    render(<XmlView entry={entry()} />);
+    await waitFor(() => expect(screen.getByText("manifest")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
+    await waitFor(() => expect(document.querySelector("[data-xml-source]")).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText("搜索标签、属性或文本"), { target: { value: "activity" } });
+    // activity 在源码第 3 行出现两次（标签名 + .MainActivity 属性值）
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-xml-source] mark").length).toBe(2),
+    );
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(document.querySelector('[data-xml-source] mark[data-xml-hit="active"]')?.textContent).toBe(
+      "activity",
+    );
+
+    // 下一个匹配：计数推进，活动命中精确到第二条（同行的 .MainActivity）
+    fireEvent.click(screen.getByRole("button", { name: "下一个匹配" }));
+    await waitFor(() => expect(screen.getByText("2 / 2")).toBeTruthy());
+    expect(
+      document.querySelectorAll('[data-xml-source] mark[data-xml-hit="active"]').length,
+    ).toBe(1);
+    expect(document.querySelector('[data-xml-source] mark[data-xml-hit="active"]')?.textContent).toBe(
+      "Activity",
+    );
+  });
+
+  it("源码态无匹配：代码保持可见、不显示计数", async () => {
+    render(<XmlView entry={entry()} />);
+    await waitFor(() => expect(screen.getByText("manifest")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
+    await waitFor(() => expect(document.querySelector("[data-xml-source]")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("搜索标签、属性或文本"), { target: { value: "zzz-no-hit" } });
+    await waitFor(() => expect(document.querySelectorAll("[data-xml-source] mark").length).toBe(0));
+    expect(document.querySelector("[data-xml-source]")?.textContent).toContain("manifest");
+    expect(screen.queryByText(/^\d+ \/ \d+$/)).toBeNull();
+  });
+
+  it("树态搜到后切源码：保留查询词，源码态自动定位到命中", async () => {
+    render(<XmlView entry={entry()} />);
+    await waitFor(() => expect(screen.getByText("manifest")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("搜索标签、属性或文本"), { target: { value: "activity" } });
+    await waitFor(() => expect(screen.getByText("1 / 2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
+    await waitFor(() => expect(document.querySelector("[data-xml-source]")).toBeTruthy());
+    // 查询词带进源码态，命中直接高亮并标记活动命中
+    await waitFor(() => expect(document.querySelectorAll("[data-xml-source] mark").length).toBe(2));
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(document.querySelector('[data-xml-source] mark[data-xml-hit="active"]')).toBeTruthy();
+  });
+
   it("二进制/无根节点回退：不伪造树，给两个出口", async () => {
     mockOutline.mockResolvedValueOnce({
       root: null,
