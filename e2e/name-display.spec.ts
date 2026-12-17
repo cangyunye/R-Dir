@@ -9,7 +9,7 @@ import { installTauriMock } from "./tauri-mock";
  * 3) 详情/树形：重命名框按内容扩宽到行尾，长名完整可见并盖住大小/修改时间列。
  */
 const DIR = "/mock/longnames";
-const CN_NAME = "超长文件名悬停与重命名完整展示测试".repeat(3) + ".txt";
+const CN_NAME = "超长文件名悬停与重命名完整展示测试".repeat(4) + ".txt";
 const CN_PATH = `${DIR}/${CN_NAME}`;
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const ASCII_NAME = "A".repeat(96) + ".txt";
