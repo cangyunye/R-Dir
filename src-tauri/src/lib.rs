@@ -256,6 +256,25 @@ fn emit_shell_mode_changed(app: &tauri::AppHandle) {
 struct TrayLabels {
     open: std::sync::Mutex<String>,
     quit: std::sync::Mutex<String>,
+    /// 当前托盘的菜单项句柄（仅 Windows；更新文案时只改文字，不重建托盘）
+    #[cfg(target_os = "windows")]
+    items: std::sync::Mutex<Option<TrayMenuItems>>,
+}
+
+#[cfg(target_os = "windows")]
+struct TrayMenuItems {
+    open: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+/// 托盘创建/删除/改文案必须串行：启动线程、前端语言同步、Win+E 开关会并发触发。
+/// 且所有托盘删除都必须在主线程执行（tray-icon 的 Drop 会 DestroyWindow）。
+#[cfg(target_os = "windows")]
+static TRAY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(target_os = "windows")]
+fn tray_lock() -> std::sync::MutexGuard<'static, ()> {
+    TRAY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(target_os = "windows")]
@@ -271,13 +290,19 @@ fn tray_label(app: &tauri::AppHandle, open: bool, fallback: &str) -> String {
 
 #[cfg(target_os = "windows")]
 fn ensure_tray(app: &tauri::AppHandle) {
+    let _guard = tray_lock();
+    if app.tray_by_id("shell-mode").is_some() {
+        return;
+    }
     let open = tray_label(app, true, "打开 R-Dir");
     let quit = tray_label(app, false, "退出");
-    ensure_tray_with_labels(app, &open, &quit);
+    ensure_tray_locked(app, &open, &quit);
 }
 
+/// 创建托盘（调用方必须持有 TRAY_LOCK，且当前不在主线程；
+/// TrayIconBuilder::build 会阻塞等待主线程完成创建）。
 #[cfg(target_os = "windows")]
-fn ensure_tray_with_labels(app: &tauri::AppHandle, open_label: &str, quit_label: &str) {
+fn ensure_tray_locked(app: &tauri::AppHandle, open_label: &str, quit_label: &str) {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::Emitter;
@@ -319,12 +344,20 @@ fn ensure_tray_with_labels(app: &tauri::AppHandle, open_label: &str, quit_label:
     if let Some(icon) = app.default_window_icon().cloned() {
         builder = builder.icon(icon);
     }
-    let _ = builder.build(app);
+    if builder.build(app).is_ok() {
+        if let Some(state) = app.try_state::<TrayLabels>() {
+            if let Ok(mut items) = state.items.lock() {
+                *items = Some(TrayMenuItems { open, quit });
+            }
+        }
+    }
 }
 
-/// 更新托盘菜单文案；托盘已存在时重建（语言切换不频繁，重建最省事）
+/// 更新托盘菜单文案：复用现有托盘，只改菜单项文字（不删除/重建，避免换 hwnd 与泄漏）。
 #[cfg(target_os = "windows")]
 fn apply_tray_labels(app: &tauri::AppHandle, open: &str, quit: &str) {
+    use tauri::menu::{Menu, MenuItem};
+
     let open = if open.trim().is_empty() {
         "打开 R-Dir"
     } else {
@@ -343,9 +376,69 @@ fn apply_tray_labels(app: &tauri::AppHandle, open: &str, quit: &str) {
             *v = quit.to_string();
         }
     }
-    if app.tray_by_id("shell-mode").is_some() {
-        let _ = app.remove_tray_by_id("shell-mode");
-        ensure_tray_with_labels(app, open, quit);
+    let _guard = tray_lock();
+    let Some(tray) = app.tray_by_id("shell-mode") else {
+        // 托盘尚未创建：启动线程稍后会读取 TrayLabels 的最新文案
+        return;
+    };
+    let existing = app.try_state::<TrayLabels>().and_then(|state| {
+        state
+            .items
+            .lock()
+            .ok()
+            .and_then(|items| items.as_ref().map(|i| (i.open.clone(), i.quit.clone())))
+    });
+    if let Some((open_item, quit_item)) = existing {
+        let _ = open_item.set_text(open);
+        let _ = quit_item.set_text(quit);
+        return;
+    }
+    // 兜底：句柄缺失时只替换菜单，不删除托盘图标
+    let Ok(open_item) = MenuItem::with_id(app, "open", open, true, None::<&str>) else {
+        return;
+    };
+    let Ok(quit_item) = MenuItem::with_id(app, "quit", quit, true, None::<&str>) else {
+        return;
+    };
+    let Ok(menu) = Menu::with_items(app, &[&open_item, &quit_item]) else {
+        return;
+    };
+    if tray.set_menu(Some(menu)).is_ok() {
+        if let Some(state) = app.try_state::<TrayLabels>() {
+            if let Ok(mut items) = state.items.lock() {
+                *items = Some(TrayMenuItems {
+                    open: open_item,
+                    quit: quit_item,
+                });
+            }
+        }
+    }
+}
+
+/// 删除托盘：调用方在后台线程，必须把 TrayIcon 的 drop 投递回主线程
+/// （tray-icon 的 Windows Drop 会 DestroyWindow，跨线程调用会失败并泄漏旧隐藏窗口，
+/// Explorer 重启后 TaskbarCreated 会让它重新注册，出现两个托盘图标）。
+#[cfg(target_os = "windows")]
+fn remove_tray_blocking(app: &tauri::AppHandle) {
+    let _guard = tray_lock();
+    if let Some(state) = app.try_state::<TrayLabels>() {
+        if let Ok(mut items) = state.items.lock() {
+            *items = None;
+        }
+    }
+    if app.tray_by_id("shell-mode").is_none() {
+        return;
+    }
+    let handle = app.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    if app
+        .run_on_main_thread(move || {
+            let _ = handle.remove_tray_by_id("shell-mode");
+            let _ = tx.send(());
+        })
+        .is_ok()
+    {
+        let _ = rx.recv();
     }
 }
 
@@ -453,7 +546,7 @@ async fn win_e_disable(app: tauri::AppHandle) -> Result<(), String> {
         let _ = tauri::async_runtime::spawn_blocking(move || {
             unregister_win_e(&handle);
             show_main_window(&handle);
-            let _ = handle.remove_tray_by_id("shell-mode");
+            remove_tray_blocking(&handle);
         })
         .await;
     }
@@ -3846,12 +3939,12 @@ pub fn run() {
                 // 子线程排队的任务会在事件循环启动后由主线程执行。
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
+                    // 托盘只创建一次，且内部与前端文案同步共用 TRAY_LOCK 串行
+                    ensure_tray(&handle);
                     if mode.win_e {
-                        ensure_tray(&handle);
                         let _ = register_win_e(&handle);
                     }
                     if background {
-                        ensure_tray(&handle);
                         if let Some(w) = handle.get_webview_window("main") {
                             let _ = w.hide();
                         }
