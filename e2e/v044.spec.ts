@@ -3,8 +3,8 @@ import { installTauriMock } from "./tauri-mock";
 
 /**
  * v0.44.0 回归：
- * 1) 分屏表头：名称列固定宽改 minmax(0, W)（窄窗格名称先收缩，后续列不被挤出）；
- *    列宽拖拽按 rect/offsetWidth 换算 zoom（Chromium/WebView2 不再把宽度放大）；
+ * 1) 分屏表头：窄窗格下名称列先收缩，后续列不被挤出（v0.65 起名称列恒为弹性列，
+ *    见 44A 用例）；
  * 2) 左侧导航栏收缩为图标栏（标题栏按钮 / 栏底按钮 / mod+e，跨重启保留），
  *    收缩态远程服务器只显示图标、点击只提示展开；
  * 3) SFTP↔SFTP 经远程临时目录中转（拖拽带同名覆盖确认；粘贴回源目录跳过）。
@@ -61,43 +61,17 @@ async function boot(page: Page, storage: Record<string, string> = {}) {
   await expect(page.locator("[data-path]").first()).toBeVisible();
 }
 
-test.describe("44A. 分屏表头：名称列可收缩 + zoom 换算", () => {
-  test("根 zoom 15/13 下拖名称列分隔线：列宽视觉变化与鼠标位移一致（不再放大）", async ({ page }) => {
-    await boot(page, { "rfm.ui-font": "15" });
-    const handle = page.locator("[data-name-col-resize]").first();
-    const cell = handle.locator("xpath=..");
-    const h = (await handle.boundingBox())!;
-    const x = h.x + h.width / 2;
-    const y = h.y + h.height / 2;
-    // 启动 splash（fixed z-[9999]，淡出约 1.4s）期间裸 mouse 事件会打在遮罩上：
-    // 等命中测试真正落到分隔线再拖（click() 有可操作性等待，page.mouse 没有）
-    await expect
-      .poll(() =>
-        page.evaluate(
-          ({ x, y }) => !!document.elementFromPoint(x, y)?.closest("[data-name-col-resize]"),
-          { x, y },
-        ),
-      )
-      .toBe(true);
-    const before = (await cell.boundingBox())!;
-    // 自动列宽下名称列已占满剩余空间，向左拖（收窄）才能观察真实位移
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x - 120, y, { steps: 6 });
-    await page.mouse.up();
-    const after = (await cell.boundingBox())!;
-    // 旧实现：起点取视觉宽当布局宽存，宽度先被放大 (zoom−1) 倍，收窄量远小于 120
-    expect(Math.abs(before.width - after.width - 120)).toBeLessThan(4);
-  });
-
-  test("拖宽过的名称列在左右分屏后自动收缩：两窗格表头 5 列都在窗格内", async ({ page }) => {
+test.describe("44A. 分屏表头：名称列弹性收缩，后 4 列不被挤出", () => {
+  test("左右分屏后两窗格表头 5 列都在窗格内，名称列吃掉剩余空间", async ({ page }) => {
+    // 历史版本「拖动固定名称列宽」留下的 profile（rdir.nameColW=1100）：
+    // v0.65 起该键不再参与布局，分屏后两窗格都必须正常
     await boot(page, { "rdir.nameColW": "1100" });
     await page.keyboard.press(`${MOD}+Backslash`);
     const panes = page.locator("[data-pane-id]");
     await expect(panes).toHaveCount(2);
     for (let i = 0; i < 2; i++) {
       const pane = panes.nth(i);
-      const header = pane.locator("[data-name-col-resize]").locator("xpath=../..");
+      const header = pane.locator("[data-rdir-header]");
       const cells = header.locator(":scope > button");
       await expect(cells).toHaveCount(5);
       const paneBox = (await pane.boundingBox())!;
@@ -105,7 +79,12 @@ test.describe("44A. 分屏表头：名称列可收缩 + zoom 换算", () => {
       // 「权限」列完整落在窗格右边界内（旧实现 1100px 名称列把后 4 列挤出可视区）
       expect(last.x + last.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 1);
       expect(last.width).toBeGreaterThan(40);
-      await expect(cells.nth(1)).toBeInViewport();
+      // 名称列是弹性列：窗格再窄也保留可见宽度，后四列保持定宽
+      const nameBox = (await cells.nth(0).boundingBox())!;
+      expect(nameBox.width).toBeGreaterThan(80);
+      // 计算值把 fr 解成 px（布局像素，与窗格 zoom 无关）：名称列之外仍是四列定宽
+      const tpl = await header.evaluate((el) => getComputedStyle(el).gridTemplateColumns);
+      expect(tpl.split(" ").slice(1).map((s) => Math.round(parseFloat(s)))).toEqual([72, 108, 68, 88]);
     }
   });
 });

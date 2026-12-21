@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, GitBranch, Link2, Share2, TerminalSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -36,12 +36,6 @@ import { useDragRubberBand } from "@/hooks/useDragRubberBand";
 import { useStaleListing } from "@/hooks/useStaleListing";
 import { useGitDirStatus } from "@/hooks/useGitDirStatus";
 import { GitStatusBadge } from "@/components/GitStatusBadge";
-import {
-  getNameColumnWidth,
-  resetNameColumnWidth,
-  setNameColumnWidth,
-  subscribeNameColumnWidth,
-} from "@/lib/columns";
 import { QuickJump, type QuickJumpRow } from "@/components/QuickJump";
 import { measureZoomRatio } from "@/lib/zoom";
 
@@ -56,9 +50,9 @@ export function qjWindowStart(total: number, active: number, size = QJ_MAX_ROWS)
 
 const COLUMNS: { key: SortKey | null; label: string; width: string }[] = [
   { key: "name", label: "名称", width: "minmax(0, 1fr)" },
-  { key: "size", label: "大小", width: "84px" },
-  { key: "modified", label: "修改时间", width: "132px" },
-  { key: "type", label: "类型", width: "80px" },
+  { key: "size", label: "大小", width: "72px" },
+  { key: "modified", label: "修改时间", width: "108px" },
+  { key: "type", label: "类型", width: "68px" },
   { key: null, label: "权限", width: "88px" },
 ];
 
@@ -414,15 +408,10 @@ export function FileList({
     hideNameTip();
   };
 
-  // ---- v0.34 名称列宽：拖表头分隔线调整，全局共享（所有窗格一致）、localStorage 持久化 ----
-  const nameColW = useSyncExternalStore(subscribeNameColumnWidth, getNameColumnWidth);
-  /** 名称列固定像素宽时，最右「权限」列改吃剩余空间，行不再留右侧空白。
-   *  v0.44.0 名称列用 minmax(0, W)：窗格（分屏）不够宽时名称列先收缩，
-   *  大小/时间等后续列不被挤出可视区（Windows 分屏表头只剩名称的根因）。 */
-  const gridCols =
-    nameColW > 0
-      ? `minmax(0, ${nameColW}px) 84px 132px 80px minmax(88px, 1fr)`
-      : COLUMNS.map((c) => c.width).join(" ");
+  /** 名称列恒为弹性列：吃掉窗格的全部剩余空间（v0.65 起取消「拖动固定名称列宽」——
+   *  固定后剩余空间只能给最右「权限」列，表现为权限列撑满一大片空白、名称反而被截断；
+   *  窗格窄时 minmax(0, …) 让名称先收缩，大小/时间等后续列不被挤出可视区）。 */
+  const gridCols = COLUMNS.map((c) => c.width).join(" ");
 
   // ---- v0.54 详情列表 git 状态角标：本地目录 + git 插件启用时按目录探测，
   //      entries 引用作 bump（列表重载/刷新/git 写操作后角标随之更新；hook 内 400ms 防抖） ----
@@ -438,42 +427,9 @@ export function FileList({
   );
   // 状态列显隐：仓库探测成功（map 非 null，空仓库也是空 Map）→ 名称列前置窄列；
   // 非仓库/插件停用/探测失败整列不渲染，五列布局与旧版完全一致。
-  // 行与表头同模板（rowGridCols），20px 前置不参与排序/列宽拖拽（拖拽按位移算，无索引耦合）。
+  // 行与表头同模板（rowGridCols），20px 前置不参与排序/列宽分配。
   const hasGitCol = gitStatusMap !== null;
   const rowGridCols = hasGitCol ? `${GIT_STATUS_COL_W}px ${gridCols}` : gridCols;
-
-  const colResizeRef = useRef<{
-    startX: number;
-    startW: number;
-    /** 根 zoom × 窗格 zoom：视觉位移 → 布局位移的换算比 */
-    ratio: number;
-  } | null>(null);
-  const startColResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const headEl = e.currentTarget.parentElement;
-    // v0.44.0 起点取本窗格名称单元格的布局宽（offsetWidth，未缩放坐标）：
-    // Chromium ≥128 下 getBoundingClientRect/clientX 是 zoom 后的视觉像素，
-    // 而 gridTemplateColumns 的 px 渲染时会再乘 zoom——直接相加会把宽度放大
-    // (zoom−1) 倍并每帧复利（Windows 分屏名称列顶满、后续列消失的根因）。
-    // 换算比照 TabBar openBlankMenu：rect.width / offsetWidth。
-    const startW = headEl?.offsetWidth ?? 0;
-    const rect = headEl?.getBoundingClientRect();
-    const ratio = rect && startW > 0 ? rect.width / startW : 1;
-    colResizeRef.current = { startX: e.clientX, startW, ratio: ratio > 0 ? ratio : 1 };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const moveColResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    const d = colResizeRef.current;
-    if (!d) return;
-    // clientX 是视觉（zoom 后）坐标，起点宽度是布局坐标，位移按 ratio 换算回布局空间
-    setNameColumnWidth(d.startW + (e.clientX - d.startX) / d.ratio);
-  };
-  const endColResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!colResizeRef.current) return;
-    colResizeRef.current = null;
-    e.currentTarget.releasePointerCapture(e.pointerId);
-  };
 
   // ---- v0.34 名称悬停 1 秒的完整名提示：仅当文本被截断时出现，
   //      行内浮层覆盖显示（替代原生 title 的长延迟与全局乱飘） ----
@@ -885,11 +841,12 @@ export function FileList({
             {/* 表头（v0.44.0 scrollbar-gutter:stable：与下方行区预留相同滚动条槽位，
                 Windows 常驻滚动条下列边界与行对齐；macOS 覆盖式滚动条槽宽为 0 无变化） */}
       <div
+        data-rdir-header=""
         className="grid shrink-0 items-center overflow-hidden border-b bg-background text-xs font-medium text-muted-foreground select-none [scrollbar-gutter:stable]"
         style={{ gridTemplateColumns: rowGridCols }}
       >
         {/* git 状态列表头：GitBranch 记号（同状态栏芯片/右键 Git 组的既有 git 图标，
-            不用 star——GitHub 语境里 star = 收藏，语义不对）。不排序不拖拽 */}
+            不用 star——GitHub 语境里 star = 收藏，语义不对）。不排序 */}
         {hasGitCol && (
           <div key="git-status" aria-hidden="true" title={t("Git 状态")} className="flex h-7 items-center justify-center">
             <GitBranch className="h-3.5 w-3.5 text-muted-foreground/60" />
@@ -909,24 +866,6 @@ export function FileList({
             disabled={col.key === null}
           >
             <span className="truncate">{t(col.label)}</span>
-            {/* v0.34 名称列宽拖动分隔线：按住左右拖调宽，双击恢复自动。
-                pointer 事件 stopPropagation 避免触发排序/表头悬停样式误闪 */}
-            {col.key === "name" && (
-              <div
-                data-name-col-resize=""
-                title={t("拖动调整名称列宽（双击恢复自动）")}
-                className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize after:absolute after:inset-y-1 after:right-0 after:w-px after:bg-border hover:after:w-0.5 hover:after:bg-primary/50"
-                onPointerDown={startColResize}
-                onPointerMove={moveColResize}
-                onPointerUp={endColResize}
-                onPointerCancel={endColResize}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  resetNameColumnWidth();
-                }}
-                onClick={(e) => e.stopPropagation()}
-              />
-            )}
             {/* v0.18 同步比对链接标识（v0.21.1 加大：彩色徽章替代小点） */}
             {col.key === "name" && linkBadge && (
               <span
