@@ -36,6 +36,12 @@ pub fn portable_data_root() -> Option<PathBuf> {
     portable_root_for(&exe)
 }
 
+/// 前端查询当前是否为绿色版（便携模式）：绿色版不走 NSIS 自动更新，改引导下载页。
+#[tauri::command]
+pub fn is_portable_mode() -> bool {
+    portable_data_root().is_some()
+}
+
 /// 配置目录（session.json / prefs.json / servers.json / themes/ / plugins/ 等）。
 /// 便携模式 → `data/config`（确保存在）；安装版 → Tauri app_config_dir。
 pub fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {

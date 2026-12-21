@@ -213,7 +213,14 @@ import {
   resolveSearchDropAt,
 } from "@/lib/search-drag";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { fetchLatestRelease, DOCS_URL, REPO_URL } from "@/lib/update";
+import {
+  checkAppUpdate,
+  downloadAndInstallUpdate,
+  DOCS_URL,
+  REPO_URL,
+  type AvailableUpdate,
+  type UpdateProgress,
+} from "@/lib/update";
 import {
   loadCustomQuick,
   loadFileTags,
@@ -272,7 +279,7 @@ import { shareStopByDir, shareList, type IconPositionMap } from "@/lib/api";
 import { loadAutoArrangeDirs, saveAutoArrangeDirs } from "@/lib/persist";
 import { type ClipOp, type IconSize, type ViewMode } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Scissors } from "lucide-react";
+import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Download, Scissors } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PropertiesDialog } from "@/components/PropertiesDialog";
 import { BatchRenameDialog } from "@/components/BatchRenameDialog";
@@ -791,6 +798,10 @@ export default function App() {
   /** 应用名 / 版本：Tauri 运行时识别（Windows 任务栏与应用内一致，均为 productName） */
   const [appName, setAppName] = useState("R-Dir");
   const [appVersion, setAppVersion] = useState("");
+  /** v0.65 应用内更新进度（下载/安装阶段，完成后自动重启） */
+  const [updateInstall, setUpdateInstall] = useState<
+    ({ version: string } & UpdateProgress) | null
+  >(null);
   /** v0.7 分享：创建弹窗（右键分享此目录） */
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [shareDir, setShareDir] = useState("");
@@ -1320,8 +1331,31 @@ useEffect(() => {
     void apiOpenExternal(DOCS_URL).catch((e) => showError(t("打开使用指南失败：{msg}", { msg: String(e) })));
   }, [showError]);
 
+  /** v0.65 应用内更新：下载/验签/安装并重启（插件完成，失败回到可重试状态） */
+  const installUpdate = useCallback(
+    async (info: AvailableUpdate) => {
+      if (!info.handle) return;
+      setUpdateInstall({
+        version: info.version,
+        phase: "downloading",
+        downloaded: 0,
+        total: null,
+      });
+      try {
+        await downloadAndInstallUpdate(info.handle, (p) =>
+          setUpdateInstall({ version: info.version, ...p }),
+        );
+        // 成功路径：Windows 由 NSIS 安装器接管并退出；macOS 由 relaunch 重启
+      } catch (e) {
+        setUpdateInstall(null);
+        showError(t("更新失败：{msg}", { msg: String(e) }));
+      }
+    },
+    [showError, t],
+  );
+
   /**
-   * 检查更新：GitHub Releases API 比对最新 tag。
+   * 检查更新：桌面端走 Tauri updater（latest.json + 验签），Web/回退走 GitHub API。
    * silent=true 用于启动后台静默检查（仅在有新版时提示，不弹对话框）。
    * v0.34 弹窗统一应用内风格：发现新版走 appConfirm 卡片，已是最新走中央轻提示
    * （此前 plugin-dialog 的系统消息框是经典样式，与应用内自绘弹窗割裂）。
@@ -1330,7 +1364,7 @@ useEffect(() => {
     async (silent = false) => {
       const current = appVersion || "0.0.0";
       try {
-        const info = await fetchLatestRelease(current);
+        const info = await checkAppUpdate(current);
         if (!info) {
           if (!silent) flashClipboardTip(t("当前已是最新版本 v{ver}", { ver: current }), 2000);
           return;
@@ -1339,18 +1373,37 @@ useEffect(() => {
           showError(t("发现新版本 v{ver}（帮助 → 检查更新）", { ver: info.version }));
           return;
         }
-        const go = await appConfirm({
+        if (!info.handle) {
+          const reason =
+            info.manualReason === "portable"
+              ? t("当前为绿色版（便携模式），请前往下载页下载新版压缩包并手动替换。")
+              : t("当前平台无法自动安装更新，是否前往下载页获取新版本？");
+          const go = await appConfirm({
+            title: t("发现新版本 v{ver}", { ver: info.version }),
+            message: t("当前版本 v{cur}。{reason}", { cur: current, reason }),
+            confirmLabel: t("前往下载"),
+            cancelLabel: t("以后再说"),
+          });
+          if (go) void apiOpenExternal(info.url);
+          return;
+        }
+        const choice = await appConfirmChoice({
           title: t("发现新版本 v{ver}", { ver: info.version }),
-          message: t("当前版本 v{cur}。是否前往下载页获取新版本？", { cur: current }),
-          confirmLabel: t("前往下载"),
+          message: t(
+            "当前版本 v{cur}。是否立即从 GitHub 下载并安装 v{ver}？安装完成后应用将自动重启。",
+            { cur: current, ver: info.version },
+          ),
+          confirmLabel: t("立即更新"),
+          altLabel: t("前往下载页"),
           cancelLabel: t("以后再说"),
         });
-        if (go) void apiOpenExternal(info.url);
+        if (choice === "confirm") void installUpdate(info);
+        else if (choice === "alt") void apiOpenExternal(info.url);
       } catch (e) {
         if (!silent) showError(t("检查更新失败：{msg}", { msg: String(e) }));
       }
     },
-    [t, appVersion, showError, appConfirm, flashClipboardTip],
+    [t, appVersion, showError, appConfirmChoice, appConfirm, flashClipboardTip, installUpdate],
   );
 
   // 启动后静默检查一次更新（3s 延迟，避免与首屏加载抢网络）
@@ -2923,6 +2976,8 @@ useEffect(() => {
   // Esc=取消 / Ctrl+S(或 ⌘S)=保存并退出 / Ctrl+C=不保存。capture 阶段拦截，
   // 压制全局 keymap 分发（否则 Esc 会顺带清空文件选中）。
   useModalLayer("quitConfirm", 70, closeDialogOpen);
+  // v0.65 更新进度层：最高层，安装期间屏蔽底层弹层快捷键
+  useModalLayer("updateProgress", 80, !!updateInstall);
   useEffect(() => {
     if (!closeDialogOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -7580,6 +7635,51 @@ useEffect(() => {
           onCancel={() => settleAppConfirm("cancel")}
           onAlt={() => settleAppConfirm("alt")}
         />
+      )}
+
+      {/* v0.65 应用内更新进度：下载分片百分比 → 安装（安装完成自动重启） */}
+      {updateInstall && (
+        <div
+          data-update-progress=""
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40"
+        >
+          <div className="w-[380px] max-w-[92vw] rounded-lg border bg-background p-4 shadow-xl">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Download className="h-4 w-4 text-primary" />
+              {t("正在更新到 v{ver}", { ver: updateInstall.version })}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              {updateInstall.phase === "installing"
+                ? t("正在安装更新，完成后将自动重启…")
+                : updateInstall.total && updateInstall.total > 0
+                  ? t("正在下载更新… {pct}%", {
+                      pct: Math.min(
+                        100,
+                        Math.round((updateInstall.downloaded / updateInstall.total) * 100),
+                      ),
+                    })
+                  : t("正在下载更新…")}
+            </p>
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-all"
+                style={{
+                  width:
+                    updateInstall.phase === "installing"
+                      ? "100%"
+                      : updateInstall.total && updateInstall.total > 0
+                        ? `${Math.min(
+                            100,
+                            Math.round(
+                              (updateInstall.downloaded / updateInstall.total) * 100,
+                            ),
+                          )}%`
+                        : "35%",
+                }}
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* feat/file-lock 占用详情（删除/移动/改名 IN_USE 失败 + 右键「查看占用」） */}

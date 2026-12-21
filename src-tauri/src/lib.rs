@@ -3965,6 +3965,7 @@ pub fn run() {
         get_quick_access,
         get_home_dir,
         parent_dir,
+        paths::is_portable_mode,
         stat_path,
         stat_paths,
         copy_entries,
@@ -4203,6 +4204,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
+        // v0.65 应用自更新：latest.json 走 GitHub Releases latest，客户端验签后安装
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // v0.60 Win+E 接管：DisabledHotkeys 释放系统热键后由本插件注册 Super+E
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // v0.46 单实例：二次启动聚焦主窗并转发路径（Explorer 右键 / CLI 双开；macOS 走

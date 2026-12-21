@@ -1,8 +1,13 @@
 /**
- * GitHub 仓库 / 更新检测（v0.12）。
- * 只依赖公开的 GitHub Releases API，无需签名密钥或后台服务：
- * 拉到最新 release 后与当前版本比对，有新版则引导用户前往下载页。
+ * GitHub 仓库 / 更新检测（v0.12；v0.65 起桌面端走 Tauri 官方 updater）。
+ * - 桌面端：插件读取 GitHub Releases latest 上的 latest.json（含平台资产 + minisign 签名），
+ *   可在应用内下载、验签、安装并重启；绿色版（便携模式）只引导下载页。
+ * - Web / 回退：仍走公开的 GitHub Releases API 比对最新 tag，有新版则打开下载页。
  */
+
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { invoke, isTauri } from "./ipc";
 
 export const REPO = "cangyunye/R-Dir";
 export const REPO_URL = `https://github.com/${REPO}`;
@@ -45,4 +50,106 @@ export async function fetchLatestRelease(current: string): Promise<UpdateInfo | 
   if (!latest) return null;
   if (compareVersions(latest, current) <= 0) return null;
   return { version: latest, url: rel.html_url || RELEASES_URL };
+}
+
+/** 指定版本的 Release 页面（清单异常/无平台构建时的兜底下载入口） */
+export function releaseTagUrl(version: string): string {
+  return `${REPO_URL}/releases/tag/v${version.replace(/^v/i, "")}`;
+}
+
+/** 为什么不能一键自动安装（缺省 = 可自动更新） */
+export type ManualUpdateReason = "portable" | "unsupported" | "web";
+
+export interface AvailableUpdate extends UpdateInfo {
+  /** Tauri updater 句柄；manualReason 存在时为空 */
+  handle?: Update;
+  /** 绿色版 / 无当前平台构建 / Web 端：只引导去下载页 */
+  manualReason?: ManualUpdateReason;
+}
+
+export interface UpdateProgress {
+  phase: "downloading" | "installing";
+  downloaded: number;
+  total: number | null;
+}
+
+async function isPortableMode(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("is_portable_mode");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 检查更新（统一入口）。
+ * 桌面端优先用 Tauri updater：latest.json 只有两平台都构建成功并转正后才发布，
+ * 插件按 semver 只安装比当前新的版本，并按当前平台 key 取对应资产。
+ * 绿色版不自动安装（NSIS 会另装一份），关闭句柄后返回下载页引导。
+ * 插件检查失败（如 Intel Mac 无对应平台 key）时回退 GitHub API，仍能提示新版并打开下载页。
+ */
+export async function checkAppUpdate(current: string): Promise<AvailableUpdate | null> {
+  if (!isTauri()) {
+    const info = await fetchLatestRelease(current);
+    return info ? { ...info, manualReason: "web" } : null;
+  }
+  const portable = await isPortableMode();
+  try {
+    const update = await check();
+    if (!update) return null;
+    if (portable) {
+      try {
+        await update.close();
+      } catch {
+        /* 释放资源失败无碍 */
+      }
+      return {
+        version: update.version,
+        url: releaseTagUrl(update.version),
+        manualReason: "portable",
+      };
+    }
+    return {
+      version: update.version,
+      url: releaseTagUrl(update.version),
+      handle: update,
+    };
+  } catch (pluginErr) {
+    try {
+      const info = await fetchLatestRelease(current);
+      if (!info) return null;
+      return {
+        ...info,
+        manualReason: portable ? "portable" : "unsupported",
+      };
+    } catch {
+      throw pluginErr;
+    }
+  }
+}
+
+/**
+ * 下载并安装更新，完成后重启应用。
+ * 事件：Started(总大小) → Progress(分片) → Finished(下载完，进入安装阶段)。
+ * Windows NSIS 安装成功后插件会退出当前进程；macOS 返回后由 relaunch 重启到新版。
+ */
+export async function downloadAndInstallUpdate(
+  update: Update,
+  onProgress?: (p: UpdateProgress) => void,
+): Promise<void> {
+  let downloaded = 0;
+  let total: number | null = null;
+  await update.downloadAndInstall((event) => {
+    if (event.event === "Started") {
+      downloaded = 0;
+      total = event.data.contentLength ?? null;
+      onProgress?.({ phase: "downloading", downloaded, total });
+    } else if (event.event === "Progress") {
+      downloaded += event.data.chunkLength;
+      onProgress?.({ phase: "downloading", downloaded, total });
+    } else if (event.event === "Finished") {
+      onProgress?.({ phase: "installing", downloaded, total });
+    }
+  });
+  await relaunch();
 }

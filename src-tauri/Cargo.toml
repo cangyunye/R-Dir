@@ -41,6 +41,8 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
+# v0.65 应用自更新（官方 updater：latest.json + minisign 验签 + NSIS/.app 安装）
+tauri-plugin-updater = "2"
 # 单实例（v0.46）：二次启动聚焦主窗并转发路径（Explorer 右键 / CLI 双开）；
 # 三平台可用（macOS 走 Unix socket 单例）。Finder 的 odoc 打开另经 RunEvent::Opened 转发
 tauri-plugin-single-instance = "2"

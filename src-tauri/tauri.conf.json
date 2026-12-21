@@ -31,6 +31,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "publisher": "cangyunye",
     "shortDescription": "R-Dir 跨平台文件管理器",
     "longDescription": "基于 Tauri 2 + Rust + React 的跨平台文件管理器（macOS / Windows）",
@@ -49,6 +50,17 @@
     "windows": {
       "nsis": {
         "installerHooks": "./nsis/hooks.nsi"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4MDUwMkRCMkMyRkNFODQKUldTRXppOHMyd0lGS0NNV05TSW5UT21qS1hBK1pGQzZVY1BSQXU4WnlxeERVby9OSDJRMjV0MXMK",
+      "endpoints": [
+        "https://github.com/cangyunye/R-Dir/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

@@ -1256,6 +1256,9 @@ export async function installTauriMock(page: Page): Promise<void> {
         gitOps.push({ cmd: "git_commit", args: a });
         return { short: "ddd4444" };
       },
+      // v0.65 应用自更新：默认无更新 + 非绿色版（更新链路用单元测试覆盖）
+      is_portable_mode: () => false,
+      "plugin:updater|check": () => null,
       // 插件更新检查：默认返回「已安装且无更新」，addInitScript 设 __RDIR_MOCK_PLUGIN_UPDATES__
       // 可注入 { hasUpdate: true, latest, hostOk, note } 等场景（更新徽标/一键更新回归）
       plugins_check_updates: () => {

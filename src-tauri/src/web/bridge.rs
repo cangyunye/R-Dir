@@ -509,6 +509,13 @@ async fn c_plugins_check_updates(ctx: &WebCtx, _args: &Value) -> Result<Value, S
         .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
+/// 镜像 lib.rs paths::is_portable_mode（web 服务恒为非便携）
+async fn c_is_portable_mode(_ctx: &WebCtx, _args: &Value) -> Result<Value, String> {
+    Ok(serde_json::Value::Bool(
+        crate::paths::portable_data_root().is_some(),
+    ))
+}
+
 async fn c_thumb_get(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     let size: u32 = arg(args, "size")?;
@@ -1578,6 +1585,7 @@ web_commands! {
     "themes_list" => c_themes_list @ read,
     "list_plugins" => c_list_plugins @ read,
     "plugins_check_updates" => c_plugins_check_updates @ read,
+    "is_portable_mode" => c_is_portable_mode @ read,
     "git_status_brief" => c_git_status_brief @ read,
     "git_branch_list" => c_git_branch_list @ read,
     // v0.54 Git 功能补全：读 4 条 @ read，写 6 条 @ write（--read-only 拒后 6 条）
