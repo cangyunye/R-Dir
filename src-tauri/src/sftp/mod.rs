@@ -10,10 +10,8 @@ pub mod session;
 pub use session::RELAY_WINDOW;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::Serialize;
-use tokio::sync::Mutex;
 
 use crate::fs_ops::FileEntry;
 use pool::SessionPool;
@@ -113,12 +111,6 @@ pub async fn connect_session(
     SftpSession::connect_cancellable(cfg, cancel).await
 }
 
-/// 获取会话（未连接则报错）
-pub async fn get_session(pool: &SessionPool, key: &str) -> Result<Arc<Mutex<SftpSession>>, String> {
-    pool.get(key)
-        .ok_or_else(|| "未连接到该服务器，请在地址栏输入 sftp://user@host 进行连接".to_string())
-}
-
 /// 远程条目 → 前端 FileEntry（path 为可继续导航的完整 sftp:// URL）
 fn to_entry(authority: &str, name: &str, remote_dir: &str, a: &proto::SftpAttrs) -> FileEntry {
     let remote = join_remote(remote_dir, name);
@@ -155,8 +147,8 @@ pub async fn list_dir(pool: &SessionPool, path: &str) -> Result<Vec<FileEntry>, 
     let (authority, remote) = parse_sftp_path(path)?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&key).await?;
+    let mut g = lease.lock().await;
     let entries = g.list_dir(&remote).await?;
     let mut out: Vec<FileEntry> = entries
         .into_iter()
@@ -176,8 +168,8 @@ pub async fn stat_path(pool: &SessionPool, path: &str) -> Result<String, String>
     let (_authority, remote) = parse_sftp_path(path)?;
     let (user, host, port) = parse_authority(&parse_sftp_path(path)?.0)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&key).await?;
+    let mut g = lease.lock().await;
     let a = g.stat(&remote).await?;
     if a.is_dir {
         Ok("dir".into())
@@ -198,7 +190,7 @@ pub async fn download(
     let (authority, remote) = parse_sftp_path(path)?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
+    let lease = pool.acquire(&key).await?;
     let name = Path::new(&remote)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -211,7 +203,7 @@ pub async fn download(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建临时目录失败：{e}"))?;
     }
-    let mut g = sess.lock().await;
+    let mut g = lease.lock().await;
     // 单文件打开场景无取消：字节回调恒放行
     let _bytes = g
         .download(&remote, &dest, &mut |done, total| {
@@ -286,8 +278,8 @@ pub async fn download_plan(
 ) -> Result<TransferPlan, String> {
     let (authority, remote) = parse_sftp_path(path)?;
     let (user, host, port) = parse_authority(&authority)?;
-    let sess = get_session(pool, &pool_key(&user, &host, port)).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&pool_key(&user, &host, port)).await?;
+    let mut g = lease.lock().await;
     let a = g.stat(&remote).await?;
     let mut plan = TransferPlan::default();
     if a.is_dir {
@@ -347,10 +339,10 @@ pub async fn upload_path(
 ) -> Result<String, String> {
     let (authority, rdir) = parse_sftp_path(remote_dir)?;
     let (user, host, port) = parse_authority(&authority)?;
-    let sess = get_session(pool, &pool_key(&user, &host, port)).await?;
+    let lease = pool.acquire(&pool_key(&user, &host, port)).await?;
     let src = Path::new(local);
     let meta = std::fs::metadata(src).map_err(|e| format!("读取本地失败：{e}"))?;
-    let mut g = sess.lock().await;
+    let mut g = lease.lock().await;
     let remote = join_remote(&rdir, name);
     if meta.is_dir() {
         ensure_remote_dir(&mut g, &remote).await?;
@@ -467,7 +459,7 @@ pub async fn download_to_as(
     let (authority, remote) = parse_sftp_path(path)?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
+    let lease = pool.acquire(&key).await?;
     let name = Path::new(&remote)
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -492,7 +484,7 @@ pub async fn download_to_as(
             n += 1;
         }
     }
-    let mut g = sess.lock().await;
+    let mut g = lease.lock().await;
     let a = g.stat(&remote).await?;
     if a.is_dir {
         if overwrite && dest.exists() && !dest.is_dir() {
@@ -585,8 +577,8 @@ pub async fn mkdir(pool: &SessionPool, remote_dir: &str, name: &str) -> Result<S
     let remote = join_remote(&rdir, name);
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&key).await?;
+    let mut g = lease.lock().await;
     if g.stat(&remote).await.is_ok() {
         return Err(format!("EXISTS|同名条目已存在：{name}"));
     }
@@ -604,8 +596,8 @@ pub async fn create_file(
     let remote = join_remote(&rdir, name);
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&key).await?;
+    let mut g = lease.lock().await;
     if g.stat(&remote).await.is_ok() {
         return Err(format!("EXISTS|同名文件已存在：{name}"));
     }
@@ -618,8 +610,8 @@ pub async fn delete_entries(pool: &SessionPool, paths: &[String]) -> Result<(), 
     let (authority, _) = parse_sftp_path(&paths[0])?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(&key).await?;
+    let mut g = lease.lock().await;
     for p in paths {
         let (_, r) = parse_sftp_path(p)?;
         let a = g.stat(&r).await?;
@@ -641,13 +633,13 @@ pub async fn rename_entry(
     let (authority, old_remote) = parse_sftp_path(old_path)?;
     let (user, host, port) = parse_authority(&authority)?;
     let key = pool_key(&user, &host, port);
-    let sess = get_session(pool, &key).await?;
+    let lease = pool.acquire(&key).await?;
     let parent = Path::new(&old_remote)
         .parent()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| "/".to_string());
     let new_remote = join_remote(&parent, new_name);
-    let mut g = sess.lock().await;
+    let mut g = lease.lock().await;
     g.rename(&old_remote, &new_remote).await?;
     Ok(format!("sftp://{authority}{new_remote}"))
 }
@@ -672,9 +664,9 @@ pub async fn move_entry(
     if src_key != dst_key {
         return Err("跨服务器移动不支持：请用复制粘贴走中转".into());
     }
-    let sess = get_session(pool, &src_key).await?;
+    let lease = pool.acquire(&src_key).await?;
     let new_remote = join_remote(&dst_dir_remote, name);
-    let mut g = sess.lock().await;
+    let mut g = lease.lock().await;
     g.rename_over(&src_remote, &new_remote).await?;
     Ok(format!("sftp://{dst_authority}{new_remote}"))
 }
@@ -698,11 +690,11 @@ const SCAN_MAX_DEPTH: usize = 64;
 /// 本地 `scan_into` 的 `if let Ok(rd)` 容错）。会话锁即取即放、绝不嵌套持两把，
 /// 跨服务器扫描不与并发传输反序持锁互等。目标目录不存在/列失败向上传错
 /// （目标侧信息不可靠时无法判定冲突，粘贴本身也必失败）。
-/// pool 收 `tokio::Mutex<SessionPool>` 引用：内部每个远程操作各自短暂取锁，
-/// 调用方不得预先持锁——扫描是网络级长操作（每层 2 次 list_dir RTT），持池锁
-/// 进行会把所有并发 SFTP 命令串行卡住（v0.50 评审 P2）。
+/// pool 直接收 `SessionPool` 引用：内部每个远程操作各自 acquire 租约，
+/// 调用方无需（也不得）另加全局锁——扫描是网络级长操作，会与并发上传共享
+/// 每服务器最多 MAX_SESSIONS_PER_SERVER 条连接的配额。
 pub async fn scan_conflicts(
-    pool: &tokio::sync::Mutex<SessionPool>,
+    pool: &SessionPool,
     paths: &[String],
     dest: &str,
 ) -> Result<Vec<crate::ops::Conflict>, String> {
@@ -767,7 +759,7 @@ pub async fn scan_conflicts(
 /// [`sanitize_name`] 归一（与 [`download_to`] 的 Sanitized 模式一致），冲突的
 /// dest 字段为本地完整路径，供前端经同一 ConflictDialog 裁决。
 pub async fn scan_download_conflicts(
-    pool: &tokio::sync::Mutex<SessionPool>,
+    pool: &SessionPool,
     paths: &[String],
     dest: &str,
 ) -> Result<Vec<crate::ops::Conflict>, String> {
@@ -800,7 +792,7 @@ pub async fn scan_download_conflicts(
 /// 本地子目录；同名且两侧都是目录继续下钻，其余同名组合报冲突。本地列目录
 /// 失败按无子项容错（与远程扫描一致，子树冲突漏报不阻塞粘贴）。
 fn scan_download_pair<'a>(
-    pool: &'a tokio::sync::Mutex<SessionPool>,
+    pool: &'a SessionPool,
     src_dir: &'a str,
     local_dir: &'a Path,
     out: &'a mut Vec<crate::ops::Conflict>,
@@ -878,7 +870,7 @@ fn local_list(dir: &Path) -> Result<Vec<(String, bool)>, String> {
 /// `src_dir` 为完整源目录（本地路径或 sftp URL），`dst_remote` 为目标侧同名的
 /// 完整远程路径（不含 authority）。
 fn scan_pair<'a>(
-    pool: &'a tokio::sync::Mutex<SessionPool>,
+    pool: &'a SessionPool,
     dest_key: &'a str,
     dest_authority: &'a str,
     src_dir: &'a str,
@@ -954,20 +946,19 @@ fn push_conflict(
 
 /// 目标侧目录列表 → (名字, 是否目录)。
 async fn remote_list(
-    pool: &tokio::sync::Mutex<SessionPool>,
+    pool: &SessionPool,
     key: &str,
     dir: &str,
 ) -> Result<Vec<(String, bool)>, String> {
-    let guard = pool.lock().await;
-    let sess = get_session(&guard, key).await?;
-    let mut g = sess.lock().await;
+    let lease = pool.acquire(key).await?;
+    let mut g = lease.lock().await;
     let entries = g.list_dir(dir).await?;
     Ok(entries.into_iter().map(|(n, a)| (n, a.is_dir)).collect())
 }
 
 /// 源条目是否目录：sftp URL → 对应会话 stat（stat 失败按文件，对齐本地
 /// `scan_into` 的 `src.is_dir()` 不可读即 false）；本地路径 → fs metadata。
-async fn src_is_dir(pool: &tokio::sync::Mutex<SessionPool>, src: &str) -> bool {
+async fn src_is_dir(pool: &SessionPool, src: &str) -> bool {
     if src.starts_with("sftp://") {
         let Ok((authority, remote)) = parse_sftp_path(src) else {
             return false;
@@ -975,11 +966,10 @@ async fn src_is_dir(pool: &tokio::sync::Mutex<SessionPool>, src: &str) -> bool {
         let Ok((u, h, p)) = parse_authority(&authority) else {
             return false;
         };
-        let guard = pool.lock().await;
-        let Ok(sess) = get_session(&guard, &pool_key(&u, &h, p)).await else {
+        let Ok(lease) = pool.acquire(&pool_key(&u, &h, p)).await else {
             return false;
         };
-        let mut g = sess.lock().await;
+        let mut g = lease.lock().await;
         g.stat(&remote).await.map(|a| a.is_dir).unwrap_or(false)
     } else {
         std::fs::metadata(src).map(|m| m.is_dir()).unwrap_or(false)
@@ -989,7 +979,7 @@ async fn src_is_dir(pool: &tokio::sync::Mutex<SessionPool>, src: &str) -> bool {
 /// 列源目录子项 → (名字, 完整子路径, 是否目录)。本地路径走 fs，sftp URL 走对应
 /// 会话；列失败返回空（对齐本地 `scan_into` 的容错——子树冲突漏报不阻塞粘贴）。
 async fn src_children(
-    pool: &tokio::sync::Mutex<SessionPool>,
+    pool: &SessionPool,
     src: &str,
 ) -> Vec<(String, String, bool)> {
     if src.starts_with("sftp://") {
@@ -999,11 +989,10 @@ async fn src_children(
         let Ok((u, h, p)) = parse_authority(&authority) else {
             return Vec::new();
         };
-        let guard = pool.lock().await;
-        let Ok(sess) = get_session(&guard, &pool_key(&u, &h, p)).await else {
+        let Ok(lease) = pool.acquire(&pool_key(&u, &h, p)).await else {
             return Vec::new();
         };
-        let mut g = sess.lock().await;
+        let mut g = lease.lock().await;
         match g.list_dir(&remote).await {
             Ok(entries) => entries
                 .into_iter()
@@ -1110,18 +1099,9 @@ pub fn normalize_remote(r: &str) -> String {
 
 /// 默认远程目录：会话 home（未连接时返回 "/"）
 fn session_home(pool: &SessionPool, key: &str) -> String {
-    match pool.get(key) {
-        Some(s) => s
-            .try_lock()
-            .map(|g| {
-                if g.home.is_empty() {
-                    "/".to_string()
-                } else {
-                    g.home.clone()
-                }
-            })
-            .unwrap_or_else(|_| "/".to_string()),
-        None => "/".to_string(),
+    match pool.home(key) {
+        Some(h) if !h.is_empty() => h,
+        _ => "/".to_string(),
     }
 }
 
@@ -1171,7 +1151,7 @@ pub fn to_view(cfg: &servers::ServerConfigFile, pool: &SessionPool) -> ServerVie
         auth,
         key_path,
         has_secret,
-        connected: pool.get(&key).is_some(),
+        connected: pool.contains(&key),
     }
 }
 
@@ -1660,8 +1640,8 @@ mod tests {
             .expect("备源文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
-            let mut pool = pool::SessionPool::default();
-            pool.put(&key, g);
+            let pool = pool::SessionPool::default();
+            pool.put(&key, cfg.clone(), g);
             let authority = format!("{user}@127.0.0.1");
 
             // 中转暂存目录：<root>/sftp/127.0.0.1/relay-<pid>-<序号>
@@ -1703,8 +1683,8 @@ mod tests {
             .expect("上传段成功");
             assert_eq!(uploaded, format!("sftp://{authority}{dest_dir}/src dir"));
 
-            let sess = get_session(&pool, &key).await.unwrap();
-            let mut g = sess.lock().await;
+            let lease = pool.acquire(&key).await.unwrap();
+            let mut g = lease.lock().await;
             let names = |v: Vec<(String, proto::SftpAttrs)>| {
                 let mut n: Vec<String> = v.into_iter().map(|(n, _)| n).collect();
                 n.sort();
@@ -1810,8 +1790,8 @@ mod tests {
             .expect("备源文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
-            let mut pool = pool::SessionPool::default();
-            pool.put(&key, g);
+            let pool = pool::SessionPool::default();
+            pool.put(&key, cfg.clone(), g);
             let authority = format!("{user}@127.0.0.1");
 
             // 1) 文件跨目录移动：旧路径消失、新路径内容保留
@@ -1825,8 +1805,8 @@ mod tests {
             .expect("文件移动成功");
             assert_eq!(moved, format!("sftp://{authority}{dir_b}/m.txt"));
             {
-                let sess = get_session(&pool, &key).await.unwrap();
-                let mut g = sess.lock().await;
+                let lease = pool.acquire(&key).await.unwrap();
+                let mut g = lease.lock().await;
                 assert!(
                     g.stat(&format!("{dir_a}/m.txt")).await.is_err(),
                     "旧路径已不存在"
@@ -1837,8 +1817,8 @@ mod tests {
             // 2) 撞名移动 = rename_over 原子覆盖（内容替换为新源）
             std::fs::write(local_src.join("f"), [9u8; 10]).unwrap();
             {
-                let sess = get_session(&pool, &key).await.unwrap();
-                let mut g = sess.lock().await;
+                let lease = pool.acquire(&key).await.unwrap();
+                let mut g = lease.lock().await;
                 g.upload(&local_src.join("f"), &format!("{dir_a}/m.txt"), |_, _| true)
                     .await
                     .expect("备第二个源");
@@ -1852,8 +1832,8 @@ mod tests {
             .await
             .expect("覆盖移动成功");
             {
-                let sess = get_session(&pool, &key).await.unwrap();
-                let mut g = sess.lock().await;
+                let lease = pool.acquire(&key).await.unwrap();
+                let mut g = lease.lock().await;
                 assert_eq!(
                     g.stat(&format!("{dir_b}/m.txt")).await.unwrap().size,
                     10,
@@ -1871,8 +1851,8 @@ mod tests {
             .await
             .expect("目录移动成功");
             {
-                let sess = get_session(&pool, &key).await.unwrap();
-                let mut g = sess.lock().await;
+                let lease = pool.acquire(&key).await.unwrap();
+                let mut g = lease.lock().await;
                 assert!(
                     g.stat(&format!("{dir_a}/tree")).await.is_err(),
                     "旧根已不存在"
@@ -1898,8 +1878,8 @@ mod tests {
             assert!(other.is_err(), "跨服务器移动必须拒绝");
 
             // 清理远端
-            let sess = get_session(&pool, &key).await.unwrap();
-            let mut g = sess.lock().await;
+            let lease = pool.acquire(&key).await.unwrap();
+            let mut g = lease.lock().await;
             for f in [
                 format!("{dir_b}/m.txt"),
                 format!("{dir_b}/tree/sub/n.txt"),
@@ -2040,10 +2020,9 @@ mod tests {
             .expect("备目标文件");
 
             let key = pool_key(&user, "127.0.0.1", 22);
-            let mut pool = pool::SessionPool::default();
-            pool.put(&key, g);
+            let pool = pool::SessionPool::default();
+            pool.put(&key, cfg.clone(), g);
             let authority = format!("{user}@127.0.0.1");
-            let pool = tokio::sync::Mutex::new(pool);
 
             let conflicts = scan_conflicts(
                 &pool,
@@ -2110,9 +2089,8 @@ mod tests {
                 .any(|c| c.src == local_src.join("f.txt").to_string_lossy()));
 
             // 清理远端与本地
-            let guard = pool.lock().await;
-            let sess = get_session(&guard, &key).await.unwrap();
-            let mut g = sess.lock().await;
+            let lease = pool.acquire(&key).await.unwrap();
+            let mut g = lease.lock().await;
             for f in [
                 format!("{dir_a}/f.txt"),
                 format!("{dir_a}/same.txt"),
@@ -2230,10 +2208,9 @@ mod tests {
             std::fs::write(dest_dir.join("a_b.txt"), "local-space").unwrap();
 
             let key = pool_key(&user, "127.0.0.1", 22);
-            let mut pool = pool::SessionPool::default();
-            pool.put(&key, g);
+            let pool = pool::SessionPool::default();
+            pool.put(&key, cfg.clone(), g);
             let authority = format!("{user}@127.0.0.1");
-            let pool = tokio::sync::Mutex::new(pool);
             let dest_str = dest_dir.to_string_lossy().to_string();
 
             let conflicts = scan_download_conflicts(
@@ -2282,7 +2259,7 @@ mod tests {
 
             // 改名：显式落点名保留空格/中文，不再自动加序号
             let renamed = download_to_as(
-                &*pool.lock().await,
+                &pool,
                 &dest_str,
                 &format!("sftp://{authority}{src}/f.txt"),
                 Some("重命名 文件.txt"),
@@ -2297,7 +2274,7 @@ mod tests {
 
             // 覆盖类型冲突：远程目录 vs 本地同名文件 → 先删本地文件再递归建目录
             download_to_as(
-                &*pool.lock().await,
+                &pool,
                 &dest_str,
                 &format!("sftp://{authority}{src}/typeclash"),
                 None,
@@ -2314,9 +2291,8 @@ mod tests {
             );
 
             // 清理远端与本地
-            let guard = pool.lock().await;
-            let sess = get_session(&guard, &key).await.unwrap();
-            let mut g = sess.lock().await;
+            let lease = pool.acquire(&key).await.unwrap();
+            let mut g = lease.lock().await;
             for f in [
                 format!("{src}/f.txt"),
                 format!("{src}/same.txt"),

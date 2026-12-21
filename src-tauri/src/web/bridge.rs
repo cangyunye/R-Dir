@@ -1043,7 +1043,7 @@ async fn c_sftp_upload(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let local: String = arg(args, "local")?;
     let dest: String = arg(args, "dest")?;
     let name: String = arg(args, "name")?;
-    val(crate::sftp_upload_core(&ctx.state, &ctx.sink, local, dest, name).await)
+    val(crate::sftp_upload_core(&ctx.state, &ctx.sink, local, dest, name, None).await)
 }
 
 #[cfg(feature = "sftp")]
@@ -1060,8 +1060,7 @@ async fn c_sftp_mkdir(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let dir: String = arg(args, "dir")?;
     let name: String = arg(args, "name")?;
     crate::ensure_plugin(&ctx.state, "sftp")?;
-    let pool = ctx.state.sftp_pool.lock().await;
-    val(crate::sftp::mkdir(&pool, &dir, &name).await)
+    val(crate::sftp::mkdir(&ctx.state.sftp_pool, &dir, &name).await)
 }
 
 #[cfg(feature = "sftp")]
@@ -1069,16 +1068,14 @@ async fn c_sftp_create_file(ctx: &WebCtx, args: &Value) -> Result<Value, String>
     let dir: String = arg(args, "dir")?;
     let name: String = arg(args, "name")?;
     crate::ensure_plugin(&ctx.state, "sftp")?;
-    let pool = ctx.state.sftp_pool.lock().await;
-    val(crate::sftp::create_file(&pool, &dir, &name).await)
+    val(crate::sftp::create_file(&ctx.state.sftp_pool, &dir, &name).await)
 }
 
 #[cfg(feature = "sftp")]
 async fn c_sftp_delete(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let paths: Vec<String> = arg(args, "paths")?;
     crate::ensure_plugin(&ctx.state, "sftp")?;
-    let pool = ctx.state.sftp_pool.lock().await;
-    crate::sftp::delete_entries(&pool, &paths)
+    crate::sftp::delete_entries(&ctx.state.sftp_pool, &paths)
         .await
         .map(|_| Value::Null)
 }
@@ -1088,8 +1085,7 @@ async fn c_sftp_rename(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let path: String = arg(args, "path")?;
     let new_name: String = arg(args, "newName")?;
     crate::ensure_plugin(&ctx.state, "sftp")?;
-    let pool = ctx.state.sftp_pool.lock().await;
-    val(crate::sftp::rename_entry(&pool, &path, &new_name).await)
+    val(crate::sftp::rename_entry(&ctx.state.sftp_pool, &path, &new_name).await)
 }
 
 #[cfg(feature = "sftp")]
@@ -1098,8 +1094,7 @@ async fn c_sftp_move_entry(ctx: &WebCtx, args: &Value) -> Result<Value, String> 
     let dest_dir: String = arg(args, "destDir")?;
     let name: String = arg(args, "name")?;
     crate::ensure_plugin(&ctx.state, "sftp")?;
-    let pool = ctx.state.sftp_pool.lock().await;
-    val(crate::sftp::move_entry(&pool, &src, &dest_dir, &name).await)
+    val(crate::sftp::move_entry(&ctx.state.sftp_pool, &src, &dest_dir, &name).await)
 }
 
 /// 粘贴到远程前的同名冲突扫描（只读，不写目标；语义同本地 scan_conflicts）

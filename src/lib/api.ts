@@ -713,9 +713,10 @@ export const sftpDownloadTo = (
   name?: string,
 ) => invoke<string>("sftp_download_to", { localDir, path, overwrite, name: name ?? null });
 
-/** 上传本地文件到远程目录（拖拽/复制） */
-export const sftpUpload = (local: string, dest: string, name: string) =>
-  invoke<string>("sftp_upload", { local, dest, name });
+/** 上传本地文件到远程目录（拖拽/复制）。taskId 为前端预登记的任务 id
+ *  （并发上传时用于任务面板行与进度的精确配对；缺省由后端自动生成） */
+export const sftpUpload = (local: string, dest: string, name: string, taskId?: string) =>
+  invoke<string>("sftp_upload", { local, dest, name, taskId: taskId ?? null });
 
 /** v0.44.0 SFTP↔SFTP 中转（同服务器跨目录或跨服务器）：后端先下载到远程临时目录的
  *  sftp/<源host>/relay-*（名称保真），再上传到 destDir/name，暂存用完即删；

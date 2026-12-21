@@ -226,7 +226,8 @@ pub struct SftpSession {
     /// 字节不符 → 「文件不存在」）。list_dir 对每个条目登记
     /// 「展示路径 → 原始路径字节」；所有路径操作据此还原请求字节，未登记的路径
     /// 按「父目录已登记 → 父原始字节 + UTF-8 子名」逐级拼，仍无则回退 UTF-8。
-    raw_paths: std::collections::HashMap<String, Vec<u8>>,
+    /// 用 Arc<Mutex> 以便同一服务器的多条并发连接（会话池）共享同一份登记表。
+    raw_paths: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
 }
 
 impl SftpSession {
@@ -344,7 +345,7 @@ impl SftpSession {
             next_id: 0,
             buf: Vec::new(),
             home: String::new(),
-            raw_paths: Default::default(),
+            raw_paths: Arc::new(std::sync::Mutex::new(Default::default())),
         };
         let mut b = Buf::new();
         b.u8(proto::INIT);
@@ -368,12 +369,35 @@ impl SftpSession {
     /// 未登记时按「父目录已登记 → 父原始字节 + UTF-8 子名」逐级拼（GBK 父目录下
     /// 新建/改名/上传的子项），整条链都未登记回退 UTF-8（OpenSSH 默认编码）。
     fn raw_path(&self, path: &str) -> Vec<u8> {
-        resolve_raw(&self.raw_paths, path)
+        let map = self
+            .raw_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        resolve_raw(&map, path)
+    }
+
+    /// 原始路径登记表的共享句柄：同一服务器的多条连接共用一份（GBK 等非 UTF-8
+    /// 父目录名在浏览会话里登记后，并发上传新开的连接也能按原始字节还原）。
+    pub fn raw_path_handle(
+        &self,
+    ) -> Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> {
+        self.raw_paths.clone()
+    }
+
+    /// 套用共享的原始路径登记表（会话池为同一服务器懒建额外连接时调用）
+    pub fn adopt_raw_paths(
+        &mut self,
+        handle: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    ) {
+        self.raw_paths = handle;
     }
 
     /// 登记展示路径 → 原始字节（list_dir 逐条目 / realpath / 建删改收尾时调用）
     fn register_path(&mut self, path: &str, raw: Vec<u8>) {
-        self.raw_paths.insert(path.to_string(), raw);
+        self.raw_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_string(), raw);
     }
 
     /// 发送一个请求并等待对应 id 的回复，返回 (type, body)
@@ -497,6 +521,8 @@ impl SftpSession {
                             format!("{path}/{display}")
                         };
                         self.raw_paths
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
                             .insert(child_display, join_raw(&raw_dir, &raw_name));
                         out.push((display, attrs));
                     }
@@ -507,7 +533,10 @@ impl SftpSession {
         }
         self.request(proto::CLOSE, |b| b.str(&handle)).await?;
         // 登记目录自身（即使本次打开用的是 UTF-8 回退，也固化本次实际字节）
-        self.raw_paths.insert(path.to_string(), raw_dir);
+        self.raw_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_string(), raw_dir);
         Ok(out)
     }
 
@@ -634,7 +663,10 @@ impl SftpSession {
                 }
                 // 固化目标路径实际字节（GBK 父目录下的新建子项走父原始字节 + UTF-8 名）
                 let raw_remote = self.raw_path(remote);
-                self.raw_paths.insert(remote.to_string(), raw_remote);
+                self.raw_paths
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(remote.to_string(), raw_remote);
                 Ok(acked)
             }
             Err((orig, code)) => Err(self.abort_upload(&handle, &staged, orig, code).await),

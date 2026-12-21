@@ -166,6 +166,7 @@ import { PasswordDialog } from "@/components/PasswordDialog";
 import type { SectionId as SettingsSectionId } from "@/components/SettingsDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
 import { drilledTypeClashes, remoteNamesFromPlan, splitRemoteConflicts } from "@/lib/transfer";
+import { mapWithConcurrency } from "@/lib/concurrency";
 import { AppConfirmDialog, type AppConfirmRequest } from "@/components/AppConfirmDialog";
 import { LockInfoDialog, type LockInfoRequest } from "@/components/LockInfoDialog";
 import { MasterKeyDialog } from "@/components/MasterKeyDialog";
@@ -314,6 +315,15 @@ const VIRTUAL_TAG_RE = /^tags:\/\/([a-z0-9_-]+)$/;
 
 /** 路径末段（拖影落点行/徽章显示名）；兼容 / 与 \ 分隔 */
 const basenameOf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/** 本地 → SFTP 并发上传上限（与后端每服务器连接/操作配额一致） */
+const SFTP_UPLOAD_CONCURRENCY = 5;
+let sftpUploadTaskSeq = 0;
+/** 生成上传任务 id（后端把该次上传的进度/收尾帧与取消都绑定到这个 id） */
+function nextSftpUploadTaskId(): string {
+  sftpUploadTaskSeq += 1;
+  return `sftp:upload-${Date.now().toString(36)}-${sftpUploadTaskSeq}`;
+}
 
 /** 非活动标签 keep-alive 上限（LRU）：超出后最久未激活的标签树卸载，退回「激活时重建」 */
 const KEEP_ALIVE_MAX = 8;
@@ -923,6 +933,16 @@ export default function App() {
     },
     [],
   );
+  /** 按任务 id 预登记展示名（并发上传：首帧到达前精确绑定，不依赖 FIFO 配对） */
+  const taskMetaByIdRef = useRef<
+    Map<string, { phase: TransferProgress["phase"]; src: string; dest: string }>
+  >(new Map());
+  const registerTaskMetaForId = useCallback(
+    (id: string, phase: TransferProgress["phase"], src: string, dest: string) => {
+      taskMetaByIdRef.current.set(id, { phase, src, dest });
+    },
+    [],
+  );
 
   
   // v0.7 分享事件：创建/到期/停止 → 刷新管理面板
@@ -1071,12 +1091,18 @@ useEffect(() => {
         a.speed = a.speed > 0 ? a.speed * 0.7 + inst * 0.3 : inst;
       }
       a.lastTs = now;
-      // 元数据配对：新任务首帧到达时取同 phase 的最早一条登记（FIFO）
+      // 元数据配对：显式 id 登记优先（并发上传）；其余取同 phase 最早一条（FIFO）
       if (!metaByKey.has(key)) {
-        const q = pendingTaskMetaRef.current;
-        const idx = q.findIndex((m) => m.phase === p.phase);
-        const taken = idx >= 0 ? q.splice(idx, 1)[0] : q.shift();
-        metaByKey.set(key, taken ? { src: taken.src, dest: taken.dest } : null);
+        const explicit = taskMetaByIdRef.current.get(key);
+        if (explicit) {
+          taskMetaByIdRef.current.delete(key);
+          metaByKey.set(key, { src: explicit.src, dest: explicit.dest });
+        } else {
+          const q = pendingTaskMetaRef.current;
+          const idx = q.findIndex((m) => m.phase === p.phase);
+          const taken = idx >= 0 ? q.splice(idx, 1)[0] : q.shift();
+          metaByKey.set(key, taken ? { src: taken.src, dest: taken.dest } : null);
+        }
       }
       const fileFrac = p.fileTotal > 0 ? Math.min(1, p.fileDone / p.fileTotal) : 0;
       const pct = p.done
@@ -1126,6 +1152,7 @@ useEffect(() => {
             doneTimers.delete(key);
             acc.delete(key);
             metaByKey.delete(key);
+            taskMetaByIdRef.current.delete(key);
             setTasks((ts) => ts.filter((x) => x.id !== key));
             // 传输期间被挂起的同步比对在最后一行清除时统一补一轮（比对管线见 syncKick 依赖）
             if (!tasksRef.current.some((x) => x.id !== key && !x.done)) {
@@ -1283,6 +1310,22 @@ useEffect(() => {
       showError(msg);
     },
     [t, flashErrorTip, showError],
+  );
+
+  /** 并发上传失败汇总：单条沿用原错误（保留取消/占用等判定）；多条合并列出文件名 */
+  const reportSftpUploadFailures = useCallback(
+    (failures: { src: string; reason: unknown }[]) => {
+      if (failures.length === 0) return;
+      if (failures.length === 1) {
+        showTransferError(failures[0].reason, failures.map((f) => f.src));
+        return;
+      }
+      const msg = failures
+        .map((f) => `${basename(f.src)}：${terr(String(f.reason))}`)
+        .join("；");
+      showTransferError(t("上传失败：{msg}", { msg }), failures.map((f) => f.src));
+    },
+    [showTransferError, t],
   );
 
   /** v0.17 打开差异比对：需活动标签正好两个本地窗格（各指向一个目录）。
@@ -2261,12 +2304,30 @@ useEffect(() => {
           if (!body?.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
           const landed = body.data ?? [];
           try {
-            // 远端重名覆盖（FXF_TRUNC），与桌面拖拽/粘贴同一命令同语义
-            for (const p of landed) {
-              registerTaskMeta("upload", basename(p), basename(dir));
-              await sftpUpload(p, dir, basename(p));
-            }
+            // 远端重名覆盖（FXF_TRUNC），与桌面拖拽/粘贴同一命令同语义；最多 5 路并发
+            const destLabel = basename(dir);
+            const results = await mapWithConcurrency(
+              landed,
+              SFTP_UPLOAD_CONCURRENCY,
+              async (p) => {
+                const taskId = nextSftpUploadTaskId();
+                registerTaskMetaForId(taskId, "upload", basename(p), destLabel);
+                await sftpUpload(p, dir, basename(p), taskId);
+              },
+            );
+            const failed = results
+              .map((r, i) => (r.status === "rejected" ? { src: landed[i], reason: r.reason } : null))
+              .filter((x): x is { src: string; reason: unknown } => x !== null);
             refreshPane(pane.id);
+            if (failed.length > 0) {
+              const detail =
+                failed.length === 1
+                  ? terr(String(failed[0].reason))
+                  : failed
+                      .map((f) => `${basename(f.src)}：${terr(String(f.reason))}`)
+                      .join("；");
+              showError(t("上传失败：{msg}", { msg: detail }));
+            }
           } finally {
             if (landed.length > 0) {
               try {
@@ -2303,7 +2364,7 @@ useEffect(() => {
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("drop", onDrop);
     };
-  }, [activePane, refreshPane, showError, t]);
+  }, [activePane, refreshPane, showError, t, registerTaskMetaForId]);
 
   /** 会话恢复（v0.3.0）：重建标签集合 + 分屏树 + pane 路径；SFTP 并发重连（需 master-key） */
 
@@ -4534,6 +4595,8 @@ useEffect(() => {
       const destIsNfs = isNfsPath(dest);
       /** 实际落点（含冲突改名后的路径）：粘贴完成后定位 + 选中 */
       const pasted: string[] = [];
+      /** 本地 → SFTP 并发上传的失败项（其余成功后统一汇总报错） */
+      const uploadFailures: { src: string; reason: unknown }[] = [];
       /** 剪切语义真删了源的源条目（本地 move / 同服务器 sftpMove / 覆盖合并删源）：
        *  粘贴收尾补刷源目录窗格用（见 refreshSourcePanes） */
       const movedFrom: string[] = [];
@@ -4661,13 +4724,31 @@ useEffect(() => {
             }
           }
           const finalName = (src: string) => renameBySrc[src] ?? basename(src);
-          for (const src of localSrcs) {
-            // 任务面板行标题（逐文件一个任务 id；NFS 后端不发传输帧，登记不消费也无副作用）
-            if (destIsSftp) registerTaskMeta("upload", finalName(src), basename(dest));
-            await (destIsSftp
-              ? sftpUpload(src, dest, finalName(src))
-              : nfsUpload(src, dest, basename(src)));
-            pasted.push(dest.endsWith("/") ? dest + finalName(src) : `${dest}/${finalName(src)}`);
+          if (destIsSftp) {
+            // 本地 → SFTP：顶层条目最多 5 路并发；单项失败不打断其余，结束后汇总报错
+            const destLabel = basename(dest);
+            const results = await mapWithConcurrency(
+              localSrcs,
+              SFTP_UPLOAD_CONCURRENCY,
+              async (src) => {
+                const taskId = nextSftpUploadTaskId();
+                const uploadName = finalName(src);
+                registerTaskMetaForId(taskId, "upload", uploadName, destLabel);
+                await sftpUpload(src, dest, uploadName, taskId);
+                return dest.endsWith("/") ? dest + uploadName : `${dest}/${uploadName}`;
+              },
+            );
+            results.forEach((r, i) => {
+              if (r.status === "fulfilled") pasted.push(r.value);
+              else uploadFailures.push({ src: localSrcs[i], reason: r.reason });
+            });
+          } else {
+            for (const src of localSrcs) {
+              // NFS 后端不发传输帧，登记不消费也无副作用
+              registerTaskMeta("upload", finalName(src), basename(dest));
+              await nfsUpload(src, dest, basename(src));
+              pasted.push(dest.endsWith("/") ? dest + finalName(src) : `${dest}/${finalName(src)}`);
+            }
           }
           for (const src of relaySrcs) {
             if (sameDir.includes(src)) continue;
@@ -4690,13 +4771,14 @@ useEffect(() => {
             // 远程剪切（跨服务器部分）：中转按复制处理，不删源
             showError(t("远程剪切暂按复制处理（不删除源文件）"));
           }
-        commitClipboard(null);
+        if (uploadFailures.length === 0) commitClipboard(null);
         if (pasted.length > 0) {
           flashClipboardTip(t("已粘贴"), 900, "paste");
           pendingSelectRef.current = pasted;
         }
           refreshSourcePanes();
           refreshPane(pid);
+          if (uploadFailures.length > 0) reportSftpUploadFailures(uploadFailures);
           return;
         }
         // 目标本地
@@ -4954,11 +5036,28 @@ useEffect(() => {
             });
             if (!ok) return;
           }
+          if (destIsSftp) {
+            // 本地 → SFTP：顶层条目最多 5 路并发；单项失败不打断其余，结束后汇总报错
+            const destLabel = basename(dest);
+            const results = await mapWithConcurrency(
+              paths,
+              SFTP_UPLOAD_CONCURRENCY,
+              async (p) => {
+                const taskId = nextSftpUploadTaskId();
+                registerTaskMetaForId(taskId, "upload", basename(p), destLabel);
+                await sftpUpload(p, dest, basename(p), taskId);
+              },
+            );
+            const failures = results
+              .map((r, i) => (r.status === "rejected" ? { src: paths[i], reason: r.reason } : null))
+              .filter((x): x is { src: string; reason: unknown } => x !== null);
+            refreshPanes(refreshIds);
+            reportSftpUploadFailures(failures);
+            return;
+          }
           for (const p of paths) {
-            if (destIsSftp) registerTaskMeta("upload", basename(p), basename(dest));
-            await (destIsSftp
-              ? sftpUpload(p, dest, basename(p))
-              : nfsUpload(p, dest, basename(p)));
+            registerTaskMeta("upload", basename(p), basename(dest));
+            await nfsUpload(p, dest, basename(p));
           }
           refreshPanes(refreshIds);
           return;

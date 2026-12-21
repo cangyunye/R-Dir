@@ -77,7 +77,7 @@ pub(crate) const ERR_IN_USE: &str = "IN_USE";
 pub struct AppState {
     /// SFTP 会话池（内置插件，feature = "sftp" 编译期门控，可随时拔出）
     #[cfg(feature = "sftp")]
-    pub sftp_pool: tokio::sync::Mutex<sftp::pool::SessionPool>,
+    pub sftp_pool: sftp::pool::SessionPool,
     /// NFS 后端句柄（v0.40）：InProcess（feature = "nfs"）或伴生进程插件（nfs-sidecar），
     /// 无 cfg 双分支——所有 nfs:// 路由统一经此；init 在 setup 阶段定型
     pub nfs: nfs_backend::NfsHandle,
@@ -694,8 +694,7 @@ pub(crate) async fn list_side(state: &AppState, path: &str) -> Result<Vec<FileEn
         }
         #[cfg(feature = "sftp")]
         {
-            let pool = state.sftp_pool.lock().await;
-            return sftp::list_dir(&pool, path).await;
+            return sftp::list_dir(&state.sftp_pool, path).await;
         }
         #[cfg(not(feature = "sftp"))]
         return Err("SFTP 插件未编译（该构建已拔出远程功能）".into());
@@ -751,8 +750,7 @@ pub(crate) async fn stat_path_core(state: &AppState, path: String) -> Result<Str
         }
         #[cfg(feature = "sftp")]
         {
-            let pool = state.sftp_pool.lock().await;
-            return sftp::stat_path(&pool, &path).await;
+            return sftp::stat_path(&state.sftp_pool, &path).await;
         }
         #[cfg(not(feature = "sftp"))]
         return Err("SFTP 插件未编译".into());
@@ -895,11 +893,10 @@ pub(crate) async fn sftp_list_servers_core(
 ) -> Result<Vec<sftp::ServerView>, String> {
     ensure_plugin(&state, "sftp")?;
     let file = sftp::servers::load_file(&path);
-    let pool = state.sftp_pool.lock().await;
     Ok(file
         .servers
         .iter()
-        .map(|s| sftp::to_view(s, &pool))
+        .map(|s| sftp::to_view(s, &state.sftp_pool))
         .collect())
 }
 
@@ -976,11 +973,10 @@ pub(crate) async fn sftp_save_server_core(
         file.servers.push(server);
     }
     sftp::servers::save_file(&path, &file)?;
-    let pool = state.sftp_pool.lock().await;
     Ok(file
         .servers
         .iter()
-        .map(|s| sftp::to_view(s, &pool))
+        .map(|s| sftp::to_view(s, &state.sftp_pool))
         .collect())
 }
 
@@ -1006,11 +1002,10 @@ pub(crate) async fn sftp_remove_server_core(
     let mut file = sftp::servers::load_file(&path);
     file.servers.retain(|s| s.id != id);
     sftp::servers::save_file(&path, &file)?;
-    let pool = state.sftp_pool.lock().await;
     Ok(file
         .servers
         .iter()
-        .map(|s| sftp::to_view(s, &pool))
+        .map(|s| sftp::to_view(s, &state.sftp_pool))
         .collect())
 }
 
@@ -1047,11 +1042,10 @@ pub(crate) async fn sftp_set_server_group_core(
     if changed {
         sftp::servers::save_file(&path, &file)?;
     }
-    let pool = state.sftp_pool.lock().await;
     Ok(file
         .servers
         .iter()
-        .map(|s| sftp::to_view(s, &pool))
+        .map(|s| sftp::to_view(s, &state.sftp_pool))
         .collect())
 }
 
@@ -1310,25 +1304,21 @@ async fn sftp_connect_inner(
     );
     let key = sftp::pool_key(&cfg.user, &cfg.host, cfg.port);
     // 已连接：直接返回，不重新握手（侧栏重连/会话恢复/自动连接会对同一台反复 connect）
-    {
-        let pool = state.sftp_pool.lock().await;
-        if pool.get(&key).is_some() {
-            return Ok(sftp::to_view(&server, &pool));
-        }
+    if state.sftp_pool.contains(&key) {
+        return Ok(sftp::to_view(&server, &state.sftp_pool));
     }
-    // 握手期间不持会话池锁（见 sftp::connect_session 文档），建好再锁池入池
+    // 握手期间不持会话池锁（见 sftp::connect_session 文档），建好再入池
     let session = sftp::connect_session(&cfg, cancel).await?;
-    let mut pool = state.sftp_pool.lock().await;
     // 取消与入池在此定序：取消先到 → 丢弃刚建好的会话（不出现在池里）；
     // 入池先到 → 取消落空，调用方按成功处理
     if is_connect_cancelled(state, cancel_id) {
         return Err(ERR_CANCELLED.into());
     }
     // 握手期间另一路已把同一台连进池（并发 connect）：保留先到者，后到的会话直接丢弃
-    if pool.get(&key).is_none() {
-        pool.put(&key, session);
+    if !state.sftp_pool.contains(&key) {
+        state.sftp_pool.put(&key, cfg, session);
     }
-    Ok(sftp::to_view(&server, &pool))
+    Ok(sftp::to_view(&server, &state.sftp_pool))
 }
 
 /// 取消进行中的 SFTP 建连（连接框「取消」/关闭时调用）。request_id = 发起连接时
@@ -1372,16 +1362,15 @@ pub(crate) async fn sftp_disconnect_core(
     id: String,
 ) -> Result<(), String> {
     ensure_plugin(state, "sftp")?;
-    let mut pool = state.sftp_pool.lock().await;
-    if pool.get(&id).is_some() {
-        pool.remove(&id);
+    if state.sftp_pool.contains(&id) {
+        state.sftp_pool.remove(&id);
         return Ok(());
     }
     let file = sftp::servers::load_file(path);
     if let Some(s) = file.servers.iter().find(|s| s.id == id) {
         let key = sftp::pool_key(&s.user, &s.host, s.port);
-        if pool.get(&key).is_some() {
-            pool.remove(&key);
+        if state.sftp_pool.contains(&key) {
+            state.sftp_pool.remove(&key);
         }
     }
     Ok(())
@@ -1687,7 +1676,6 @@ async fn resolve_text_side(state: &AppState, path: &str) -> Result<(String, bool
         #[cfg(feature = "sftp")]
         {
             ensure_plugin(state, "sftp")?;
-            let pool = state.sftp_pool.lock().await;
             let dir = std::env::temp_dir().join("r-dir-diff");
             // sftp::download_to 不建目录（与 sftp_download 的既有约定一致），这里必须自建，
             // 否则 File::create 报 os error 3「系统找不到指定的路径」
@@ -1695,7 +1683,8 @@ async fn resolve_text_side(state: &AppState, path: &str) -> Result<(String, bool
             // download_to 同名自动加后缀，避免两侧同名文件相互覆盖（文本比较只传单文件）
             let mut nocb = |_ev: sftp::XferEvent| true;
             let local =
-                sftp::download_to(&pool, &dir.to_string_lossy(), path, false, &mut nocb).await?;
+                sftp::download_to(&state.sftp_pool, &dir.to_string_lossy(), path, false, &mut nocb)
+                    .await?;
             return Ok((local, true));
         }
         #[cfg(not(feature = "sftp"))]
@@ -1986,11 +1975,16 @@ pub(crate) async fn write_text_file_core(
                 std::fs::write(&tmpfile, &bytes).map_err(|e| format!("写临时文件失败：{e}"));
             let result = match write_result {
                 Ok(()) => {
-                    let pool = state.sftp_pool.lock().await;
                     let mut nocb = |_ev: sftp::XferEvent| true;
-                    sftp::upload_path(&pool, &tmpfile.to_string_lossy(), &dir, &name, &mut nocb)
-                        .await
-                        .map(|_: String| ())
+                    sftp::upload_path(
+                        &state.sftp_pool,
+                        &tmpfile.to_string_lossy(),
+                        &dir,
+                        &name,
+                        &mut nocb,
+                    )
+                    .await
+                    .map(|_: String| ())
                 }
                 Err(e) => Err(e),
             };
@@ -2050,13 +2044,27 @@ fn register_transfer_cancel(
     state: &AppState,
     prefix: &str,
 ) -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
-    let id = format!("{prefix}{}", next_transfer_id());
+    register_transfer_cancel_with_id(state, prefix, None)
+}
+
+/// 同 register_transfer_cancel，但允许前端在 invoke 前指定任务 id（并发上传时
+/// 任务面板按 id 配对展示名并在首帧前就绑定任务行）。requested 必须以 prefix 开头
+/// 且未被占用，否则回退自动生成。
+fn register_transfer_cancel_with_id(
+    state: &AppState,
+    prefix: &str,
+    requested: Option<&str>,
+) -> (String, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let mut map = state.transfer_cancels.lock().unwrap();
+    let mut id = match requested {
+        Some(s) if !s.is_empty() && s.starts_with(prefix) && !map.contains_key(s) => s.to_string(),
+        _ => format!("{prefix}{}", next_transfer_id()),
+    };
+    while map.contains_key(&id) {
+        id = format!("{prefix}{}", next_transfer_id());
+    }
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    state
-        .transfer_cancels
-        .lock()
-        .unwrap()
-        .insert(id.clone(), flag.clone());
+    map.insert(id.clone(), flag.clone());
     (id, flag)
 }
 
@@ -2154,9 +2162,8 @@ pub(crate) async fn sftp_download_core(
     state.temp_roots.register(&root);
     let temp_dir = remote_temp::sftp_host_dir(&root, &sftp::host_of(&path)?);
     let name = transfer_label(&path, "下载中…");
-    let pool = state.sftp_pool.lock().await;
     let mut throttle = progress::Throttle::new();
-    let result = sftp::download(&pool, &path, &temp_dir, |done, total| {
+    let result = sftp::download(&state.sftp_pool, &path, &temp_dir, |done, total| {
         if done < total && !throttle.ready() {
             return;
         }
@@ -2207,9 +2214,8 @@ pub(crate) async fn sftp_download_to_core(
     ensure_plugin(&state, "sftp")?;
     let label = transfer_label(&path, "下载中…");
     let (id, flag) = register_transfer_cancel(&state, "sftp:");
-    let pool = state.sftp_pool.lock().await;
     // 计划阶段：遍历远程树统计文件数（多个 RTT，期间响应取消）
-    let plan = match sftp::download_plan(&pool, &path, &flag).await {
+    let plan = match sftp::download_plan(&state.sftp_pool, &path, &flag).await {
         Ok(p) => p,
         Err(e) => {
             state.transfer_cancels.lock().unwrap().remove(&id);
@@ -2225,7 +2231,7 @@ pub(crate) async fn sftp_download_to_core(
         flag,
     );
     let result = sftp::download_to_as(
-        &pool,
+        &state.sftp_pool,
         &local_dir,
         &path,
         name.as_deref(),
@@ -2250,11 +2256,21 @@ async fn sftp_upload(
     local: String,
     dest: String,
     name: String,
+    task_id: Option<String>,
 ) -> Result<String, String> {
-    sftp_upload_core(&state, &EventSink::from(&app), local, dest, name).await
+    sftp_upload_core(
+        &state,
+        &EventSink::from(&app),
+        local,
+        dest,
+        name,
+        task_id,
+    )
+    .await
 }
 
-/// sftp_upload 核心（GUI 命令与 web 桥共用）
+/// sftp_upload 核心（GUI 命令与 web 桥共用；task_id = 前端预先登记的任务 id，
+/// 并发上传时用于任务行与进度的精确配对，缺省自动生成）
 #[cfg(feature = "sftp")]
 pub(crate) async fn sftp_upload_core(
     state: &AppState,
@@ -2262,15 +2278,15 @@ pub(crate) async fn sftp_upload_core(
     local: String,
     dest: String,
     name: String,
+    task_id: Option<String>,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
     let label = transfer_label(&name, "上传中…");
     // 计划阶段：统计本地树（纯本地遍历，快）；失败回退单文件分母，不阻塞传输
     let plan = sftp::upload_plan(&local).unwrap_or(sftp::TransferPlan { files: 1, bytes: 0 });
-    let (id, flag) = register_transfer_cancel(&state, "sftp:");
-    let pool = state.sftp_pool.lock().await;
+    let (id, flag) = register_transfer_cancel_with_id(&state, "sftp:", task_id.as_deref());
     let mut cb = sftp_xfer_progress(sink.clone(), "upload", id.clone(), label, plan.files, flag);
-    let result = sftp::upload_path(&pool, &local, &dest, &name, &mut cb).await;
+    let result = sftp::upload_path(&state.sftp_pool, &local, &dest, &name, &mut cb).await;
     state.transfer_cancels.lock().unwrap().remove(&id);
     emit_sftp_transfer_end(&sink, "upload", &id, plan.files, &result);
     result
@@ -2348,9 +2364,8 @@ async fn sftp_relay_inner(
     let dst_key = sftp::pool_key(&du, &dh, dp);
 
     let attrs = {
-        let pool = state.sftp_pool.lock().await;
-        let sess = sftp::get_session(&pool, &src_key).await?;
-        let mut g = sess.lock().await;
+        let lease = state.sftp_pool.acquire(&src_key).await?;
+        let mut g = lease.lock().await;
         g.stat(&src_remote).await?
     };
     if !attrs.is_dir && !attrs.is_symlink && src_key != dst_key {
@@ -2372,8 +2387,8 @@ async fn sftp_relay_inner(
     sftp_relay_staged(state, sink, src, dest_dir, name, root, id, flag).await
 }
 
-/// 流式中转：单文件跨会话（v0.44.0）。整程持有会话池锁；A/B 两半经 join! 并发驱动，
-/// 各自独占本会话锁（分流保证 src_key ≠ dst_key，无死锁）。
+/// 流式中转：单文件跨会话（v0.44.0）。A/B 两半各持一侧会话租约经 join! 并发驱动
+/// （分流保证 src_key ≠ dst_key；两侧租约按 key 排序获取，避免双向并发中转死锁）。
 #[cfg(feature = "sftp")]
 #[allow(clippy::too_many_arguments)]
 async fn sftp_relay_stream(
@@ -2389,9 +2404,16 @@ async fn sftp_relay_stream(
     id: &str,
     flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<String, String> {
-    let pool = state.sftp_pool.lock().await;
-    let src_sess = sftp::get_session(&pool, src_key).await?;
-    let dst_sess = sftp::get_session(&pool, dst_key).await?;
+    // 按 pool key 排序获取两侧租约，避免反向并发中转互相等待造成死锁
+    let (src_lease, dst_lease) = if src_key < dst_key {
+        let s = state.sftp_pool.acquire(src_key).await?;
+        let d = state.sftp_pool.acquire(dst_key).await?;
+        (s, d)
+    } else {
+        let d = state.sftp_pool.acquire(dst_key).await?;
+        let s = state.sftp_pool.acquire(src_key).await?;
+        (s, d)
+    };
     let final_path = sftp::join_remote(dst_dir_remote, name);
     // B 端暂存名：传完覆盖改名落地，失败/取消删除——目标端不留半成品；
     // pid+序号防并发同名中转互踩。进程崩溃可能在目标端残留 .part 文件（可手动删除），
@@ -2401,12 +2423,15 @@ async fn sftp_relay_stream(
 
     // A 端：滑动窗口读 → channel。不报进度（进度以 B 端确认字节为准——落到目标的才算数）。
     let flag_r = flag.clone();
-    let reader = async {
-        let mut g = src_sess.lock().await;
-        g.download_pipe(src_remote, total, tx, |_done, _total| {
-            !flag_r.load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .await
+    let reader = {
+        let src_lease = &src_lease;
+        async move {
+            let mut g = src_lease.lock().await;
+            g.download_pipe(src_remote, total, tx, |_done, _total| {
+                !flag_r.load(std::sync::atomic::Ordering::Relaxed)
+            })
+            .await
+        }
     };
     // B 端：channel → 滑动窗口写。进度帧 = 已确认字节（与 upload 同语义：确认才算完成）
     let mut throttle = progress::Throttle::new();
@@ -2414,33 +2439,39 @@ async fn sftp_relay_stream(
     let id_w = id.to_string();
     let name_w = name.to_string();
     let flag_w = flag.clone();
-    let dst_sess_w = dst_sess.clone();
     let partial_w = partial.clone();
-    let writer = async move {
-        let mut g = dst_sess_w.lock().await;
-        g.upload_pipe(&partial_w, total, rx, move |acked, t| {
-            if flag_w.load(std::sync::atomic::Ordering::Relaxed) {
-                return false;
-            }
-            if throttle.ready() {
-                let mut p = progress::TransferProgress::start("upload", &name_w, 1);
-                p.id = Some(id_w.clone());
-                p.file_done = acked;
-                p.file_total = t;
-                progress::emit(&sink_w, &p);
-            }
-            true
-        })
-        .await
+    let writer = {
+        let dst_lease = dst_lease;
+        async move {
+            let mut g = dst_lease.lock().await;
+            g.upload_pipe(&partial_w, total, rx, move |acked, t| {
+                if flag_w.load(std::sync::atomic::Ordering::Relaxed) {
+                    return false;
+                }
+                if throttle.ready() {
+                    let mut p = progress::TransferProgress::start("upload", &name_w, 1);
+                    p.id = Some(id_w.clone());
+                    p.file_done = acked;
+                    p.file_total = t;
+                    progress::emit(&sink_w, &p);
+                }
+                true
+            })
+            .await
+        }
     };
     let (r, w) = tokio::join!(reader, writer);
-    drop(pool);
     // 改名落地；任一半失败（含取消）删 B 端暂存。源端只读、无需清理。
     let result = match (r, w) {
         (Ok(delivered), Ok(acked)) if delivered == acked && delivered == total => {
-            let mut g = dst_sess.lock().await;
-            match g.rename_over(&partial, &final_path).await {
-                Ok(()) => Ok(format!("sftp://{dst_authority}{final_path}")),
+            match state.sftp_pool.acquire(dst_key).await {
+                Ok(dst_lease) => {
+                    let mut g = dst_lease.lock().await;
+                    match g.rename_over(&partial, &final_path).await {
+                        Ok(()) => Ok(format!("sftp://{dst_authority}{final_path}")),
+                        Err(e) => Err(e),
+                    }
+                }
                 Err(e) => Err(e),
             }
         }
@@ -2449,15 +2480,17 @@ async fn sftp_relay_stream(
         _ => Err("中转数据不完整：源端交付与目标端确认字节数不一致".into()),
     };
     if result.is_err() {
-        let mut g = dst_sess.lock().await;
-        let _ = g.remove(&partial).await;
+        if let Ok(dst_lease) = state.sftp_pool.acquire(dst_key).await {
+            let mut g = dst_lease.lock().await;
+            let _ = g.remove(&partial).await;
+        }
     }
     emit_sftp_transfer_end(sink, "upload", id, 1, &result);
     result
 }
 
 /// 暂存中转：目录 / 符号链接 / 同会话（v0.44.0 前的唯一通道）。两段共用一个取消 id；
-/// 整程持有会话池锁（源与目标同一会话时先下后上，不会互等死锁）。
+/// 每段操作各自取租约（先下后上，不嵌套持有两侧连接）。
 #[cfg(feature = "sftp")]
 #[allow(clippy::too_many_arguments)]
 async fn sftp_relay_staged(
@@ -2496,9 +2529,8 @@ async fn sftp_relay_staged_run(
     id: &str,
     flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<String, String> {
-    let pool = state.sftp_pool.lock().await;
     // 计划阶段：遍历远程源树统计文件数（期间响应取消；尚未出进度，失败直接返回）
-    let plan = sftp::download_plan(&pool, src, flag).await?;
+    let plan = sftp::download_plan(&state.sftp_pool, src, flag).await?;
     let mut cb = sftp_xfer_progress(
         sink.clone(),
         "download",
@@ -2508,7 +2540,7 @@ async fn sftp_relay_staged_run(
         flag.clone(),
     );
     let staged = match sftp::download_to_named(
-        &pool,
+        &state.sftp_pool,
         &stage.to_string_lossy(),
         src,
         true,
@@ -2537,7 +2569,7 @@ async fn sftp_relay_staged_run(
         up_plan.files,
         flag.clone(),
     );
-    let result = sftp::upload_path(&pool, &staged, dest_dir, name, &mut cb).await;
+    let result = sftp::upload_path(&state.sftp_pool, &staged, dest_dir, name, &mut cb).await;
     emit_sftp_transfer_end(sink, "upload", id, up_plan.files, &result);
     result
 }
@@ -2551,8 +2583,7 @@ async fn sftp_mkdir(
     name: String,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
-    let pool = state.sftp_pool.lock().await;
-    sftp::mkdir(&pool, &dir, &name).await
+    sftp::mkdir(&state.sftp_pool, &dir, &name).await
 }
 
 /// 远程新建空文件
@@ -2564,8 +2595,7 @@ async fn sftp_create_file(
     name: String,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
-    let pool = state.sftp_pool.lock().await;
-    sftp::create_file(&pool, &dir, &name).await
+    sftp::create_file(&state.sftp_pool, &dir, &name).await
 }
 
 /// 远程删除（目录仅空目录；文件直接删除）
@@ -2573,8 +2603,7 @@ async fn sftp_create_file(
 #[tauri::command]
 async fn sftp_delete(state: tauri::State<'_, AppState>, paths: Vec<String>) -> Result<(), String> {
     ensure_plugin(&state, "sftp")?;
-    let pool = state.sftp_pool.lock().await;
-    sftp::delete_entries(&pool, &paths).await
+    sftp::delete_entries(&state.sftp_pool, &paths).await
 }
 
 /// 远程重命名
@@ -2586,8 +2615,7 @@ async fn sftp_rename(
     new_name: String,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
-    let pool = state.sftp_pool.lock().await;
-    sftp::rename_entry(&pool, &path, &new_name).await
+    sftp::rename_entry(&state.sftp_pool, &path, &new_name).await
 }
 
 /// 远程移动（剪切粘贴到同一台服务器：服务器端一次 rename_over，不走中转）
@@ -2600,8 +2628,7 @@ async fn sftp_move_entry(
     name: String,
 ) -> Result<String, String> {
     ensure_plugin(&state, "sftp")?;
-    let pool = state.sftp_pool.lock().await;
-    sftp::move_entry(&pool, &src, &dest_dir, &name).await
+    sftp::move_entry(&state.sftp_pool, &src, &dest_dir, &name).await
 }
 
 /// 扫描粘贴到远程目录前的同名冲突（源可为本地路径或 sftp URL；语义与本地
@@ -4538,8 +4565,8 @@ mod sftp_tests {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         assert!(!conn.is_finished(), "半死对端不应自行结束");
         assert!(
-            state.sftp_pool.try_lock().is_ok(),
-            "建连期间不得持有会话池锁（会卡住其他服务器的操作）"
+            state.sftp_pool.keys().is_empty(),
+            "建连期间会话不得提前入池（不阻塞其他服务器的操作）"
         );
         assert!(
             !state.sftp_connect_cancels.lock().unwrap().is_empty(),
@@ -4554,7 +4581,7 @@ mod sftp_tests {
             .expect_err("被取消的建连不应成功");
         assert_eq!(err, ERR_CANCELLED);
         assert!(
-            state.sftp_pool.lock().await.keys().is_empty(),
+            state.sftp_pool.keys().is_empty(),
             "取消的会话不得入池"
         );
         assert!(
