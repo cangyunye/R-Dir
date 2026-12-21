@@ -6,6 +6,18 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.65.0 (2026-12-21)
+
+> 应用内更新：桌面端一键下载、验签、安装并自动重启；本地 → SFTP 并发上传最多 5 路；详情列表名称列改为恒弹性列。
+
+- **应用内更新**——「帮助 → 检查更新」与启动静默检查接入 Tauri 官方 updater（`tauri-plugin-updater`）：桌面端读取 GitHub Releases 最新版的 `latest.json`（Windows NSIS 与 macOS `.app.tar.gz` 两平台 minisign 签名），有新版时弹三选一（**立即更新** / 前往下载页 / 以后再说）。立即更新显示下载百分比与安装进度，Windows 以 `passive` 模式由 NSIS 安装器接管后自动退出，macOS 安装完成后重启到新版。绿色版（便携模式）不自动安装（NSIS 会另装一份），只引导前往下载页手动替换；当前平台无插件资产（如 Intel Mac）或 Web 端回退 GitHub API，仅提示新版本并打开下载页。
+- **发布流水线**——`bundle.createUpdaterArtifacts=true` 产出 `.sig`，构建注入签名私钥环境变量；publish 阶段资产门禁补齐签名清单（`.dmg` / `.app.tar.gz` + `.sig` / `-setup.exe` + `.sig` / 便携 zip / rdir-web zip），统一生成并上传 `latest.json`（两平台签名 + 本段说明），转正为 Latest 后实测公开的 `releases/latest/download/latest.json`；任一资产缺失则停在 Draft。
+- **本地 → SFTP 并发上传**——SFTP 会话池由整池一把锁改为按服务器多连接租约：每条服务器最多 5 条并发连接（空闲复用、无空闲按原配置懒建、120 秒空闲回收，断开/重连按代次校验防错配）。本地 → SFTP 粘贴与拖拽上传顶层条目最多 5 路并发，每路预登记任务 id 与进度行精确配对；单项失败不打断其余，结束后汇总报错（多条合并列出文件名），有失败时不清理应用内剪贴板。同服务器多条连接共享 GBK 等非 UTF-8 原始路径登记表；跨服务器中转两侧租约按 key 排序获取，避免双向并发中转互等死锁。
+- **详情列表名称列**——取消名称列拖拽调宽（v0.34）与其 `rdir.nameColW` 持久化：固定宽度后剩余空间只能给「权限」列（权限列撑满空白、名称反被截断），旧残留宽度在分屏窄窗格下还会把后续列挤出可视区。名称列恒为弹性列 `minmax(0, 1fr)`，四列定宽收紧为大小 72 / 修改时间 108 / 类型 68 / 权限 88。
+- **语言包**——`@rdir/l10n` bump 到 **v0.6.29**：应用内更新新串 11 条 × 六语言（en / de / es / ja / pt / zh-Hant），清理 2 个下线 key（清单见 `docs/l10n-v065-pending-keys.md`）。
+- **依赖**——`tauri-plugin-updater = "2"`（Cargo.lock 解析 2.12.0）与 `@tauri-apps/plugin-updater ~2.12.0`（2.13+ 需 `tauri ^2.12`，本仓 tauri 栈仍锁 2.11.5，不随本版升级）。
+- **测试**——vitest 全量 1182 条（新增 `update.test.ts` 7 条、`concurrency.test.ts` 3 条，`FileList` 名称列用例重写）；`cargo test --workspace --features rdir-nfs/client` 全绿（lib 372 passed / 12 ignored）。
+
 ## v0.64.2 (2026-12-17)
 
 > 修复 Windows 偶尔出现两个托盘图标的竞态与旧托盘隐藏窗口泄漏；并入 v0.64.1 之后的压缩/解压消息气泡与 XML 源码搜索定位。
