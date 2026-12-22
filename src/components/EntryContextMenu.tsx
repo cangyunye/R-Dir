@@ -398,6 +398,9 @@ export interface EntryMenuProps {
   onCreateShortcuts: (paths: string[], toDesktop: boolean) => void;
   onCopy: (paths: string[]) => void;
   onCut: (paths: string[]) => void;
+  /** 目录行「粘贴」到该目录（树形列表传入；其余视图缺省不显示此行内粘贴项） */
+  canPasteDir?: boolean;
+  onPasteToDir?: (dir: string) => void;
   onRename: (entry: FileEntry) => void;
   /** v0.52 批量改名（多选 ≥2 时显示；entries = targets 解析后的完整条目） */
   onBatchRename?: (paneId: number, entries: FileEntry[]) => void;
@@ -465,6 +468,8 @@ export function EntryContextMenuContent({
   onCreateShortcuts,
   onCopy,
   onCut,
+  canPasteDir,
+  onPasteToDir,
   onRename,
   onBatchRename,
   onDelete,
@@ -716,6 +721,11 @@ export function EntryContextMenuContent({
       <ContextMenuItem onClick={() => onCut(targets)}>
         <Scissors className="mr-2 h-4 w-4" /> {t("剪切")}
       </ContextMenuItem>
+      {entry.is_dir && onPasteToDir && (
+        <ContextMenuItem onClick={() => onPasteToDir(entry.path)} disabled={!canPasteDir}>
+          <Clipboard className="mr-2 h-4 w-4" /> {t("粘贴")}
+        </ContextMenuItem>
+      )}
       <ContextMenuItem onClick={() => { markSuppressRefocus(); onRename(entry); }}>
         <Pencil className="mr-2 h-4 w-4" /> {t("重命名")}
       </ContextMenuItem>

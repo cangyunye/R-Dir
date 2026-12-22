@@ -120,7 +120,7 @@ export interface PaneHandlers {
   onNewFile: (paneId: number) => void;
   /** v0.7：分享此目录（右键） */
   onShareDir: (dir: string) => void;
-  onPaste: (paneId: number) => void;
+  onPaste: (paneId: number, destDir?: string) => void;
   /** 撤销 / 重做（右键菜单入口，全局操作栈） */
   onUndo: () => void;
   onRedo: () => void;
@@ -693,6 +693,7 @@ const PaneView = memo(function PaneView({
           <FileTreeList
         paneId={pane.id}
         entries={pane.entries}
+        refreshKey={pane.refreshKey}
         tagScheme={tagScheme}
         sortKey={pane.sortKey}
         sortDir={pane.sortDir}
@@ -733,7 +734,7 @@ const PaneView = memo(function PaneView({
         onNewFolder={() => h.onNewFolder(pane.id)}
         onNewFile={() => h.onNewFile(pane.id)}
         onShareDir={(dir) => h.onShareDir(dir)}
-        onPaste={() => h.onPaste(pane.id)}
+        onPaste={(dir) => h.onPaste(pane.id, dir)}
         canPaste={canPaste}
         cutPaths={cutPaths}
         onUndo={h.onUndo}

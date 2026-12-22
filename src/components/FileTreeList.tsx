@@ -57,6 +57,7 @@ function qjWindowStart(total: number, active: number): number {
 export function FileTreeList({
   paneId,
   entries,
+  refreshKey,
   sortKey,
   sortDir,
   selection,
@@ -146,6 +147,8 @@ export function FileTreeList({
 }: {
   paneId: number;
   entries: FileEntry[];
+  /** 窗格刷新计数：显式刷新（F5/操作后 refreshPane）时一并作废子目录缓存 */
+  refreshKey: number;
   sortKey: SortKey;
   sortDir: SortDir;
   selection: string[];
@@ -174,7 +177,8 @@ export function FileTreeList({
   onNewFolder: () => void;
   onNewFile: () => void;
   onShareDir: (dir: string) => void;
-  onPaste: () => void;
+  /** 粘贴：缺省落当前目录；传 dir 时落该目录（目录行右键菜单） */
+  onPaste: (dir?: string) => void;
   canPaste: boolean;
   onUndo: () => void;
   onRedo: () => void;
@@ -308,7 +312,7 @@ export function FileTreeList({
     loadingRef.current.clear();
     setChildrenMap(new Map());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entriesKey]);
+  }, [entriesKey, refreshKey]);
 
   // 已展开但缓存缺失的目录补拉（展开瞬间 / 缓存刚清后）
   useEffect(() => {
@@ -1031,6 +1035,8 @@ export function FileTreeList({
                           menuCfg={menuCfg}
                           onCopy={onCopy}
                           onCut={onCut}
+                          canPasteDir={canPaste}
+                          onPasteToDir={onPaste}
                           onRename={onRename}
                           onBatchRename={onBatchRename}
                           onDelete={onDelete}
@@ -1102,7 +1108,7 @@ export function FileTreeList({
             onNewFolder={onNewFolder}
             onNewFile={onNewFile}
             canPaste={canPaste}
-            onPaste={onPaste}
+            onPaste={() => onPaste()}
             canUndo={canUndo}
             canRedo={canRedo}
             onUndo={onUndo}

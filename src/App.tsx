@@ -4538,28 +4538,35 @@ useEffect(() => {
   const pasteBusyRef = useRef(false);
 
   /** 最新一轮 doPasteInner 引用：包装层经它调用，避免稳定 useCallback 捕获过期状态 */
-  const doPasteLatestRef = useRef<(paneId?: number) => Promise<void> | null>(null);
+  const doPasteLatestRef = useRef<
+    (paneId?: number, destDir?: string) => Promise<void> | null
+  >(null);
 
-  /** 包装层（对外暴露的 doPaste）：防重入 + 转发到最新实现 */
-  const doPaste = useCallback(async (paneId?: number) => {
+  /** 包装层（对外暴露的 doPaste）：防重入 + 转发到最新实现。
+   *  destDir 缺省 = 窗格当前目录；树形列表右键子目录 / 选中子目录粘贴时传入该目录。 */
+  const doPaste = useCallback(async (paneId?: number, destDir?: string) => {
     if (pasteBusyRef.current) return;
     pasteBusyRef.current = true;
     try {
-      await doPasteLatestRef.current?.(paneId);
+      await doPasteLatestRef.current?.(paneId, destDir);
     } finally {
       pasteBusyRef.current = false;
     }
   }, []);
 
   const doPasteInner = useCallback(
-    async (paneId?: number) => {
+    async (paneId?: number, destDir?: string) => {
       const pid = paneId ?? activePane?.id;
       if (pid === undefined) return;
       const pane = tabs
         .flatMap((t) => Object.values(t.panes))
         .find((p) => p.id === pid);
       if (!pane) return;
-      const dest = pane.path;
+      const dest = destDir ?? pane.path;
+      if (!dest) return;
+      /** 落点是否就是窗格根目录：只有根目录粘贴才走「加载后选中新条目」的
+       *  pendingSelect（嵌套子目录落点不在根 entries 里，残留 pending 会污染后续导航） */
+      const destIsPaneRoot = trimSlash(dest) === trimSlash(pane.path);
       // 等本应用最近一次复制/剪切对系统剪贴板的写入/快照落地，再裁决来源
       await clipboardSyncRef.current;
       // 系统剪贴板与应用内剪贴板谁更新用谁（v0.64.1）：资源管理器 / Finder 里的复制、
@@ -4774,7 +4781,7 @@ useEffect(() => {
         if (uploadFailures.length === 0) commitClipboard(null);
         if (pasted.length > 0) {
           flashClipboardTip(t("已粘贴"), 900, "paste");
-          pendingSelectRef.current = pasted;
+          if (destIsPaneRoot) pendingSelectRef.current = pasted;
         }
           refreshSourcePanes();
           refreshPane(pid);
@@ -4849,18 +4856,20 @@ useEffect(() => {
         if (pasted.length > 0) {
           // v0.53 粘贴完成也发中央气泡（与已复制/已剪切同款，此前只有状态栏进度）
           flashClipboardTip(t("已粘贴"), 900, "paste");
-          if (activePane && pid === activePane.id) {
-            // 活动窗格：待列表刷新后定位选中（见目录加载 effect 的 pending 消费）
-            pendingSelectRef.current = pasted;
-          } else {
-            // 非活动窗格兜底：直接写选中，条目在其被激活加载时仍然成立
-            setTabs((ts) =>
-              ts.map((t) => {
-                const pane = t.panes[pid];
-                if (!pane) return t;
-                return { ...t, panes: { ...t.panes, [pid]: { ...pane, selection: pasted } } };
-              }),
-            );
+          if (destIsPaneRoot) {
+            if (activePane && pid === activePane.id) {
+              // 活动窗格：待列表刷新后定位选中（见目录加载 effect 的 pending 消费）
+              pendingSelectRef.current = pasted;
+            } else {
+              // 非活动窗格兜底：直接写选中，条目在其被激活加载时仍然成立
+              setTabs((ts) =>
+                ts.map((t) => {
+                  const pane = t.panes[pid];
+                  if (!pane) return t;
+                  return { ...t, panes: { ...t.panes, [pid]: { ...pane, selection: pasted } } };
+                }),
+              );
+            }
           }
         }
         refreshSourcePanes();
@@ -5711,6 +5720,21 @@ useEffect(() => {
     }
   }, []);
 
+  /** 快捷键 / 菜单「粘贴」的活动落点：树形列表选中单个目录时粘进该目录
+   *  （含已展开的嵌套子目录），否则沿用窗格当前目录。右键子目录菜单另有显式入口。 */
+  const pasteIntoActiveTarget = useCallback(() => {
+    const pane = activePane;
+    if (pane && pane.viewMode === "tree" && pane.selection.length === 1) {
+      const target = pane.selection[0];
+      void resolveSelectedEntry(pane, target).then((entry) => {
+        if (entry?.is_dir) void doPaste(pane.id, entry.path);
+        else void doPaste();
+      });
+      return;
+    }
+    void doPaste();
+  }, [activePane, resolveSelectedEntry, doPaste]);
+
   const commitRename = useCallback(
     async (path: string, name: string) => {
       const r = renaming;
@@ -6439,7 +6463,7 @@ useEffect(() => {
     },
     copy: () => doCopy(),
     cut: () => doCut(),
-    paste: () => void doPaste(),
+    paste: () => pasteIntoActiveTarget(),
     duplicate: () => void doDuplicate(),
     rename: () => {
       if (activePane?.selection.length === 1) {
@@ -6832,7 +6856,7 @@ useEffect(() => {
       }
       setShareDialogOpen(true);
     },
-    onPaste: (paneId) => void doPaste(paneId),
+    onPaste: (paneId, destDir) => void doPaste(paneId, destDir),
     onUndo: () => void undo(),
     onRedo: () => void redo(),
     canUndo: undoStack.length > 0,
@@ -7112,7 +7136,7 @@ useEffect(() => {
             canRedo={redoStack.length > 0}
             onCopy={() => doCopy()}
             onCut={() => doCut()}
-            onPaste={() => void doPaste()}
+            onPaste={() => pasteIntoActiveTarget()}
             canPaste={!!activePane}
             onDuplicate={() => void doDuplicate()}
             canDuplicate={(activePane?.selection.length ?? 0) > 0}
