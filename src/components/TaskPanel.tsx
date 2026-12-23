@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Check, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ChevronUp, Loader2, Minus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import { formatSize } from "@/lib/format";
@@ -38,6 +38,8 @@ export interface TaskPanelTask {
   doneKind: "done" | "failed" | "cancelled" | null;
   /** 发起时登记的源/目标展示名（配对失败为 null，退化为阶段文案） */
   meta: { src: string; dest: string } | null;
+  /** 完成详情（如解压「已解压到 sample（3 项）」）：有则替代通用完成副文案 */
+  detail?: string;
 }
 
 // { id, label } 数组声明（label: 字面量可被 LITERAL_PROP_FILES 提取），还原查找表；
@@ -208,6 +210,17 @@ function TaskRow({
   const phaseLabel = t(PHASE_LABEL[task.phase]);
   const cancellable = !task.done && CANCELLABLE.has(task.phase);
   const failed = task.doneKind === "failed";
+  const succeeded = task.done && task.doneKind === "done";
+  const cancelled = task.doneKind === "cancelled";
+  const state = succeeded ? "success" : failed ? "failed" : cancelled ? "cancelled" : "running";
+  const statusLabel = succeeded
+    ? t("成功")
+    : failed
+      ? t("失败")
+      : cancelled
+        ? t("已取消")
+        : t("进行中…");
+  const pctText = succeeded ? "100%" : !task.done && task.pct != null ? `${task.pct}%` : null;
 
   // 行标题：优先用发起时登记的「{阶段} {源} 到 {目标}」；配对失败退化为旧状态栏文案
   let title: string;
@@ -233,15 +246,15 @@ function TaskRow({
           : t("{phase}完成", { phase: phaseLabel });
   }
 
-  // 结束态副文案（有元数据时标题保留「复制 X 到 Y」，完成/失败信息落在这里）
+  // 结束态副文案（有元数据时标题保留「复制 X 到 Y」，完成/失败信息落在这里；
+  // 已取消已由左侧状态列表达，不再重复；带 detail 时优先展示具体结果）
   const statusText =
-    !task.meta || !task.done
+    !task.meta || !task.done || cancelled
       ? null
-      : task.doneKind === "cancelled"
-        ? t("已取消")
-        : task.doneKind === "failed"
-          ? t("{phase}失败", { phase: phaseLabel })
-          : t("{phase}完成", { phase: phaseLabel });
+      : task.doneKind === "failed"
+        ? t("{phase}失败", { phase: phaseLabel })
+        : t("{phase}完成", { phase: phaseLabel });
+  const footerText = task.done && task.detail ? task.detail : statusText;
 
   // 字节行：有已知字节才展示；速度仅进行中且有字节时展示
   const hasBytes = task.bytes > 0;
@@ -258,69 +271,114 @@ function TaskRow({
   return (
     <div
       data-task-row=""
+      data-task-state={state}
       className={cn(
-        "rounded-md px-2 py-1.5",
-        task.done ? "opacity-70" : "bg-muted/40",
+        "flex overflow-hidden rounded-md",
+        !task.done && "bg-muted/40",
+        succeeded && "bg-ok/10",
+        failed && "bg-destructive/10",
+        cancelled && "bg-muted/30 opacity-70",
       )}
     >
-      <div className="flex items-center gap-1.5">
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-xs",
-            failed && "text-destructive",
-          )}
-          title={title}
-        >
-          {title}
-        </span>
-        {!task.done && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />}
-        {cancellable && onCancel && (
-          <button
-            type="button"
-            data-task-cancel=""
-            onClick={() => onCancel(task)}
-            title={t("停止{phase}", { phase: phaseLabel })}
-            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+      {/* 状态列（左上角）：进行中/成功/失败/已取消；成功态用绿色荧光字体，
+          100% 时由 CSS 触发一次性刷新动画，替代额外弹出的「已粘贴」气泡 */}
+      <div
+        data-task-status={state}
+        className={cn(
+          "flex w-[64px] shrink-0 flex-col items-center justify-center gap-0.5 border-r px-1 py-1.5 text-center",
+          !task.done && "border-border/60 text-muted-foreground",
+          succeeded && "border-ok/30 text-ok",
+          failed && "border-destructive/30 text-destructive",
+          cancelled && "border-border/60 text-muted-foreground",
         )}
-        {task.done && onClose && (
-          <button
-            type="button"
-            data-task-close=""
-            onClick={() => onClose(task)}
-            title={t("关闭")}
-            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+      >
+        <span className="flex items-center gap-0.5 text-[11px] font-semibold leading-none">
+          {!task.done && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+          {succeeded && <Check className="h-3 w-3 shrink-0" />}
+          {failed && <AlertCircle className="h-3 w-3 shrink-0" />}
+          {cancelled && <Minus className="h-3 w-3 shrink-0" />}
+          {statusLabel}
+        </span>
+        {pctText && (
+          <span className="text-[10px] tabular-nums leading-none opacity-85">{pctText}</span>
         )}
       </div>
-      {!task.done && (
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn("h-full rounded-full bg-primary transition-[width] duration-150")}
-            style={{ width: `${task.pct ?? 0}%` }}
-          />
+      <div className="min-w-0 flex-1 px-2 py-1.5">
+        <div className="flex items-center gap-1.5">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-xs",
+              failed && "text-destructive",
+            )}
+            title={title}
+          >
+            {title}
+          </span>
+          {cancellable && onCancel && (
+            <button
+              type="button"
+              data-task-cancel=""
+              onClick={() => onCancel(task)}
+              title={t("停止{phase}", { phase: phaseLabel })}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {task.done && onClose && (
+            <button
+              type="button"
+              data-task-close=""
+              onClick={() => onClose(task)}
+              title={t("关闭")}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
-      )}
-      <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-        <span className={cn("min-w-0 truncate", failed && "text-destructive")}>
-          {statusText}
-        </span>
-        {(bytesText || speedText) && (
-          <span className="ml-auto shrink-0 tabular-nums">
-            {bytesText}
-            {bytesText && speedText ? " · " : ""}
-            {speedText}
-          </span>
+        {(!task.done || succeeded) && (
+          <div
+            data-task-progress=""
+            className={cn(
+              "mt-1.5 h-1 overflow-hidden rounded-full",
+              succeeded ? "bg-ok/20" : "bg-muted",
+            )}
+          >
+            <div
+              data-task-progress-fill=""
+              className={cn(
+                "h-full rounded-full transition-[width] duration-150",
+                succeeded ? "bg-ok" : "bg-primary",
+              )}
+              style={{ width: `${succeeded ? 100 : task.pct ?? 0}%` }}
+            />
+          </div>
         )}
-        {!task.done && !bytesText && task.totalFiles > 1 && (
-          <span className="ml-auto shrink-0 tabular-nums">
-            {task.doneFiles}/{task.totalFiles}
+        <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              failed && "text-destructive",
+              task.done && task.detail && "text-foreground/85",
+            )}
+            title={task.detail}
+          >
+            {footerText}
           </span>
-        )}
+          {(bytesText || speedText) && (
+            <span className="ml-auto shrink-0 tabular-nums">
+              {bytesText}
+              {bytesText && speedText ? " · " : ""}
+              {speedText}
+            </span>
+          )}
+          {!task.done && !bytesText && task.totalFiles > 1 && (
+            <span className="ml-auto shrink-0 tabular-nums">
+              {task.doneFiles}/{task.totalFiles}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

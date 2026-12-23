@@ -920,6 +920,58 @@ export default function App() {
   tasksRef.current = tasks;
   const transferActiveRef = useRef(false);
   transferActiveRef.current = tasks.some((x) => !x.done);
+  /** 粘贴进行中 + 本轮是否收到过传输进度帧（v0.65）：有进度任务行时成功反馈由
+   *  TaskPanel 的绿色成功态承担，不再另弹「已粘贴」气泡；瞬时/无进度帧路径保留气泡兜底 */
+  const pasteActiveRef = useRef(false);
+  const pasteProgressSeenRef = useRef(false);
+  /** 解压成功统一反馈（v0.65）：最近一条成功结束的 extract 任务行 id/时刻；
+   *  pendingExtractDetailRef 暂存等待 done 帧到达的详情文案（事件与命令返回时序兜底） */
+  const lastExtractDoneRef = useRef<{ id: string; at: number } | null>(null);
+  const pendingExtractDetailRef = useRef<string | null>(null);
+  /** 解压成功：把结果详情挂到对应 extract 任务行（绿色成功态 + 详情），不再另弹气泡；
+   *  若没有进度帧/任务行（测试桩或异常路径），等当前宏任务后回退到左下角气泡 */
+  const showExtractSuccess = useCallback(
+    (detail: string) => {
+      const patch = (targetId?: string) => {
+        setTasks((ts) => {
+          let i = targetId ? ts.findIndex((x) => x.id === targetId) : -1;
+          if (i < 0) {
+            for (let j = ts.length - 1; j >= 0; j--) {
+              const x = ts[j];
+              if (x.phase === "extract" && x.done && x.doneKind === "done" && !x.detail) {
+                i = j;
+                break;
+              }
+            }
+          }
+          if (i < 0) return ts;
+          const next = ts.slice();
+          next[i] = { ...next[i], detail };
+          return next;
+        });
+      };
+
+      const recent = lastExtractDoneRef.current;
+      if (recent && Date.now() - recent.at < 2500) {
+        patch(recent.id);
+        return;
+      }
+      pendingExtractDetailRef.current = detail;
+      patch();
+      window.setTimeout(() => {
+        if (pendingExtractDetailRef.current !== detail) return; // done 帧已到达并消费详情
+        const done = lastExtractDoneRef.current;
+        if (done && Date.now() - done.at < 500) {
+          pendingExtractDetailRef.current = null;
+          patch(done.id);
+          return;
+        }
+        pendingExtractDetailRef.current = null;
+        flashClipboardTip(detail, 2400);
+      }, 0);
+    },
+    [flashClipboardTip],
+  );
   const [syncKick, setSyncKick] = useState(0);
   /** 发起传输时登记的源/目标展示名队列：任务 id 只随事件帧下发（copy_entries 等
    *  命令返回的是结果清单，不含 id），故按「phase 相同的最早一条」FIFO 配对 */
@@ -1064,6 +1116,13 @@ useEffect(() => {
     const un = listen<TransferProgress>("transfer-progress", (e) => {
       if (disposed) return;
       const p = e.payload;
+      // 本轮粘贴收到过传输进度帧：完成后走任务面板成功态，不再另弹「已粘贴」气泡
+      if (
+        pasteActiveRef.current &&
+        (p.phase === "copy" || p.phase === "move" || p.phase === "upload" || p.phase === "download")
+      ) {
+        pasteProgressSeenRef.current = true;
+      }
       // v0.54.1 兜底：后端已全量补收尾帧 id，此处仍对无 id 帧按 phase 配对唯一运行中
       // 任务（遗漏处防卡转圈）；多个同 phase 运行中时不猜，落匿名槽位
       let frameId = p.id;
@@ -1119,6 +1178,15 @@ useEffect(() => {
           : p.label === "传输失败"
             ? "failed"
             : "done";
+      // 解压成功帧：登记任务行供 showExtractSuccess 挂详情；若详情已先暂存则直接消费
+      let extractDetail: string | undefined;
+      if (p.phase === "extract" && doneKind === "done") {
+        lastExtractDoneRef.current = { id: key, at: Date.now() };
+        if (pendingExtractDetailRef.current) {
+          extractDetail = pendingExtractDetailRef.current;
+          pendingExtractDetailRef.current = null;
+        }
+      }
       setTasks((ts) => {
         const entry: TaskPanelTask = {
           id: key,
@@ -1133,6 +1201,7 @@ useEffect(() => {
           done: p.done,
           doneKind,
           meta: metaByKey.get(key) ?? null,
+          detail: extractDetail,
         };
         const i = ts.findIndex((x) => x.id === key);
         if (i >= 0) {
@@ -1142,10 +1211,10 @@ useEffect(() => {
         }
         return [...ts, entry];
       });
-      // 结束态行延时自动清除：完成 1.5s（同旧行为），失败/已取消停留 4s；
+      // 结束态行延时自动清除：完成 2s（v0.65 延长一点让绿色成功态可读），失败/已取消停留 4s；
       // 匿名槽位（无 id）一并复位，让下一个同类任务重新配对元数据
       if (p.done && !doneTimers.has(key)) {
-        const ms = doneKind === "done" ? 1500 : 4000;
+        const ms = doneKind === "done" ? 2000 : 4000;
         doneTimers.set(
           key,
           setTimeout(() => {
@@ -1153,6 +1222,7 @@ useEffect(() => {
             acc.delete(key);
             metaByKey.delete(key);
             taskMetaByIdRef.current.delete(key);
+            if (lastExtractDoneRef.current?.id === key) lastExtractDoneRef.current = null;
             setTasks((ts) => ts.filter((x) => x.id !== key));
             // 传输期间被挂起的同步比对在最后一行清除时统一补一轮（比对管线见 syncKick 依赖）
             if (!tasksRef.current.some((x) => x.id !== key && !x.done)) {
@@ -4547,9 +4617,12 @@ useEffect(() => {
   const doPaste = useCallback(async (paneId?: number, destDir?: string) => {
     if (pasteBusyRef.current) return;
     pasteBusyRef.current = true;
+    pasteActiveRef.current = true;
+    pasteProgressSeenRef.current = false;
     try {
       await doPasteLatestRef.current?.(paneId, destDir);
     } finally {
+      pasteActiveRef.current = false;
       pasteBusyRef.current = false;
     }
   }, []);
@@ -4780,7 +4853,8 @@ useEffect(() => {
           }
         if (uploadFailures.length === 0) commitClipboard(null);
         if (pasted.length > 0) {
-          flashClipboardTip(t("已粘贴"), 900, "paste");
+          // 有传输进度任务行时成功态已在面板内展示，不再另弹「已粘贴」气泡
+          if (!pasteProgressSeenRef.current) flashClipboardTip(t("已粘贴"), 900, "paste");
           if (destIsPaneRoot) pendingSelectRef.current = pasted;
         }
           refreshSourcePanes();
@@ -4854,8 +4928,9 @@ useEffect(() => {
         }
         commitClipboard(null);
         if (pasted.length > 0) {
-          // v0.53 粘贴完成也发中央气泡（与已复制/已剪切同款，此前只有状态栏进度）
-          flashClipboardTip(t("已粘贴"), 900, "paste");
+          // v0.53 粘贴完成发气泡；v0.65 起有传输进度任务行时由面板绿色成功态承担，
+          // 无进度帧的瞬时路径（NFS / 同类 rename 等）仍用左下角气泡兜底
+          if (!pasteProgressSeenRef.current) flashClipboardTip(t("已粘贴"), 900, "paste");
           if (destIsPaneRoot) {
             if (activePane && pid === activePane.id) {
               // 活动窗格：待列表刷新后定位选中（见目录加载 effect 的 pending 消费）
@@ -4877,7 +4952,7 @@ useEffect(() => {
       } catch (e) {
         // 取消传输不算错误，收敛为轻提示；剪贴板保留可继续粘贴。
         // 真失败（覆盖被拒 / 源被占用…）走中央红色浮层——此前只有状态栏一行小字，
-        // 还被 1.5 秒的传输完成帧盖住，用户以为「没反应」。
+        // 还被 2 秒的传输完成帧盖住，用户以为「没反应」。
         showTransferError(e, localSrcs);
       }
     },
@@ -6405,8 +6480,8 @@ useEffect(() => {
                 .map((p) => p.id);
               if (ids.length > 0) refreshPanes(ids);
             }
-            // 归档消息改走左下角气泡（与「已粘贴」同一张卡片），不再落状态栏小字
-            flashClipboardTip(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }), 2400);
+            // 解压完成统一进任务面板成功态（绿色荧光状态列 + 详情），不再另弹气泡
+            showExtractSuccess(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }));
             break;
           } catch (e) {
             const msg = String(e);
@@ -6443,7 +6518,7 @@ useEffect(() => {
         }
       }
     },
-    [tabs, refreshPane, refreshPanes, flashClipboardTip, showTransferError, promptExtractPassword, appConfirm],
+    [tabs, refreshPane, refreshPanes, showExtractSuccess, showTransferError, promptExtractPassword, appConfirm],
   );
 
   // 快捷键：统一 keydown 分发（动作注册表 keymap.ts）
@@ -6760,7 +6835,7 @@ useEffect(() => {
         onOpenBrowse: () => setZipBrowseReq({ path: entry.path }),
         onConfirm: (r) => appConfirm(r),
         onError: showError,
-        onNotify: (msg) => flashClipboardTip(msg, 1400),
+        onNotify: (msg) => showExtractSuccess(msg),
         onPickFiles: async () => {
           const picked = await webDialogOpen({ title: t("选择要添加的文件"), multiple: true });
           if (!picked) return null;
@@ -6773,7 +6848,7 @@ useEffect(() => {
         targetDir: activePane?.path ?? "",
       };
     },
-    [pluginArchive, appConfirm, showError, flashClipboardTip, refreshPane, activePane, t],
+    [pluginArchive, appConfirm, showError, showExtractSuccess, refreshPane, activePane, t],
   );
 
   // SplitView handlers — useMemo 稳定引用：依赖全部是 useCallback 函数与低频状态，
@@ -7723,8 +7798,8 @@ useEffect(() => {
             registerTaskMeta("extract", basename(extractPw.archivePath), basename(extractPw.targetDir));
             const out = await extractArchive(extractPw.archivePath, extractPw.targetDir, "smart", password);
             refreshPane(extractPw.paneId);
-            // 归档消息改走左下角气泡（与「已粘贴」同一张卡片）
-            flashClipboardTip(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }), 2400);
+            // 密码框重试成功同样统一进任务面板成功态
+            showExtractSuccess(t("已解压到 {name}（{n} 项）", { name: basename(out.dest), n: out.files }));
             extractPw.resolve(true);
           } catch (e) {
             const msg = String(e);

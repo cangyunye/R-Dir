@@ -118,6 +118,27 @@ test.describe("操作气泡卡片", () => {
     expect(await iconSlot(page).evaluate((el) => getComputedStyle(el).color)).toBe("oklch(0.75 0.16 200)");
   });
 
+  test("粘贴接入进度帧：成功态由左下角任务面板承担，不再另弹「已粘贴」气泡", async ({ page }) => {
+    await page.evaluate(() => sessionStorage.setItem("rdir-e2e-transfer-progress", "1"));
+    await page.locator(`[data-path="${HOME}/Notes.txt"]`).click();
+    await page.keyboard.press(`${MOD}+c`);
+    await expect(toastRoot(page)).toContainText("已复制");
+    // 等「已复制」气泡消失，避免与粘贴后的断言混淆
+    await expect(toastRoot(page)).toHaveCount(0, { timeout: 2000 });
+    await page.locator(`[data-path="${HOME}/Documents"]`).dblclick();
+    await expect(page.locator("#rdir-addr-input")).toHaveValue(`${HOME}/Documents`, { timeout: 10_000 });
+    await page.keyboard.press(`${MOD}+v`);
+
+    const panel = page.locator("[data-task-panel]");
+    await expect(panel).toBeVisible();
+    const status = panel.locator('[data-task-status="success"]');
+    await expect(status).toContainText("成功");
+    await expect(status).toContainText("100%");
+    await expect(panel).toContainText("复制完成");
+    // 成功反馈已并入进度面板：不再同时弹出「已粘贴」气泡
+    await expect(toastRoot(page)).toHaveCount(0);
+  });
+
   test("边缘阴影：贴边阴影恒在，主题阴影垫底且随调色盘预设（含 none）", async ({ page }) => {
     await copyToast(page);
     const shadows = () =>

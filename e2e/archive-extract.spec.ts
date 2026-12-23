@@ -135,6 +135,21 @@ test.describe("32B. 三种落点", () => {
       mode: "smart",
     });
   });
+
+  test("解压成功接入进度帧：成功态与详情并入任务面板，不再另弹气泡", async ({ page }) => {
+    await page.evaluate(() => sessionStorage.setItem("rdir-e2e-extract-progress", "1"));
+    await gotoArchives(page);
+    const menu = await expandExtractGroup(page, `${ARCHIVES}/sample.zip`);
+    await menu.getByText("解压到此处").click();
+    const panel = page.locator("[data-task-panel]");
+    await expect(panel).toBeVisible();
+    const status = panel.locator('[data-task-status="success"]');
+    await expect(status).toContainText("成功");
+    await expect(status).toContainText("100%");
+    await expect(panel).toContainText("已解压到 sample（3 项）");
+    await expect(panel).toContainText("解压 sample.zip 到 archives");
+    await expect(toastCard(page)).toHaveCount(0);
+  });
 });
 
 test.describe("32C. 加密包与失败", () => {

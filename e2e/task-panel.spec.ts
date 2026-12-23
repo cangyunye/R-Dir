@@ -35,15 +35,28 @@ test.describe("任务面板（左下角浮动卡片）", () => {
     await page.locator("[data-task-cancel]").click();
   });
 
-  test("K2 完成帧：副文案「复制完成」，1.5 秒后整面板自动消失", async ({ page }) => {
+  test("K2 完成帧：绿色成功状态列 + 100% 进度条 + 副文案「复制完成」，2 秒后整面板自动消失", async ({ page }) => {
     await emitTask(page, {
       phase: "copy", label: "a.zip", doneFiles: 1, totalFiles: 1,
       fileDone: 1024, fileTotal: 1024, done: true, id: "t1",
     });
     const row = page.locator("[data-task-row]");
     await expect(row).toContainText("复制完成");
-    // 完成行停留 1.5s 后清除；面板无任务即卸载
-    await expect(page.locator("[data-task-panel]")).toHaveCount(0, { timeout: 3000 });
+    // v0.65 成功态：状态列绿色荧光字体 + 进度条保持并填满 100%
+    const status = page.locator('[data-task-status="success"]');
+    await expect(status).toContainText("成功");
+    await expect(status).toContainText("100%");
+    await expect(row).toHaveAttribute("data-task-state", "success");
+    const style = await status.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { textShadow: s.textShadow, color: s.color };
+    });
+    expect(style.textShadow).not.toBe("none");
+    const fill = page.locator("[data-task-progress-fill]");
+    await expect(fill).toBeVisible();
+    expect(await fill.evaluate((el) => (el as HTMLElement).style.width)).toBe("100%");
+    // 完成行停留 2s 后清除；面板无任务即卸载
+    await expect(page.locator("[data-task-panel]")).toHaveCount(0, { timeout: 3500 });
   });
 
   test("K3 多任务并发 + 失败态：计数与「下载失败」红色行", async ({ page }) => {

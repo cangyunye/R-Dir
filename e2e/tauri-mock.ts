@@ -290,6 +290,58 @@ export async function installTauriMock(page: Page): Promise<void> {
       return pairs;
     };
 
+    /** 进度帧桥（v0.65）：按 sessionStorage 旗标开关，避免影响其他不关心任务面板的用例 */
+    const flagOn = (key: string) => {
+      try {
+        return sessionStorage.getItem(key) === "1";
+      } catch {
+        return false;
+      }
+    };
+    const emitProgressFrames = (
+      phase: string,
+      label: string,
+      total: number,
+      doneLabel: string,
+    ) => {
+      const bridge = (window as unknown as Record<string, unknown>).__RDIR_E2E_EMIT__ as
+        | ((event: string, payload: unknown) => void)
+        | undefined;
+      if (!bridge) return;
+      bridge("transfer-progress", {
+        phase,
+        label,
+        doneFiles: 0,
+        totalFiles: total,
+        fileDone: 0,
+        fileTotal: 0,
+        done: false,
+        id: null,
+      });
+      bridge("transfer-progress", {
+        phase,
+        label: doneLabel,
+        doneFiles: total,
+        totalFiles: total,
+        fileDone: 0,
+        fileTotal: 0,
+        done: true,
+        id: null,
+      });
+    };
+    /** 可选进度帧模拟：rdir-e2e-transfer-progress=1 时复制/移动粘贴桩发 start + done 帧
+     *  （验证成功态由任务面板承担、不再另弹「已粘贴」气泡） */
+    const maybeEmitTransferProgress = (phase: "copy" | "move", label: string, total: number) => {
+      if (!flagOn("rdir-e2e-transfer-progress")) return;
+      emitProgressFrames(phase, label, total, phase === "copy" ? "复制完成" : "移动完成");
+    };
+    /** 可选进度帧模拟：rdir-e2e-extract-progress=1 时解压桩发 extract start + done 帧
+     *  （验证解压成功态由任务面板承担、不再另弹「已解压到 …」气泡） */
+    const maybeEmitExtractProgress = (label: string, total: number) => {
+      if (!flagOn("rdir-e2e-extract-progress")) return;
+      emitProgressFrames("extract", label, total, "解压完成");
+    };
+
     const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
       get_home_dir: () => HOME,
       get_volumes: () => [{ name: "Macintosh HD", path: "/", kind: "disk" }],
@@ -628,6 +680,11 @@ export async function installTauriMock(page: Page): Promise<void> {
           d.push({ ...f, name });
           created.push(`${dest}/${name}`);
         }
+        maybeEmitTransferProgress(
+          "copy",
+          (paths[0] ?? "").split("/").pop() ?? "复制中…",
+          paths.length,
+        );
         return created;
       },
       // v0.34.1 Alt=移动 跨窗格 / 撤销移动 回归：源目录移除、目标目录追加，返回 [from, to] 对
@@ -635,7 +692,13 @@ export async function installTauriMock(page: Page): Promise<void> {
         const paths = (a.paths as string[]) ?? [];
         const dest = String(a.dest);
         movePlans.push({ paths, dest });
-        return moveInFs(paths, dest);
+        const pairs = moveInFs(paths, dest);
+        maybeEmitTransferProgress(
+          "move",
+          (paths[0] ?? "").split("/").pop() ?? "移动中…",
+          paths.length,
+        );
+        return pairs;
       },
       move_entries: (a) => moveInFs((a.paths as string[]) ?? [], String(a.dest)),
       // v0.64.1 系统剪贴板（与资源管理器 / Finder 互操作的粘贴来源裁决）：桩内维护一份
@@ -703,6 +766,7 @@ export async function installTauriMock(page: Page): Promise<void> {
         // 真实 Tauri 的 invoke 拒绝时透传原始错误串（不是 Error 对象），这里保持一致
         if (typeof scripted === "string") throw scripted;
         const stem = call.path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "out";
+        maybeEmitExtractProgress(call.path.split("/").pop() ?? "archive", 3);
         return { dest: `${call.targetDir}/${stem}`, files: 3, skipped: 1, bytes: 12345 };
       },
       // v0.54 压缩包查看插件：zip 不落地浏览（JS 虚拟清单，真实解码由 Rust 单测覆盖）
