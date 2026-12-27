@@ -94,7 +94,10 @@ export function NativeFileIcon({
 
   const ext = entry.extension?.toLowerCase() ?? "";
   const perFile = eligible && isPerFileExt(ext);
-  const key = eligible ? `${perFile ? entry.path : ext}|${entry.modified ?? 0}|${size <= 20 ? 32 : 256}` : "";
+  const sz = size <= 20 ? 32 : 256;
+  // 缓存键与后端 native_icon.rs 保持一致：扩展名图标按 ext|size（所有同扩展名文件共享
+  // 一次请求/LRU 条目），只有 exe/msi 这类每文件图标才带 path|mtime。
+  const key = eligible ? (perFile ? `${entry.path}|${entry.modified ?? 0}|${sz}` : `${ext}|${sz}`) : "";
 
   useEffect(() => {
     if (!eligible) return;

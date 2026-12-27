@@ -71,6 +71,20 @@ describe("NativeFileIcon 系统原生文件图标(v0.55)", () => {
     expectFallback(container);
   });
 
+  it("同扩展名不同 mtime 共享缓存 key → 只发起一次提取", async () => {
+    mockGet.mockResolvedValue("data:image/png;base64,KEY");
+    const { container } = render(
+      <>
+        <NativeFileIcon entry={entry({ name: "a.xlsx", path: "/mock/a.xlsx", extension: "xlsx", modified: 1700000000001 })} size={16} />
+        <NativeFileIcon entry={entry({ name: "b.xlsx", path: "/mock/b.xlsx", extension: "xlsx", modified: 1700000000002 })} size={16} />
+      </>,
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("img[src^='data:image/png;base64']").length).toBe(2),
+    );
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
   it("exe 走每文件路径提取(path 入参)", async () => {
     mockGet.mockResolvedValue("data:image/png;base64,EXE");
     const { container } = render(

@@ -213,7 +213,7 @@ import {
 } from "@/lib/themePacks";
 import { createDraft, isSameDraft, toPackJson, validateDraft, type DraftSource } from "@/lib/themeEditor";
 import { LanguageProvider } from "@/lib/LanguageProvider";
-import { serializeSession, serializeSessionTab, sessionSignature } from "@/lib/session";
+import { serializeSession, serializeSessionTab, sessionSignature, sftpAuthorityId } from "@/lib/session";
 import { getNativeDragOut, probeNativeDragOut, setNativeDragOut, getHtml5Drag, setHtml5Drag, canNativeDragOut } from "@/lib/native-drag";
 import { dropTargetAt, type DropTarget } from "@/lib/drop-target";
 import { rootZoomFactor } from "@/lib/zoom";
@@ -345,6 +345,17 @@ function remapNode(node: PaneNode, remap: Map<number, number>): PaneNode {
     return nid !== undefined ? { type: "pane", paneId: nid } : node;
   }
   return { ...node, a: remapNode(node.a, remap), b: remapNode(node.b, remap) };
+}
+
+/** 关闭标签入栈的轻量副本：只清空大数组 entries，其余窗格状态保留；
+ *  重开时由 reopenTab 按路径重新加载目录（tags:// 虚拟标签不靠 entries 渲染）。 */
+function stripClosedTab(tab: TabState): TabState {
+  const panes: Record<number, PaneState> = {};
+  for (const p of Object.values(tab.panes)) {
+    const virtual = !!p.tagId || VIRTUAL_TAG_RE.test(p.path);
+    panes[p.id] = { ...p, entries: [], loading: !virtual };
+  }
+  return { ...tab, panes };
 }
 
 /** SessionTab 快照 → 新 TabState（重新分配 tab/pane id，分屏树重映射；
@@ -3432,7 +3443,7 @@ useEffect(() => {
         const target = ts[idx];
         if (target) {
           const closed = closedTabsRef.current;
-          closed.push({ tab: target, index: idx });
+          closed.push({ tab: stripClosedTab(target), index: idx });
           if (closed.length > 20) closed.shift();
           // v0.7：关闭被分享的标签 → 自动停止其目录分享
           const dirs = new Set<string>();
@@ -3597,7 +3608,18 @@ useEffect(() => {
       return next;
     });
     setActiveId(rec.tab.id);
-  }, []);
+    // 入栈时 entries 已清空：活动窗格由 listDir effect 自动重载，其余窗格在此补加载
+    for (const p of Object.values(rec.tab.panes)) {
+      if (p.path.startsWith("sftp://")) {
+        const serverId = sftpAuthorityId(p.path);
+        if (serverId) void restoreSftpPane({ paneId: p.id, serverId, path: p.path });
+        continue;
+      }
+      if (p.id === rec.tab.activePane) continue;
+      if (p.tagId || VIRTUAL_TAG_RE.test(p.path)) continue;
+      void loadPaneNow(p.id, p.path);
+    }
+  }, [loadPaneNow, restoreSftpPane]);
 
   /** 关闭被分享的标签时停止其目录分享（closeTab 与批量关闭共用） */
   const stopTabShares = useCallback((target: TabState) => {
@@ -3621,7 +3643,7 @@ useEffect(() => {
         const tab = cur[index];
         if (!tab) continue;
         const closed = closedTabsRef.current;
-        closed.push({ tab, index });
+        closed.push({ tab: stripClosedTab(tab), index });
         if (closed.length > 20) closed.shift();
         stopTabShares(tab);
       }
