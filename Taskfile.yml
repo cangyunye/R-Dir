@@ -1,0 +1,219 @@
+# R-Dir 本地构建任务（https://taskfile.dev）—— Windows 开发机用
+#
+#   task              列出全部任务            task build       桌面安装包（msi + nsis + 更新签名）
+#   task dev          桌面开发模式            task web         Web 版 rdir-web.exe（+ zip）
+#   task portable     绿色版 zip              task plugin      NFS 插件 .rdplugin
+#   task all          安装包 + 绿色版 + Web 版 + 插件
+#
+# 产物：cargo 输出在 CARGO_TARGET_DIR（本机 F:\cargotarget；没设时是 src-tauri\target），
+# 安装包在其下 release\bundle\{msi,nsis}；zip / 插件在仓库内 dist-release\（git-ignored）。
+#
+# 注意：命令由 Task 自带的解释器执行（本机是 gosh，不是 Git Bash）：PATH 里没有 cygpath /
+# head 之类工具，也没有 /dev/null（`>/dev/null` 会变成写文件）。路径、JSON、zip 一律交给
+# node（tools/pack-release.mjs），不要引入 Git Bash 专有写法。
+#
+# 签名钥匙只按路径引用（~/.tauri/rdir-updater.key + 同目录密码文件），不写进仓库、不回显内容。
+
+version: '3'
+
+vars:
+  # 版本号取自 tauri.conf.json（三处版本文件由 version.test.ts 保证一致）
+  VERSION:
+    sh: node tools/pack-release.mjs version
+  # cargo 输出目录下的 release（尊重 CARGO_TARGET_DIR；正斜杠写法）
+  RELEASE_DIR:
+    sh: node tools/pack-release.mjs release-dir
+  OUT_DIR: '{{.ROOT_DIR}}/dist-release'
+
+env:
+  # rust 1.100 起全量重编默认 16 并行会 OOM（32GB），压到 6（见 src-tauri/.cargo/config.toml）
+  CARGO_BUILD_JOBS: '6'
+
+tasks:
+  default:
+    desc: 列出全部任务
+    silent: true
+    cmds:
+      - task --list-all
+
+  # ---------- 前置检查 ----------
+  check:tools:
+    desc: 检查本机工具链（node / pnpm / rustc / cargo / git）
+    silent: true
+    cmds:
+      - node tools/pack-release.mjs check-tools
+
+  check:deps:
+    desc: 依赖与仓库状态检查（pnpm 依赖同步、未提交改动、版本号）
+    silent: true
+    cmds:
+      - |
+        if ! pnpm install --frozen-lockfile --prefer-offline --silent; then
+          echo "pnpm 依赖与 lockfile 不同步（--frozen-lockfile 失败）。手动跑一次 pnpm install 再回来。"
+          exit 1
+        fi
+      - |
+        if [ -n "$(git status --porcelain)" ]; then
+          echo "提示：工作区有未提交改动，打出来的包不代表某个提交。"
+          git status --short
+        fi
+      - echo "版本 {{.VERSION}} · cargo 输出 {{.RELEASE_DIR}}"
+
+  check:running:
+    desc: 编译前确认没有正在运行的编译产物（否则链接阶段 exe 被占用）
+    silent: true
+    cmds:
+      - node tools/pack-release.mjs check-running "{{.RELEASE_DIR}}"
+
+  check:key:
+    desc: 检查 updater 签名钥匙是否就位（v0.65 起打包必须有）
+    silent: true
+    cmds:
+      - node tools/pack-release.mjs keyfile
+
+  # ---------- 开发 ----------
+  dev:
+    desc: 桌面开发模式（Vite 热更新 + 原生窗口）
+    deps: [check:tools]
+    cmds:
+      - pnpm tauri dev
+
+  web:dev:
+    desc: Web 版开发模式（Vite + cargo run --features web）
+    deps: [check:tools]
+    cmds:
+      - pnpm web
+
+  # ---------- 构建 ----------
+  build:
+    desc: 桌面安装包（msi + nsis + updater 签名）——最常用
+    aliases: [desktop]
+    deps: [check:tools, check:deps, check:running, check:key]
+    cmds:
+      - task: tauri:build
+      - task: show
+
+  tauri:build:
+    internal: true
+    cmds:
+      # updater 签名变量由 node 读取钥匙后注入子进程环境（密码不回显、不落盘）
+      - node tools/pack-release.mjs sign -- pnpm tauri build
+
+  build:frontend:
+    desc: 只构建前端（tsc + vite build → dist/）
+    cmds:
+      - pnpm build
+
+  build:tauri:
+    desc: 只跑 tauri build（自动先构建前端；带 updater 签名；跳过依赖 / 运行中检查）
+    deps: [check:key, check:running]
+    cmds:
+      - task: tauri:build
+
+  build:debug:
+    desc: 调试版桌面 exe（cargo build，不打包、不签名；产物在 <target>/debug/R-Dir.exe）
+    deps: [check:tools, check:deps]
+    cmds:
+      - pnpm build
+      - cargo build --manifest-path src-tauri/Cargo.toml
+
+  web:
+    desc: Web 版 rdir-web.exe（前端内嵌；zip 在 dist-release/）
+    aliases: [rdir-web]
+    deps: [check:tools, check:deps]
+    cmds:
+      - task: build:frontend
+      - cargo build --release --manifest-path src-tauri/Cargo.toml --features web --bin rdir-web
+      - node tools/pack-release.mjs web "{{.RELEASE_DIR}}" "{{.OUT_DIR}}" "{{.VERSION}}"
+
+  web:debug:
+    desc: Web 版调试 exe（不打包）
+    deps: [check:tools, check:deps]
+    cmds:
+      - pnpm build
+      - cargo build --manifest-path src-tauri/Cargo.toml --features web --bin rdir-web
+
+  plugin:
+    desc: NFS 伴生进程插件 .rdplugin（+ 校验清单），产物在 dist-release/
+    deps: [check:tools, check:deps]
+    cmds:
+      - cargo build --release --manifest-path src-tauri/Cargo.toml -p rdir-nfs --features rdir-nfs/client --bin rdir-nfs --target x86_64-pc-windows-msvc
+      - node tools/pack-release.mjs plugin "{{.RELEASE_DIR}}" "{{.OUT_DIR}}" "{{.VERSION}}" x86_64-pc-windows-msvc
+
+  portable:
+    desc: 绿色版 zip（单 exe + 便携标记 + README；需要先跑过 task build）
+    deps: [check:tools]
+    cmds:
+      - node tools/pack-release.mjs portable "{{.RELEASE_DIR}}" "{{.OUT_DIR}}" "{{.VERSION}}"
+
+  all:
+    desc: 一次出齐：安装包 + 绿色版 + Web 版 + NFS 插件
+    deps: [check:tools, check:deps, check:running, check:key]
+    cmds:
+      - task: build
+      - task: portable
+      - task: web
+      - task: plugin
+
+  # ---------- 收尾 ----------
+  show:
+    desc: 列出本次产物
+    silent: true
+    cmds:
+      - node tools/pack-release.mjs show "{{.RELEASE_DIR}}" "{{.OUT_DIR}}" "{{.VERSION}}"
+
+  open:
+    desc: 在资源管理器里打开安装包目录
+    silent: true
+    cmds:
+      - node tools/pack-release.mjs open "{{.RELEASE_DIR}}/bundle"
+
+  # ---------- 维护 ----------
+  clean:
+    desc: 清理构建产物（cargo release + dist + dist-release；debug 产物保留）
+    deps: [check:running]
+    cmds:
+      - cargo clean --release --manifest-path src-tauri/Cargo.toml
+      - rm -rf dist "{{.OUT_DIR}}"
+      - echo "已清理（下次 build 是全量编译，约 10+ 分钟）"
+
+  # ---------- 测试 ----------
+  test:
+    desc: 全部测试（前端单测 + Rust 单测；不含 e2e）
+    deps: [check:tools]
+    cmds:
+      - task: test:unit
+      - task: test:rust
+
+  test:unit:
+    desc: 前端单元测试（vitest，--maxWorkers=2 防 fork 内存崩溃）
+    cmds:
+      - npx vitest run --maxWorkers=2
+
+  test:rust:
+    desc: Rust 单元测试（与 CI 同参数）
+    cmds:
+      - cargo test --manifest-path src-tauri/Cargo.toml --workspace --features rdir-nfs/client
+
+  test:e2e:
+    desc: 浏览器端到端测试（Playwright，全量约 18 分钟）
+    cmds:
+      - npx playwright test
+
+  check:all:
+    desc: 发版前全套校验（tsc + 单测 + Rust + web 桥覆盖审计）
+    deps: [check:tools]
+    cmds:
+      - npx tsc --noEmit -p .
+      - task: test
+      - pnpm audit:web
+
+  # ---------- git ----------
+  release:tag:
+    desc: 在 HEAD 打注解 tag vX.Y.Z（版本号取自 tauri.conf.json；不推送）
+    preconditions:
+      - sh: '[ -z "$(git status --porcelain)" ]'
+        msg: 工作区有未提交改动，先提交再打 tag。
+    cmds:
+      - git tag -a "v{{.VERSION}}" -m "v{{.VERSION}}"
+      - echo "已打 tag v{{.VERSION}}。推送（会触发发版）：git push origin v{{.VERSION}}"

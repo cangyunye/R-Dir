@@ -54,9 +54,26 @@
 ```bash
 pnpm install
 pnpm tauri dev      # 桌面开发模式（热更新）
-pnpm tauri build    # 桌面打包
+pnpm tauri build    # 桌面打包（v0.65 起需带 updater 签名环境变量，见下）
 pnpm web            # 无窗口 Web 服务（构建前端 + rdir-web，默认 127.0.0.1:8420）
 ```
+
+### 一键构建（Taskfile）
+
+装了 [Task](https://taskfile.dev)（`winget install Task.Task`）后，常用构建都是一条命令——签名钥匙自动从 `~/.tauri/` 注入，产物路径自动汇总：
+
+```bash
+task                # 列出全部任务
+task build          # 桌面安装包（msi + nsis + updater 签名）
+task portable       # 绿色版 zip（先跑 task build）
+task web            # Web 版 rdir-web.exe + zip
+task plugin         # NFS 插件 .rdplugin
+task all            # 以上全部
+task test           # 前端单测 + Rust 单测
+task check:all      # 发版前全套校验（tsc + 单测 + Rust + web 桥审计）
+```
+
+安装包在 `%CARGO_TARGET_DIR%\release\bundle\`，zip / 插件在仓库内 `dist-release\`。
 
 测试：`pnpm test`（Vitest 单元）· `pnpm test:e2e`（Playwright）· `cargo test`（Rust，在 `src-tauri`）。
 
