@@ -1,0 +1,604 @@
+/* ═══ v0.66 Git 视图（git:// 虚拟窗格）═══
+   视觉对齐「R-Dir Git 轻量界面设计」原型（Open Design）。只新增小范围语义变量：
+   - --git-*：Git 识别色（页签 / 提交轨道 / 分支标记），只点缀不铺底；
+   - --diff-* / --status-*：差异行与文件状态；
+   - --code-*：diff 内轻量语法着色。
+   其余（--background / --muted / --accent / --primary / --border…）沿用 R-Dir 主题
+   token，随主题包与浅深切换自动适配。动效统一走 --rdir-anim-dur（素 = 瞬时，雅 = 平滑）。 */
+:root {
+  --git: oklch(0.64 0.155 68);
+  --git-strong: oklch(0.56 0.16 60);
+  --git-ink: oklch(0.4 0.09 62);
+  --git-soft: oklch(0.965 0.035 78);
+  --git-line: oklch(0.88 0.06 75);
+
+  --list-surface: color-mix(in oklab, var(--sidebar) 46%, var(--background));
+  --diff-gutter: color-mix(in oklab, var(--muted) 72%, var(--background));
+  --diff-add-bg: oklch(0.965 0.032 150);
+  --diff-add-gutter: oklch(0.935 0.045 150);
+  --diff-add-fg: oklch(0.42 0.12 150);
+  --diff-del-bg: oklch(0.965 0.022 25);
+  --diff-del-gutter: oklch(0.935 0.035 25);
+  --diff-del-fg: oklch(0.47 0.16 25);
+  --diff-hunk-bg: color-mix(in oklab, var(--primary) 6%, var(--muted));
+  --diff-hunk-fg: oklch(0.44 0.09 240);
+
+  --status-mod-bg: oklch(0.955 0.04 80);
+  --status-mod-fg: oklch(0.43 0.1 62);
+  --status-add-bg: oklch(0.95 0.04 150);
+  --status-add-fg: oklch(0.4 0.11 150);
+  --status-del-bg: oklch(0.95 0.03 25);
+  --status-del-fg: oklch(0.47 0.16 25);
+  --status-ren-bg: oklch(0.94 0.035 235);
+  --status-ren-fg: oklch(0.43 0.12 240);
+  --status-untracked-bg: oklch(0.94 0.004 260);
+  --status-untracked-fg: oklch(0.46 0.02 260);
+
+  --code-kw: oklch(0.47 0.17 285);
+  --code-str: oklch(0.43 0.12 150);
+  --code-num: oklch(0.5 0.13 55);
+  --code-com: oklch(0.56 0.02 260);
+  --code-type: oklch(0.46 0.12 235);
+  --code-fn: oklch(0.44 0.13 250);
+}
+
+.dark {
+  --git: oklch(0.78 0.13 78);
+  --git-strong: oklch(0.82 0.13 80);
+  --git-ink: oklch(0.88 0.1 82);
+  --git-soft: color-mix(in oklab, var(--git) 15%, var(--background));
+  --git-line: color-mix(in oklab, var(--git) 35%, var(--background));
+
+  --list-surface: color-mix(in oklab, var(--sidebar) 68%, var(--background));
+  --diff-gutter: oklch(0.205 0.01 260);
+  --diff-add-bg: oklch(0.29 0.05 155 / 0.46);
+  --diff-add-gutter: oklch(0.32 0.06 155 / 0.55);
+  --diff-add-fg: oklch(0.84 0.11 155);
+  --diff-del-bg: oklch(0.28 0.055 25 / 0.46);
+  --diff-del-gutter: oklch(0.31 0.065 25 / 0.55);
+  --diff-del-fg: oklch(0.84 0.1 25);
+  --diff-hunk-bg: color-mix(in oklab, var(--primary) 12%, var(--muted));
+  --diff-hunk-fg: oklch(0.84 0.08 235);
+
+  --status-mod-bg: color-mix(in oklab, var(--git) 18%, var(--background));
+  --status-mod-fg: oklch(0.86 0.1 80);
+  --status-add-bg: oklch(0.32 0.055 155 / 0.55);
+  --status-add-fg: oklch(0.85 0.11 155);
+  --status-del-bg: oklch(0.32 0.06 25 / 0.55);
+  --status-del-fg: oklch(0.85 0.1 25);
+  --status-ren-bg: color-mix(in oklab, var(--primary) 18%, var(--background));
+  --status-ren-fg: oklch(0.84 0.09 235);
+  --status-untracked-bg: oklch(0.28 0.01 260);
+  --status-untracked-fg: oklch(0.82 0.015 260);
+
+  --code-kw: oklch(0.81 0.12 290);
+  --code-str: oklch(0.82 0.11 150);
+  --code-num: oklch(0.84 0.11 65);
+  --code-com: oklch(0.67 0.02 260);
+  --code-type: oklch(0.81 0.1 235);
+  --code-fn: oklch(0.81 0.1 250);
+}
+
+/* ------------------------------------------------------------------ */
+/* 视图根 + 小工具类（原型 OD-LAYOUT 里用到的几个，加 git- 前缀防撞名）   */
+/* ------------------------------------------------------------------ */
+.git-view {
+  --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono",
+    monospace;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  background: var(--background);
+}
+.git-icon {
+  display: inline-block;
+  inline-size: var(--git-icon-size, 1em);
+  block-size: var(--git-icon-size, 1em);
+  flex: none;
+}
+.git-truncate {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.git-nowrap {
+  white-space: nowrap;
+}
+.git-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* 颜色 / 透明度过渡：时长随素/雅（雅 = 平滑，素 = 瞬时零 diff） */
+.git-tr {
+  transition:
+    background-color var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease),
+    border-color var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease),
+    color var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease),
+    opacity var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease),
+    box-shadow var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease);
+}
+
+.git-body {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.git-changes-layout {
+  display: grid;
+  grid-template-columns: 336px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.git-history-layout {
+  display: grid;
+  grid-template-columns: 376px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.git-list-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--list-surface);
+  border-right: 1px solid var(--border);
+}
+.git-detail-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background);
+}
+/* 窄窗格：列表 / 详情上下堆叠（窗格自身宽度，而非窗口宽度——分屏时各窗格独立） */
+.git-view[data-narrow="true"] .git-changes-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 46%) minmax(0, 54%);
+}
+.git-view[data-narrow="true"] .git-history-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 42%) minmax(0, 58%);
+}
+.git-view[data-narrow="true"] .git-list-pane {
+  border-right: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------ */
+/* 弹层表面（分支菜单 / 推送确认 / 新建分支）                             */
+/* ------------------------------------------------------------------ */
+.popover-surface {
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border-radius: calc(var(--radius) + 2px);
+  box-shadow: var(--shadow);
+  animation: git-pop-in var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease-out) both;
+}
+@keyframes git-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 列表行                                                              */
+/* ------------------------------------------------------------------ */
+.hover-row {
+  transition: background-color var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease),
+    color var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease);
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px 7px 9px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  position: relative;
+}
+.file-row:hover {
+  background: color-mix(in oklab, var(--muted) 78%, transparent);
+}
+.file-row[data-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.file-row[data-selected="true"] .text-muted-foreground,
+.history-row[data-selected="true"] .text-muted-foreground {
+  color: color-mix(in oklab, var(--accent-foreground) 72%, var(--accent));
+}
+.dark .file-row[data-selected="true"] {
+  background: color-mix(in oklab, var(--accent) 82%, var(--background));
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.group-head:first-child {
+  border-top: 0;
+}
+.group-action {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.group-action:hover {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.status-badge[data-s="M"] {
+  background: var(--status-mod-bg);
+  color: var(--status-mod-fg);
+}
+.status-badge[data-s="A"] {
+  background: var(--status-add-bg);
+  color: var(--status-add-fg);
+}
+.status-badge[data-s="D"] {
+  background: var(--status-del-bg);
+  color: var(--status-del-fg);
+}
+.status-badge[data-s="R"],
+.status-badge[data-s="C"] {
+  background: var(--status-ren-bg);
+  color: var(--status-ren-fg);
+}
+.status-badge[data-s="T"] {
+  background: var(--status-ren-bg);
+  color: var(--status-ren-fg);
+}
+.status-badge[data-s="U"] {
+  background: var(--status-del-bg);
+  color: var(--status-del-fg);
+}
+.status-badge[data-s="?"] {
+  background: var(--status-untracked-bg);
+  color: var(--status-untracked-fg);
+}
+
+.stage-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 4px;
+  border: 1.5px solid color-mix(in oklab, var(--muted-foreground) 55%, var(--border));
+  background: var(--background);
+  color: var(--primary-foreground);
+}
+.stage-check:hover {
+  border-color: var(--primary);
+}
+.stage-check[aria-checked="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.stage-check:disabled {
+  opacity: 0.45;
+}
+.dark .stage-check {
+  background: color-mix(in oklab, var(--background) 80%, var(--card));
+}
+.dark .stage-check[aria-checked="true"] {
+  background: var(--primary);
+}
+
+/* ------------------------------------------------------------------ */
+/* Diff                                                               */
+/* ------------------------------------------------------------------ */
+.diff-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--background);
+  overscroll-behavior: contain;
+}
+.diff-scroll[data-embedded="true"] {
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: transparent;
+}
+.diff-table {
+  min-width: max-content;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 20px;
+  font-variant-ligatures: none;
+  tab-size: 2;
+}
+.diff-row {
+  display: grid;
+  grid-template-columns: 42px 42px 18px minmax(max-content, 1fr);
+  align-items: stretch;
+  min-width: 100%;
+}
+.diff-gutter {
+  padding: 1px 7px 0 0;
+  text-align: right;
+  color: var(--muted-foreground);
+  background: var(--diff-gutter);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.diff-sign {
+  padding-top: 1px;
+  text-align: center;
+  user-select: none;
+  font-weight: 700;
+  color: var(--muted-foreground);
+}
+.diff-code {
+  padding: 1px 24px 1px 4px;
+  white-space: pre;
+  color: var(--foreground);
+}
+.diff-row[data-kind="add"] {
+  background: var(--diff-add-bg);
+}
+.diff-row[data-kind="add"] .diff-gutter {
+  background: var(--diff-add-gutter);
+  color: var(--diff-add-fg);
+}
+.diff-row[data-kind="add"] .diff-sign {
+  color: var(--diff-add-fg);
+}
+.diff-row[data-kind="del"] {
+  background: var(--diff-del-bg);
+}
+.diff-row[data-kind="del"] .diff-gutter {
+  background: var(--diff-del-gutter);
+  color: var(--diff-del-fg);
+}
+.diff-row[data-kind="del"] .diff-sign {
+  color: var(--diff-del-fg);
+}
+.diff-row[data-kind="ctx"] .diff-gutter {
+  background: color-mix(in oklab, var(--diff-gutter) 70%, var(--background));
+}
+.diff-hunk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--diff-hunk-bg);
+  color: var(--diff-hunk-fg);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: pre;
+}
+.diff-hunk:first-child {
+  border-top: 0;
+}
+.tok-kw { color: var(--code-kw); }
+.tok-str { color: var(--code-str); }
+.tok-num { color: var(--code-num); }
+.tok-com { color: var(--code-com); font-style: italic; }
+.tok-type { color: var(--code-type); }
+.tok-fn { color: var(--code-fn); }
+
+/* ------------------------------------------------------------------ */
+/* 提交时间线                                                          */
+/* ------------------------------------------------------------------ */
+.history-row {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px 9px 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
+  background: transparent;
+  text-align: left;
+  position: relative;
+}
+.history-row:hover {
+  background: color-mix(in oklab, var(--muted) 78%, transparent);
+}
+.history-row[data-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.dark .history-row[data-selected="true"] {
+  background: color-mix(in oklab, var(--accent) 82%, var(--background));
+}
+.graph-cell {
+  position: relative;
+  width: 30px;
+  flex: none;
+  align-self: stretch;
+}
+.graph-cell::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--git-line);
+}
+.graph-row-first .graph-cell::before {
+  top: 21px;
+}
+.graph-row-last .graph-cell::before {
+  bottom: calc(100% - 21px);
+}
+.graph-row-single .graph-cell::before {
+  display: none;
+}
+.graph-node {
+  position: absolute;
+  left: 9px;
+  top: 15px;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--git);
+  background: var(--background);
+}
+.graph-node[data-head="true"] {
+  background: var(--git);
+  box-shadow: 0 0 0 3px var(--git-soft);
+}
+.graph-node[data-remote="true"] {
+  border-style: dashed;
+  background: var(--background);
+}
+.graph-node[data-tag="true"] {
+  border-radius: 3px;
+  transform: rotate(45deg);
+  width: 10px;
+  height: 10px;
+  left: 10px;
+  top: 16px;
+}
+
+.commit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+.commit-chip > .git-truncate {
+  min-width: 0;
+}
+.commit-chip[data-kind="head"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.commit-chip[data-kind="branch"] {
+  background: var(--git-soft);
+  color: var(--git-ink);
+  border: 1px solid color-mix(in oklab, var(--git) 26%, transparent);
+}
+.commit-chip[data-kind="remote"] {
+  background: color-mix(in oklab, var(--muted) 70%, var(--background));
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+}
+.commit-chip[data-kind="tag"] {
+  background: var(--status-add-bg);
+  color: var(--status-add-fg);
+}
+
+.remote-pending {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 10px 10px 0;
+  border: 0;
+  border-bottom: 1px dashed color-mix(in oklab, var(--git) 42%, var(--border));
+  background: color-mix(in oklab, var(--git-soft) 42%, transparent);
+  text-align: left;
+}
+.remote-pending .graph-cell::before {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--git-line) 0,
+    var(--git-line) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Toast（视图内右下角，状态栏之上）                                      */
+/* ------------------------------------------------------------------ */
+.toast-card {
+  animation: git-toast-in var(--rdir-anim-dur, 0ms) var(--rdir-anim-ease, ease-out) both;
+}
+@keyframes git-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 侧栏折叠时统一居中 */
+.git-sidebar[data-collapsed="true"] .sidebar-row {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* 窄窗格下隐藏部分装饰性文字 */
+.git-view[data-narrow="true"] .sync-label {
+  display: none;
+}
+.git-view[data-narrow="true"] .git-header {
+  padding-left: 12px;
+  padding-right: 12px;
+}

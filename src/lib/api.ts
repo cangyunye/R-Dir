@@ -186,9 +186,10 @@ export const gitStatusDir = (dir: string) =>
 export const gitPull = (dir: string, id?: string) =>
   invoke<string>("git_pull", { dir, id: id ?? "" });
 
-/** 推送到上游；成功返回摘要文本（流式同 pull） */
-export const gitPush = (dir: string, id?: string) =>
-  invoke<string>("git_push", { dir, id: id ?? "" });
+/** 推送到上游；成功返回摘要文本（流式同 pull）。setUpstream=true 走 `push -u <远端> <分支>`
+ *  （v0.66 Git 视图：新分支首推建立上游关联） */
+export const gitPush = (dir: string, id?: string, setUpstream?: boolean) =>
+  invoke<string>("git_push", { dir, id: id ?? "", setUpstream: setUpstream ?? null });
 
 /** 文件级拉取远端最新版（fetch + checkout 上游，覆盖该文件本地修改） */
 export const gitFileFetchRestore = (dir: string, file: string) =>
@@ -210,6 +211,82 @@ export interface GitCommitResult {
 /** 提交已暂存内容 */
 export const gitCommit = (dir: string, message: string) =>
   invoke<GitCommitResult>("git_commit", { dir, message });
+
+// ---- v0.66 Git 视图（git:// 虚拟窗格）：仓库概览 / 行数 / 未跟踪 diff / fetch / 新建分支 ----
+
+/** 本地分支详情（侧栏分支列表 + 头部切换菜单；在 GitBranchItem 之上补上游与领先落后） */
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
+  /** 上游分支短名（origin/main）；未设置上游为 null */
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** 上游已不存在（远端分支被删） */
+  gone: boolean;
+  /** 分支顶端提交短 hash / 主题 */
+  last_hash: string;
+  last_subject: string;
+}
+
+export interface GitTagInfo {
+  name: string;
+  /** 指向提交的短 hash（附注标签取剥壳后的提交） */
+  short: string;
+}
+
+/** 仓库概览（Git 视图一次拉全；非仓库返回 null） */
+export interface GitRepoInfo {
+  repo_root: string;
+  /** 当前分支名；游离 HEAD 时为 "HEAD" */
+  branch: string;
+  upstream: string | null;
+  /** 上游指向的提交短 hash（历史视图打「origin/x」标签） */
+  upstream_short: string | null;
+  ahead: number;
+  behind: number;
+  dirty: number;
+  /** 远端名与 URL（上游所在远端，无上游回落 origin） */
+  remote_name: string | null;
+  remote_url: string | null;
+  /** 最近一次 fetch 的 Unix 毫秒；从未 fetch 为 null */
+  last_fetch_ms: number | null;
+  branches: GitBranchInfo[];
+  tags: GitTagInfo[];
+  /** 待推送提交（上游..HEAD，新→旧） */
+  pending: GitCommit[];
+}
+
+export const gitRepoInfo = (dir: string) =>
+  invoke<GitRepoInfo | null>("git_repo_info", { dir });
+
+/** 单文件增删行数（二进制为 null） */
+export interface GitNumStat {
+  path: string;
+  additions: number | null;
+  deletions: number | null;
+}
+
+/** 单文件增删行数：opts 缺省 = 工作区（含已暂存）⇄ HEAD；commit = 该提交 ⇄ 父提交
+ *  （againstWorktree = ⇄ 工作区）。未跟踪文件不在 diff 里（无行数）。 */
+export const gitNumstat = (dir: string, opts?: { commit?: string; againstWorktree?: boolean }) =>
+  invoke<GitNumStat[]>("git_numstat", {
+    dir,
+    commit: opts?.commit ?? null,
+    againstWorktree: opts?.againstWorktree ?? null,
+  });
+
+/** 未跟踪文件的新增内容 diff（整文件新增；文件非未跟踪返回 null） */
+export const gitUntrackedDiff = (dir: string, file: string) =>
+  invoke<string | null>("git_untracked_diff", { dir, file });
+
+/** git fetch（只获取不合并；流式同 pull/push：id 配对 git-output 事件流） */
+export const gitFetch = (dir: string, id?: string) =>
+  invoke<string>("git_fetch", { dir, id: id ?? "" });
+
+/** 新建分支并切换（未提交改动留在工作区） */
+export const gitCreateBranch = (dir: string, name: string) =>
+  invoke<void>("git_create_branch", { dir, name });
 
 
 /** 复制条目到目标目录；返回实际创建路径列表（冲突自动改名，供撤销记录） */

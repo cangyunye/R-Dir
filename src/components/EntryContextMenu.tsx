@@ -186,17 +186,19 @@ function parentDirOf(path: string): string {
   return i > 0 ? path.slice(0, i) : path;
 }
 
-/** v0.54 Git 菜单动作统一回调（App 侧实现确认/执行/刷新/提示；危险操作确认都在 App） */
+/** v0.54 Git 菜单动作统一回调（App 侧实现确认/执行/刷新/提示；危险操作确认都在 App）
+ *  v0.66：paneId = 来源窗格（条目菜单带；Git 视图开在该窗格里）；commit 的 file =
+ *  右键的文件（文件级入口：打开 Git 视图并聚焦该文件的更改）。 */
 export type GitAction =
   | { kind: "checkout"; dir: string; branch: string }
-  | { kind: "log"; dir: string; file?: string }
+  | { kind: "log"; dir: string; file?: string; paneId?: number }
   | { kind: "compareCommitRepo"; dir: string }
   | { kind: "compareCommitFile"; dir: string; file: string }
   | { kind: "pullRepo"; dir: string }
   | { kind: "pushRepo"; dir: string }
   | { kind: "pullFile"; dir: string; file: string }
   | { kind: "restoreHead"; dir: string; paths: string[] }
-  | { kind: "commit"; dir: string };
+  | { kind: "commit"; dir: string; file?: string; paneId?: number };
 
 /** 「Git 分支」组的分支列表体：MenuGroup 展开才挂载 → 挂载即拉取（懒加载）。
  *  当前分支置灰打勾；点击其余分支交给 onPick（App 侧确认脏工作树 → checkout）。 */
@@ -248,12 +250,14 @@ function GitBranchItems({ dir, onPick }: { dir: string; onPick: (dir: string, br
 /** 「Git」折叠组（v0.54 由「Git 分支」扩容）：菜单挂载即探测仓库（右键一次 git
  *  status，秒级内）。探测期间与非仓库都渲染 null——整组不出现（非仓库右键无 Git
  *  入口，仓库右键组短暂延迟出现）。
- *  仓库级（filePath 缺省）：日志 / 与提交比较 / 拉取 / 推送 + 分支列表（展开才拉取，
+ *  仓库级（filePath 缺省）：日志 / 与提交比较 / 拉取 / 推送 / 提交 + 分支列表（展开才拉取，
  *  折叠组收起即卸载——checkout 后再次打开自然是新状态）；
- *  文件级（filePath 传入）：拉取远端最新版 / 恢复 HEAD 版本 / 文件日志 / 与提交比较。 */
+ *  文件级（filePath 传入）：拉取远端最新版 / 恢复 HEAD 版本 / 文件日志 / 与提交比较 +
+ *  提交（v0.66：打开 Git 视图的更改页并聚焦该文件——此前提交只能在空白处右键）。 */
 function GitGroup({
   dir,
   filePath,
+  paneId,
   expanded,
   onToggle,
   onAction,
@@ -261,6 +265,8 @@ function GitGroup({
   dir: string;
   /** 文件级模式：传该文件路径；缺省 = 仓库级（分支列表等） */
   filePath?: string;
+  /** 来源窗格（Git 视图开在该窗格里；缺省 = 活动窗格） */
+  paneId?: number;
   expanded: boolean;
   onToggle: (id: string) => void;
   onAction: (a: GitAction) => void;
@@ -308,10 +314,17 @@ function GitGroup({
           >
             <GitCompare className="mr-2 h-4 w-4" /> {t("与提交比较此文件…")}
           </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            data-git-commit-entry=""
+            onClick={() => onAction({ kind: "commit", dir, file: filePath, paneId })}
+          >
+            <GitCommitHorizontal className="mr-2 h-4 w-4" /> {t("Git 提交…")}
+          </ContextMenuItem>
         </>
       ) : (
         <>
-          <ContextMenuItem onClick={() => onAction({ kind: "log", dir })}>
+          <ContextMenuItem onClick={() => onAction({ kind: "log", dir, paneId })}>
             <History className="mr-2 h-4 w-4" /> {t("Git 日志")}
           </ContextMenuItem>
           <ContextMenuItem onClick={() => onAction({ kind: "compareCommitRepo", dir })}>
@@ -323,7 +336,10 @@ function GitGroup({
           <ContextMenuItem onClick={() => onAction({ kind: "pushRepo", dir })}>
             <Upload className="mr-2 h-4 w-4" /> {t("推送到远端")}
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => onAction({ kind: "commit", dir })}>
+          <ContextMenuItem
+            data-git-commit-entry=""
+            onClick={() => onAction({ kind: "commit", dir, paneId })}
+          >
             <GitCommitHorizontal className="mr-2 h-4 w-4" /> {t("Git 提交…")}
           </ContextMenuItem>
           <ContextMenuSeparator />
@@ -634,6 +650,7 @@ export function EntryContextMenuContent({
         <GitGroup
           dir={entry.is_dir ? entry.path : parentDirOf(entry.path)}
           filePath={entry.is_dir ? undefined : entry.path}
+          paneId={paneId}
           expanded={expandedMenu === "gitOps"}
           onToggle={onToggleGroup}
           onAction={onGitAction}

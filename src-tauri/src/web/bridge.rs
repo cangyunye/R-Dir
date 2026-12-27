@@ -442,11 +442,68 @@ async fn c_git_pull(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
         .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
 }
 
-/// 镜像 lib.rs git_push
+/// 镜像 lib.rs git_push（setUpstream 缺省 false；true = `push -u` 首推建上游）
 async fn c_git_push(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
     let dir: String = arg(args, "dir")?;
+    let set_upstream: bool = opt_arg(args, "setUpstream")?.unwrap_or(false);
     let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
-    tokio::task::spawn_blocking(move || crate::gitinfo::push_core(enabled, &dir))
+    tokio::task::spawn_blocking(move || crate::gitinfo::push_core(enabled, &dir, set_upstream))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_fetch（v0.66 Git 视图；web 无流式，完成时一次性返回）
+async fn c_git_fetch(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::fetch_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_repo_info（仓库概览：分支详情 / 标签 / 远端 / 待推送）
+async fn c_git_repo_info(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::repo_info_core(enabled, &dir))
+        .await
+        .map_err(|e| e.to_string())?
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_create_branch（新建分支并切换 → 写工作树 → @ write）
+async fn c_git_create_branch(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let name: String = arg(args, "name")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::create_branch_core(enabled, &dir, &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| Value::Null)
+}
+
+/// 镜像 lib.rs git_numstat（单文件增删行数）
+async fn c_git_numstat(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let commit: Option<String> = opt_arg(args, "commit")?;
+    let against_worktree: bool = opt_arg(args, "againstWorktree")?.unwrap_or(false);
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || {
+        crate::gitinfo::numstat_core(enabled, &dir, commit.as_deref(), against_worktree)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+/// 镜像 lib.rs git_untracked_diff（未跟踪文件的新增内容 diff）
+async fn c_git_untracked_diff(ctx: &WebCtx, args: &Value) -> Result<Value, String> {
+    let dir: String = arg(args, "dir")?;
+    let file: String = arg(args, "file")?;
+    let enabled = crate::plugins::plugin_enabled(&ctx.state.plugins, "git");
+    tokio::task::spawn_blocking(move || crate::gitinfo::untracked_diff_core(enabled, &dir, &file))
         .await
         .map_err(|e| e.to_string())?
         .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
@@ -1595,6 +1652,13 @@ web_commands! {
     "git_restore_head" => c_git_restore_head @ write,
     "git_stage" => c_git_stage @ write,
     "git_commit" => c_git_commit @ write,
+    // v0.66 Git 视图（git://）：读 2 条（仓库概览 / 增删行数 / 未跟踪 diff），写 3 条
+    // （fetch 改远端跟踪引用、新建分支切工作树、push -u 写上游配置）
+    "git_repo_info" => c_git_repo_info @ read,
+    "git_numstat" => c_git_numstat @ read,
+    "git_untracked_diff" => c_git_untracked_diff @ read,
+    "git_fetch" => c_git_fetch @ write,
+    "git_create_branch" => c_git_create_branch @ write,
     "thumb_get" => c_thumb_get @ read,
     "preview_data" => c_preview_data @ read,
     "probe_local_file" => c_probe_local_file @ read,

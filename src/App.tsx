@@ -1,4 +1,4 @@
-﻿import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+﻿import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { exit } from "@tauri-apps/plugin-process";
 import { isTauri, listen } from "@/lib/ipc";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -159,8 +159,18 @@ import {
 import { isArchiveExt, browsableArchiveOf } from "@/lib/filekind";
 import { ConnectDialog } from "@/components/ConnectDialog";
 import { GitLogDialog, type GitLogRequest } from "@/components/GitLogDialog";
-import { GitCommitDialog } from "@/components/GitCommitDialog";
 import { CommitPickerDialog, type CommitPick } from "@/components/CommitPickerDialog";
+import type { GitViewHost } from "@/hooks/useGitRepo";
+import {
+  GIT_TAB_COLOR,
+  gitHistoryEntry,
+  gitTabTitle,
+  gitUrlOf,
+  isGitUrl,
+  parseGitHistoryEntry,
+  parseGitUrl,
+  sameRepoPath,
+} from "@/lib/git-path";
 import type { GitAction } from "@/components/EntryContextMenu";
 import { PasswordDialog } from "@/components/PasswordDialog";
 import type { SectionId as SettingsSectionId } from "@/components/SettingsDialog";
@@ -280,7 +290,7 @@ import { shareStopByDir, shareList, type IconPositionMap } from "@/lib/api";
 import { loadAutoArrangeDirs, saveAutoArrangeDirs } from "@/lib/persist";
 import { type ClipOp, type IconSize, type ViewMode } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Download, Scissors } from "lucide-react";
+import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Download, GitBranch, Scissors } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PropertiesDialog } from "@/components/PropertiesDialog";
 import { BatchRenameDialog } from "@/components/BatchRenameDialog";
@@ -361,6 +371,10 @@ function buildTabFromSnapshot(st: SessionTab): {
     }
     remap.set(sp.id, p.id);
     if (sp.kind === "tag" && sp.tagId) p.tagId = sp.tagId;
+    if (sp.kind === "git" && sp.gitView) {
+      p.gitView = { path: p.path, view: sp.gitView };
+      p.title = gitTabTitle(p.path);
+    }
     if (sp.kind === "sftp" && sp.serverId) {
       sftpPanes.push({ paneId: p.id, serverId: sp.serverId, path: sp.path });
     }
@@ -385,6 +399,33 @@ function tagTitle(tagId: string, names?: TagNames): string {
   const def = tagById(tagId);
   const n = names ?? loadTagNames();
   return t("标签：{name}", { name: def ? tagLabel(def, n) : tagId });
+}
+
+/** 导航历史条目 → 窗格补丁：tags:// 虚拟标签视图 / git:// Git 视图（v0.66）/ 普通目录。
+ *  后退 / 前进共用；虚拟视图态（tagId / gitView）显式给值，离开即清，不残留上一视图的态。 */
+function patchForHistoryEntry(target: string): Partial<PaneState> {
+  const mt = target.match(VIRTUAL_TAG_RE);
+  if (mt) {
+    return { path: target, title: tagTitle(mt[1]), tagId: mt[1], gitView: undefined, selection: [] };
+  }
+  const g = parseGitHistoryEntry(target);
+  if (g) {
+    return {
+      path: g.path,
+      title: gitTabTitle(g.path),
+      tagId: undefined,
+      gitView: { path: g.path, view: g.view },
+      selection: [],
+    };
+  }
+  return { path: target, title: basename(target), tagId: undefined, gitView: undefined, selection: [] };
+}
+
+/** 窗格当前生效的 Git 视图态：绑定目录与窗格当前目录不一致 = 已失效（绕过 patchPane
+ *  的导航改了路径），视为没有。App 内判断「窗格是否停在 Git 视图」一律走这里。 */
+function gitViewOf(pane: PaneState | null | undefined): NonNullable<PaneState["gitView"]> | undefined {
+  const g = pane?.gitView;
+  return g && pane && sameRepoPath(g.path, pane.path) ? g : undefined;
 }
 import { TabBar } from "@/components/TabBar";
 import { Toolbar } from "@/components/Toolbar";
@@ -1530,7 +1571,14 @@ useEffect(() => {
     setTabs((ts) =>
       ts.map((t) => {
         if (!(paneId in t.panes)) return t;
-        const panes = { ...t.panes, [paneId]: { ...t.panes[paneId], ...patch } };
+        const cur = t.panes[paneId];
+        const next: PaneState = { ...cur, ...patch };
+        // v0.66 Git 视图态与 path 绑定：补丁换了路径却没显式带 gitView（搜索结果跳转、
+        // 面包屑、改名后路径修正等）= 离开 Git 视图。要留在视图里必须同时给 gitView。
+        if (patch.path !== undefined && patch.path !== cur.path && patch.gitView === undefined) {
+          next.gitView = undefined;
+        }
+        const panes = { ...t.panes, [paneId]: next };
         const title = t.activePane === paneId ? panes[paneId].title : t.title;
         return { ...t, panes, title };
       }),
@@ -1596,7 +1644,8 @@ useEffect(() => {
   }, [pluginGit, activePanePath, activePaneRefreshKey]);
   // v0.54 Git 面板请求对象（动作置值、关闭置 null——与 propertiesEntries 同款模式）
   const [gitLogReq, setGitLogReq] = useState<GitLogRequest | null>(null);
-  const [gitCommitReq, setGitCommitReq] = useState<string | null>(null);
+  // v0.66 Git 视图（git:// 窗格）：新建分支对话框开合（打开期间暂停全局快捷键）
+  const [gitBranchDialogOpen, setGitBranchDialogOpen] = useState(false);
   const [gitPickReq, setGitPickReq] = useState<
     | { mode: "repo"; dir: string }
     | { mode: "file"; dir: string; file: string }
@@ -1658,6 +1707,49 @@ useEffect(() => {
       setGitTasks((ts) => ts.filter((x) => !x.done));
     }, 300);
   }, []);
+  /** v0.66 安静版 Git 网络任务（Git 视图的 Fetch / Pull / Push）：任务面板落一行、输出
+   *  照常流入，**失败才**弹输出窗口（成功由视图给轻提示，不打断）；返回完整输出文本。 */
+  const runGitTaskQuiet = useCallback(
+    (title: string, dir: string, run: (id: string) => Promise<string>) =>
+      new Promise<string>((resolve, reject) => {
+        const id = `git-${Date.now()}-${Math.floor(Math.random() * 1e4)}`;
+        setGitTasks((ts) => [...ts, { id, title, dir, lines: [], done: false, failed: false }]);
+        const settle = (failed: boolean, summary?: string, errText?: string) => {
+          setGitTasks((ts) =>
+            ts.map((x) =>
+              x.id === id
+                ? {
+                    ...x,
+                    done: true,
+                    failed,
+                    lines: failed
+                      ? [...x.lines, errText ?? ""]
+                      : summary
+                        ? summary.split("\n")
+                        : x.lines,
+                  }
+                : x,
+            ),
+          );
+          window.setTimeout(() => {
+            setGitTasks((ts) => ts.filter((x) => !(x.id === id && gitOutputIdRef.current !== id)));
+          }, 6000);
+        };
+        run(id)
+          .then((summary) => {
+            settle(false, summary);
+            resolve(summary);
+          })
+          .catch((e) => {
+            const raw = String(e);
+            const msg = raw.includes("|") ? raw.split("|").slice(1).join("|") : raw;
+            settle(true, undefined, msg);
+            setGitOutputId(id);
+            reject(e);
+          });
+      }),
+    [],
+  );
 
   /** git 写操作后刷新相关窗格：checkout/pull/push/恢复 HEAD/提交 共用。
    *  作用于整个工作树：刷新「同一目录 / 其祖先（如仓库根窗格） / 其子目录」的窗格
@@ -1716,6 +1808,157 @@ useEffect(() => {
     [appConfirm, t, refreshGitRelatedPanes, flashClipboardTip, showError],
   );
 
+  /** v0.66 打开 Git 视图（`git://<仓库路径>`）：同一仓库已有 Git 视图窗格则切过去复用
+   *  （原型「打开或复用 Git 标签页」），否则把目标窗格（缺省活动窗格）原地转成 Git 视图——
+   *  同 tags:// 先例，入导航历史可后退回文件列表。仓库校验与「子目录 → 仓库根」归一
+   *  交给后端 rev-parse。focus = 打开后聚焦的更改文件（右键文件 → Git 提交…）。 */
+  const openGitView = useCallback(
+    async (target: string, paneId?: number, focus?: string) => {
+      const parsed = parseGitUrl(target);
+      if (!parsed.ok) {
+        const code = parsed.error ?? "unrecognized";
+        showError(
+          code === "no-path"
+            ? t("Git 路径缺少仓库目录")
+            : code === "not-absolute"
+              ? t("Git 路径必须是绝对路径，例如 git://F:/pantheon/Project/R-Dir")
+              : t("无法识别的 Git 路径"),
+        );
+        return;
+      }
+      // 目标窗格：指定 paneId（右键菜单来源窗格）优先，否则活动窗格。经 ref 读取最新
+      // 标签态——本回调不随活动窗格变化而换引用（它进 handlers，PaneView 靠 memo 阻断重渲染）
+      let host: { tabId: number; pane: PaneState } | null = null;
+      if (paneId !== undefined) {
+        for (const tab of tabsRef.current) {
+          const p = tab.panes[paneId];
+          if (p) {
+            host = { tabId: tab.id, pane: p };
+            break;
+          }
+        }
+      } else {
+        const tab = tabsRef.current.find((x) => x.id === activeIdRef.current);
+        const p = tab?.panes[tab.activePane];
+        if (tab && p) host = { tabId: tab.id, pane: p };
+      }
+      if (!host) return;
+
+      const reuse = (root: string): boolean => {
+        for (const tab of tabsRef.current) {
+          for (const id of collectPaneIds(tab.root)) {
+            const p = tab.panes[id];
+            const cur = p ? gitViewOf(p) : null;
+            if (!p || !cur || !sameRepoPath(p.path, root)) continue;
+            setActiveId(tab.id);
+            setTabs((ts) =>
+              ts.map((x) => (x.id === tab.id ? { ...x, activePane: id, title: p.title } : x)),
+            );
+            // 换子视图 = 一次显式导航（地址栏 git://…?view= / 芯片 → 历史）：入导航历史，
+            // 后退能退回上一个子视图；视图内的侧栏切换不算导航，不写历史
+            const switching = cur.view !== parsed.view;
+            const history = switching
+              ? [...p.history.slice(0, p.histIndex + 1), gitHistoryEntry(p.path, parsed.view)]
+              : p.history;
+            patchPane(id, {
+              gitView: { path: p.path, view: parsed.view, focus, focusAt: focus ? Date.now() : undefined },
+              ...(switching ? { history, histIndex: history.length - 1 } : {}),
+            });
+            return true;
+          }
+        }
+        return false;
+      };
+      if (reuse(parsed.path)) return;
+
+      let brief: GitBrief | null = null;
+      try {
+        brief = await gitStatusBrief(parsed.path);
+      } catch (e) {
+        showError(String(e));
+        return;
+      }
+      if (!brief) {
+        showError(t("不是 Git 仓库：{path}", { path: parsed.path }));
+        return;
+      }
+      const root = brief.repo_root;
+      if (!sameRepoPath(root, parsed.path)) {
+        if (reuse(root)) return;
+        flashClipboardTip(t("已定位到仓库根目录"), 1400);
+      }
+
+      const { tabId, pane } = host;
+      const history = [...pane.history.slice(0, pane.histIndex + 1), gitHistoryEntry(root, parsed.view)];
+      setActiveId(tabId);
+      patchPane(pane.id, {
+        path: root,
+        title: gitTabTitle(root),
+        tagId: undefined,
+        gitView: { path: root, view: parsed.view, focus, focusAt: focus ? Date.now() : undefined },
+        history,
+        histIndex: history.length - 1,
+        selection: [],
+        error: null,
+      });
+    },
+    [patchPane, showError, t, flashClipboardTip],
+  );
+
+  /** 退出 Git 视图：操作指定窗格，回到导航历史里最后一个非 git:// 的目录；
+   *  没有这样的历史（如会话恢复直接落在 Git 视图）就留在当前目录的文件列表。 */
+  const exitGitViewForPane = useCallback(
+    (paneId: number) => {
+      for (const tab of tabsRef.current) {
+        const pane = tab.panes[paneId];
+        if (!pane) continue;
+        let idx = pane.histIndex;
+        while (idx >= 0 && isGitUrl(pane.history[idx])) idx--;
+        if (idx < 0) {
+          patchPane(paneId, { gitView: undefined, title: basename(pane.path), selection: [] });
+          return;
+        }
+        const target = pane.history[idx];
+        patchPane(paneId, {
+          path: target,
+          title: basename(target),
+          gitView: undefined,
+          histIndex: idx,
+          selection: [],
+        });
+        return;
+      }
+    },
+    [patchPane],
+  );
+
+  /** Git 视图宿主能力（见 GitViewHost 注释）；视图不直接碰全局状态 */
+  const gitViewHost = useMemo<GitViewHost>(
+    () => ({
+      workspaceChanged: (dir: string) => refreshGitRelatedPanes(dir),
+      checkout: async (dir: string, branch: string) => {
+        const brief = await gitStatusBrief(dir).catch(() => null);
+        if (brief && brief.dirty > 0) {
+          const ok = await appConfirm({
+            title: t("切换分支"),
+            message: t(
+              "当前目录有 {n} 处未提交修改。切换分支会尝试将其带入「{branch}」；如有冲突将安全中止。",
+              { n: brief.dirty, branch },
+            ),
+            confirmLabel: t("切换"),
+            danger: true,
+          });
+          if (!ok) return false;
+        }
+        await gitCheckoutBranch(dir, branch);
+        return true;
+      },
+      runNet: runGitTaskQuiet,
+      reportError: showError,
+    }),
+    [refreshGitRelatedPanes, appConfirm, t, runGitTaskQuiet, showError],
+  );
+
   /** v0.54 Git 动作统一入口（右键「Git」组 / 状态栏芯片）：读操作开面板，写操作
    *  确认后执行。会覆盖未提交修改的危险动作（恢复 HEAD / 文件级拉取）用 danger 确认。 */
   const handleGitAction = useCallback(
@@ -1725,7 +1968,9 @@ useEffect(() => {
         return;
       }
       if (a.kind === "log") {
-        setGitLogReq({ dir: a.dir, file: a.file });
+        // 文件级日志（--follow 跨重命名 + 与当前比较）仍走 GitLogDialog；仓库级开 Git 视图
+        if (a.file) setGitLogReq({ dir: a.dir, file: a.file });
+        else void openGitView(gitUrlOf(a.dir, "history"), a.paneId);
         return;
       }
       if (a.kind === "compareCommitRepo") {
@@ -1737,7 +1982,8 @@ useEffect(() => {
         return;
       }
       if (a.kind === "commit") {
-        setGitCommitReq(a.dir);
+        // v0.66 提交改走 Git 视图的更改页；文件级入口（右键文件 → Git 提交…）聚焦该文件
+        void openGitView(gitUrlOf(a.dir, "changes"), a.paneId, a.file);
         return;
       }
       // 写操作：确认 → 执行 → 刷新（网络/恢复类失败详情原样透出）
@@ -1799,7 +2045,7 @@ useEffect(() => {
         }
       })();
     },
-    [handleGitCheckout, appConfirm, t, flashClipboardTip, showError, refreshGitRelatedPanes],
+    [handleGitCheckout, appConfirm, t, flashClipboardTip, showError, refreshGitRelatedPanes, openGitView],
   );
   // v0.29.0 常用工具条：清单 + 本机编辑器检测建议（设置页改动后经 refreshQuickTools 刷新）
   const [quickTools, setQuickTools] = useState<QuickToolItem[]>([]);
@@ -2708,6 +2954,11 @@ useEffect(() => {
       // 「host:/abs」scp 式写法归一（127.0.0.1:/home/user → sftp://127.0.0.1/home/user）：
       // 放在最前，覆盖补全选中/菜单/键盘路径等全部入口（地址栏 submitDraft 另有预检归一）
       let path = normalizeScpLikeSftp(rawPath);
+      // v0.66 git://<仓库路径>：打开 / 复用 Git 视图（仓库校验与根归一在 openGitView 内）
+      if (isGitUrl(path)) {
+        void openGitView(path);
+        return;
+      }
       // v0.18：地址栏支持 "~"（主目录）与相对路径，统一解析为绝对路径后再导航。
       // 仅对本地原始输入生效；带 scheme 的虚拟路径（sftp/http/smb/nfs…）与标签
       // 路径原样交给各自分支——scheme 判定统一走 cmdline.hasScheme（通用正则，
@@ -2754,8 +3005,9 @@ useEffect(() => {
           return;
         }
       } else if (activePane.path === path) {
-        // 本地路径相同也刷新
-        refreshPane(activePane.id);
+        // 本地路径相同也刷新；停在 Git 视图时输入同一目录 = 回到该目录的文件列表
+        if (gitViewOf(activePane)) exitGitViewForPane(activePane.id);
+        else refreshPane(activePane.id);
         return;
       }
       const m = path.match(VIRTUAL_TAG_RE);
@@ -2764,6 +3016,7 @@ useEffect(() => {
         path,
         title: m ? tagTitle(m[1]) : basename(path),
         tagId: m ? m[1] : undefined,
+        gitView: undefined,
         history,
         histIndex: history.length - 1,
         selection: [],
@@ -2771,7 +3024,7 @@ useEffect(() => {
         error: null,
       });
     },
-    [activePane, patchPane, parseSftpAuthority, sftp],
+    [activePane, patchPane, parseSftpAuthority, sftp, openGitView, exitGitViewForPane],
   );
   navigateRef.current = navigate;
 
@@ -2933,14 +3186,9 @@ useEffect(() => {
 
   const goBack = useCallback(() => {
     if (!activePane || activePane.histIndex <= 0) return;
-    const target = activePane.history[activePane.histIndex - 1];
-    const m = target.match(VIRTUAL_TAG_RE);
     patchPane(activePane.id, {
-      path: target,
-      title: m ? tagTitle(m[1]) : basename(target),
-      tagId: m ? m[1] : undefined,
+      ...patchForHistoryEntry(activePane.history[activePane.histIndex - 1]),
       histIndex: activePane.histIndex - 1,
-      selection: [],
     });
   }, [activePane, patchPane]);
 
@@ -2954,7 +3202,7 @@ useEffect(() => {
         idx--;
       }
       if (idx < 0) {
-        patchPane(paneId, { tagId: undefined });
+        patchPane(paneId, { tagId: undefined, gitView: undefined });
         return;
       }
       const target = pane.history[idx];
@@ -2971,12 +3219,9 @@ useEffect(() => {
 
   const goForward = useCallback(() => {
     if (!activePane || activePane.histIndex >= activePane.history.length - 1) return;
-    const target = activePane.history[activePane.histIndex + 1];
     patchPane(activePane.id, {
-      path: target,
-      title: basename(target),
+      ...patchForHistoryEntry(activePane.history[activePane.histIndex + 1]),
       histIndex: activePane.histIndex + 1,
-      selection: [],
     });
   }, [activePane, patchPane]);
 
@@ -4365,11 +4610,16 @@ useEffect(() => {
   const tags = useMemo(() => allTags(customTags), [customTags]);
 
   /** v0.39 标签虚拟视图 → 芯片本色：活动窗格停在 tags:// 页的 tab，按标签色着色
-   *  （TabBar tagColors prop；随 tabs/tags 变化重算，普通页签不在表内走原色相轮） */
+   *  （TabBar tagColors prop；随 tabs/tags 变化重算，普通页签不在表内走原色相轮）。
+   *  v0.66 Git 视图同理吃 Git 琥珀识别色，并带 GitBranch 图标（tabIcons）。 */
   const tabTagColors = useMemo(() => {
     const m: Record<number, string> = {};
     for (const tab of tabs) {
       const pane = tab.panes[tab.activePane];
+      if (gitViewOf(pane)) {
+        m[tab.id] = GIT_TAB_COLOR;
+        continue;
+      }
       const mt = pane?.path.match(VIRTUAL_TAG_RE);
       if (!mt) continue;
       const def = tags.find((d) => d.id === mt[1]);
@@ -4377,6 +4627,16 @@ useEffect(() => {
     }
     return m;
   }, [tabs, tags]);
+  /** v0.66 Git 视图页签：活动窗格是 Git 视图的 tab → 标题前挂 GitBranch 图标 */
+  const tabGitIcons = useMemo(() => {
+    const m: Record<number, ReactNode> = {};
+    for (const tab of tabs) {
+      if (gitViewOf(tab.panes[tab.activePane])) {
+        m[tab.id] = <GitBranch className="h-3.5 w-3.5 shrink-0" />;
+      }
+    }
+    return m;
+  }, [tabs]);
   const addTag = useCallback(
     (def: TagDef): boolean => {
       if (customTags.length + TAG_DEFS.length >= MAX_TAGS) {
@@ -6208,6 +6468,11 @@ useEffect(() => {
    *  sftp/tags 同样走 patchPane——连接中的会话内导航不涉及连接框分支。 */
   const navigatePane = useCallback((paneId: number, path: string) => {
     navDebugPush("navigatePane", path);
+    // v0.66 git:// 写法走 Git 视图打开 / 复用（含仓库校验与根归一）
+    if (isGitUrl(path)) {
+      void openGitView(path, paneId);
+      return;
+    }
     setTabs((ts) =>
       ts.map((t) => {
         const p = t.panes[paneId];
@@ -6224,6 +6489,7 @@ useEffect(() => {
               path,
               title: m ? tagTitle(m[1]) : basename(path),
               tagId: m ? m[1] : undefined,
+              gitView: undefined,
               history,
               histIndex: history.length - 1,
               selection: [],
@@ -6233,7 +6499,7 @@ useEffect(() => {
         };
       }),
     );
-  }, []);
+  }, [openGitView]);
 
   /** 关闭指定窗格（窗格头关闭钮）；单窗格时 removePane 返回空 → 无操作 */
   const closePaneById = useCallback((paneId: number) => {
@@ -6746,6 +7012,7 @@ useEffect(() => {
     !!propertiesEntries ||
     !!batchRenameReq ||
     !!gitOutputId ||
+    gitBranchDialogOpen ||
     sftp.connectOpen ||
     sftp.masterKeyOpen ||
     sftp.importPwOpen ||
@@ -6994,6 +7261,18 @@ useEffect(() => {
     onComparePick: (entry) => setComparePickFor(entry),
     onCompareSelected: handleCompareSelected,
     onViewPatch: (path) => setTextDiffSource({ kind: "patchFile", path }),
+    // v0.66 Git 视图（git:// 窗格）：宿主能力 + 退出 / 子视图回写 / 分支对话框开合
+    gitViewHost,
+    onGitViewExit: exitGitViewForPane,
+    onGitViewChange: (paneId, view) =>
+      setTabs((ts) =>
+        ts.map((t) => {
+          const p = t.panes[paneId];
+          if (!p?.gitView || p.gitView.view === view) return t;
+          return { ...t, panes: { ...t.panes, [paneId]: { ...p, gitView: { ...p.gitView, view } } } };
+        }),
+      ),
+    onGitBranchDialog: setGitBranchDialogOpen,
   }), [
     // 值依赖（对象/数组仅低频变化；长度是原始值）
     openers,
@@ -7022,6 +7301,8 @@ useEffect(() => {
     handleOpenVscode,
     handleOpenGitTool,
     handleGitAction,
+    gitViewHost,
+    exitGitViewForPane,
     quickTools,
     openQuickToolsSettings,
     handleAddCustomOpener,
@@ -7071,9 +7352,12 @@ useEffect(() => {
     return activePane.entries.reduce((s, e) => (sel.has(e.path) ? s + e.size : s), 0);
   }, [activePane]);
 
-  /** 地址栏显示路径（v0.14）：单选文件时直接显示其完整路径；否则当前目录 */
+  /** 地址栏显示路径（v0.14）：单选文件时直接显示其完整路径；否则当前目录。
+   *  v0.66 Git 视图窗格显示 git:// 写法（可编辑回车重新解析）。 */
   const addressPath = (() => {
     if (!activePane) return "";
+    const gv = gitViewOf(activePane);
+    if (gv) return gitUrlOf(activePane.path, gv.view);
     if (activePane.selection.length === 1) return activePane.selection[0];
     const m = activePane.path.match(VIRTUAL_TAG_RE);
     return m ? tagTitle(m[1], tagNames) : activePane.path;
@@ -7175,6 +7459,7 @@ useEffect(() => {
       <TabBar
         tabs={tabs.map((t) => ({ id: t.id, title: t.customTitle ?? t.title }))}
         tagColors={tabTagColors}
+        tabIcons={tabGitIcons}
         activeId={activeId}
         onSelect={selectTab}
         onClose={closeTab}
@@ -7540,7 +7825,8 @@ useEffect(() => {
       )}
 
       <StatusBar
-        path={activePane?.path ?? ""}
+        path={gitViewOf(activePane) ? addressPath : (activePane?.path ?? "")}
+        gitView={!!gitViewOf(activePane)}
         total={activePane?.entries.length ?? 0}
         selected={activePane?.selection ?? []}
         selectedSize={selectedSize}
@@ -7569,7 +7855,10 @@ useEffect(() => {
         }
         baseHint={compareBaseHint}
         onGitOpen={
-          gitBrief && activePanePath ? () => setGitLogReq({ dir: activePanePath }) : undefined
+          // v0.66 芯片点击 → Git 视图的「历史」页（仓库级日志；文件级日志仍走 GitLogDialog）
+          gitBrief && activePanePath
+            ? () => void openGitView(gitUrlOf(activePanePath, "history"))
+            : undefined
         }
         git={
           pluginGit && gitBrief
@@ -8058,18 +8347,6 @@ useEffect(() => {
               .catch(showError);
           }}
           onClose={() => setGitPickReq(null)}
-        />
-      )}
-      {gitCommitReq && (
-        <GitCommitDialog
-          dir={gitCommitReq}
-          onCommitted={(short) => {
-            flashClipboardTip(t("已提交 {short}", { short }), 2400);
-            refreshGitRelatedPanes(gitCommitReq);
-            setGitCommitReq(null);
-          }}
-          onOpenDiff={(title, text) => setTextDiffSource({ kind: "patchText", text, title })}
-          onClose={() => setGitCommitReq(null)}
         />
       )}
 

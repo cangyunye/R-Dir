@@ -43,6 +43,16 @@ export function serializeSessionTab(t: TabState): SessionTab {
           viewMode: p.viewMode,
           iconSize: p.iconSize,
         };
+      if (p.gitView)
+        return {
+          id: p.id,
+          path: p.path,
+          kind: "git" as const,
+          gitView: p.gitView.view,
+          zoom: p.zoom,
+          viewMode: p.viewMode,
+          iconSize: p.iconSize,
+        };
       return { id: p.id, path: p.path, kind: "local" as const, zoom: p.zoom, viewMode: p.viewMode, iconSize: p.iconSize };
     }),
   };

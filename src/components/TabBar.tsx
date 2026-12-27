@@ -83,6 +83,7 @@ export function TabBar({
   onOpenFavorites,
   trailing,
   tagColors,
+  tabIcons,
 }: {
   tabs: TabItem[];
   activeId: number;
@@ -108,6 +109,8 @@ export function TabBar({
   trailing?: React.ReactNode;
   /** v0.39 标签虚拟视图 tabId → 标签色：覆盖色相轮，让"标签：xx"页签吃标签本色 */
   tagColors?: Record<number, string>;
+  /** v0.66 tabId → 标题前图标（Git 视图页签的 GitBranch）；缺省无图标 */
+  tabIcons?: Record<number, React.ReactNode>;
 }) {
   /** 是否处于按住状态（true 才挂载全局 move/up 监听，避免之前只写 ref 不触发重渲染导致拖不动） */
   const [dragging, setDragging] = useState(false);
@@ -378,7 +381,10 @@ export function TabBar({
                   placeholder={t("标签名")}
                 />
               ) : (
-                <span className="truncate">{tab.title || t("新建标签")}</span>
+                <>
+                  {tabIcons?.[tab.id]}
+                  <span className="truncate">{tab.title || t("新建标签")}</span>
+                </>
               )}
               <span
                 role="button"

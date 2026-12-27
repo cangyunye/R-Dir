@@ -26,6 +26,9 @@ import { useT } from "@/lib/LanguageProvider";
 import { IconGrid } from "@/components/IconGrid";
 import { PropertiesBar } from "@/components/PropertiesBar";
 import { TagView } from "@/components/TagView";
+import { GitView } from "@/components/git/GitView";
+import type { GitViewHost } from "@/hooks/useGitRepo";
+import { sameRepoPath } from "@/lib/git-path";
 import { MenuGroup } from "@/components/MenuGroup";
 import {
   ContextMenu,
@@ -182,6 +185,14 @@ export interface PaneHandlers {
   onComparePick: (entry: FileEntry) => void;
   onCompareSelected: (paths: [string, string]) => void;
   onViewPatch: (path: string) => void;
+  /** v0.66 Git 视图（git:// 窗格）：宿主能力（刷新窗格 / 确认切换 / 网络任务 / 错误留底） */
+  gitViewHost: GitViewHost;
+  /** 退出 Git 视图回到文件列表（头部返回按钮） */
+  onGitViewExit: (paneId: number) => void;
+  /** 子视图切换回写窗格状态（随会话保存） */
+  onGitViewChange: (paneId: number, view: "changes" | "history") => void;
+  /** 新建分支对话框开合（App 据此暂停全局快捷键） */
+  onGitBranchDialog: (open: boolean) => void;
 }
 
 /** v0.25 窗格头：每窗格独立的路径面包屑（对齐升级原型 pane-head）。
@@ -536,6 +547,9 @@ const PaneView = memo(function PaneView({
   const t = useT();
   const h = handlers;
   const showingTag = pane.tagId ?? null;
+  // Git 视图只在「绑定目录仍是当前目录」时渲染：绕过 patchPane 的导航改了 path 即自动失效
+  const gitPane =
+    pane.gitView && sameRepoPath(pane.gitView.path, pane.path) ? pane.gitView : null;
   const swapActive = paneSwap?.source === pane.id;
   const swapOver =
     paneSwap !== null && paneSwap.target === pane.id && paneSwap.source !== pane.id;
@@ -557,12 +571,26 @@ const PaneView = memo(function PaneView({
           </div>
         </div>
       )}
-      {pane.loading && (
+      {pane.loading && !gitPane && (
         <div className="absolute inset-x-0 top-0 z-10 flex h-6 items-center justify-center gap-2 bg-background/80 text-xs text-muted-foreground backdrop-blur-sm">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("正在加载…")}
         </div>
       )}
-      {showingTag ? (
+      {gitPane ? (
+        // v0.66 Git 虚拟视图：窗格 path 仍是真实仓库目录，视图自己拉 git 状态；
+        // 窗格头 / 列表不渲染（头部由 GitView 自带：分支、同步、返回）
+        <GitView
+          root={pane.path}
+          initialView={gitPane.view}
+          focus={gitPane.focus}
+          focusKey={gitPane.focusAt}
+          refreshKey={pane.refreshKey}
+          host={h.gitViewHost}
+          onExit={() => h.onGitViewExit(pane.id)}
+          onViewChange={(view) => h.onGitViewChange(pane.id, view)}
+          onBranchDialogChange={h.onGitBranchDialog}
+        />
+      ) : showingTag ? (
         <TagView
           tagId={showingTag}
           fileTags={fileTags}

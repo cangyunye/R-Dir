@@ -11,8 +11,10 @@ export interface PathSegment {
 export function splitPathSegments(path: string): PathSegment[] {
   if (!path) return [];
 
-  // 标签虚拟视图：整体一段
-  if (path.startsWith("tags://")) return [{ label: path, target: path }];
+  // 标签 / Git 虚拟视图：整体一段
+  if (path.startsWith("tags://") || path.startsWith("git://")) {
+    return [{ label: path, target: path }];
+  }
 
   // sftp:// / http(s)://：authority 为首段，其余按 / 拆
   const remote = path.match(/^(sftp|https?):\/\/([^/]*)(\/.*)?$/);

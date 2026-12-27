@@ -63,6 +63,23 @@ export interface PaneState {
   refreshKey: number;
   /** 虚拟标签目录（tags://<tagId>）：存在时该窗格显示标签视图而非目录列表 */
   tagId?: string;
+  /** v0.66 Git 虚拟视图（git://<仓库路径>）：存在时该窗格显示 Git 视图而非目录列表。
+   *  与 tagId 不同——path 仍是真实仓库目录（刷新 / 终端 / 新建等文件系统命令照常可用），
+   *  git:// 只是地址栏与导航历史里的写法 */
+  gitView?: GitPaneView;
+}
+
+/** Git 视图窗格状态 */
+export interface GitPaneView {
+  /** 视图绑定的仓库目录（= 打开时的 pane.path）。渲染条件是它与 pane.path 仍指向同一
+   *  目录——任何绕过 patchPane 的导航改了 pane.path，视图自动失效，不会跟着路径漂到别的目录 */
+  path: string;
+  /** 当前子视图（随会话保存） */
+  view: "changes" | "history";
+  /** 打开后聚焦的更改文件（右键文件 → Git 提交…；绝对路径或仓库根相对，用完即清） */
+  focus?: string;
+  /** 聚焦请求的时间戳：视图已开着时再次右键同一文件，靠它区分「新请求」与「已处理」 */
+  focusAt?: number;
 }
 
 /** 分割方向：row = 左右并排，col = 上下堆叠 */
@@ -251,9 +268,11 @@ export interface TransferProgress {
 export interface SessionPane {
   id: number;
   path: string;
-  kind: "local" | "sftp" | "tag";
+  kind: "local" | "sftp" | "tag" | "git";
   serverId?: string;
   tagId?: string;
+  /** v0.66 Git 视图窗格：子视图（kind = "git"） */
+  gitView?: "changes" | "history";
   /** v0.8 窗口缩放（旧会话缺省 1） */
   zoom?: number;
   /** v0.27 视图模式（旧会话缺省 details） */

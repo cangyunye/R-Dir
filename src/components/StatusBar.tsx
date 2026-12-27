@@ -11,6 +11,7 @@ export function StatusBar({
   showHidden,
   error,
   notice,
+  gitView = false,
   onSharePanel,
   syncDiff,
   compareBase,
@@ -25,6 +26,8 @@ export function StatusBar({
   showHidden: boolean;
   error: string | null;
   notice: string | null;
+  /** v0.66 活动窗格是 Git 视图：左段路径配 GitBranch 图标、隐藏「n 项」条目计数 */
+  gitView?: boolean;
   /** v0.7：打开分享管理面板 */
   onSharePanel?: () => void;
   /** v0.18.2 同步比对摘要段（无链接时不传）：点击打开结果模态 */
@@ -47,7 +50,7 @@ export function StatusBar({
     ahead: number;
     behind: number;
   };
-  /** v0.54 芯片点击 → 打开 Git 日志面板（App 侧携带活动窗格目录） */
+  /** 芯片点击 → 打开 Git 视图的历史页（App 侧携带活动窗格目录） */
   onGitOpen?: () => void;
 }) {
   const t = useT();
@@ -66,7 +69,11 @@ export function StatusBar({
             </span>
           ) : (
             <>
-              <FolderOpen className="h-3 w-3 shrink-0" />
+              {gitView ? (
+                <GitBranch className="h-3 w-3 shrink-0 text-git-strong" />
+              ) : (
+                <FolderOpen className="h-3 w-3 shrink-0" />
+              )}
               <span className="truncate" title={path}>{path}</span>
             </>
           )}
@@ -104,7 +111,7 @@ export function StatusBar({
                   git.dirty > 0 ? t("未提交修改 {n} 处", { n: git.dirty }) : null,
                   git.ahead > 0 ? t("领先上游 {n} 个提交", { n: git.ahead }) : null,
                   git.behind > 0 ? t("落后上游 {n} 个提交", { n: git.behind }) : null,
-                  onGitOpen ? t("点击查看 Git 日志") : null,
+                  onGitOpen ? t("点击查看 Git 历史") : null,
                 ]
                   .filter(Boolean)
                   .join("\n")
@@ -115,6 +122,16 @@ export function StatusBar({
               {git.dirty > 0 && (
                 <span className="shrink-0 text-amber-600" aria-label={t("未提交修改 {n} 处", { n: git.dirty })}>
                   ●{git.dirty}
+                </span>
+              )}
+              {git.ahead > 0 && (
+                <span data-git-ahead={git.ahead} className="shrink-0 text-primary" aria-label={t("领先上游 {n} 个提交", { n: git.ahead })}>
+                  ↑{git.ahead}
+                </span>
+              )}
+              {git.behind > 0 && (
+                <span data-git-behind={git.behind} className="shrink-0 text-primary" aria-label={t("落后上游 {n} 个提交", { n: git.behind })}>
+                  ↓{git.behind}
                 </span>
               )}
             </button>
@@ -129,10 +146,12 @@ export function StatusBar({
               <Share2 className="h-3 w-3" /> {t("分享")}
             </button>
           )}
-          <span>
-            {t("{n} 项", { n: total })}
-            {showHidden ? t("（含隐藏）") : ""}
-          </span>
+          {!gitView && (
+            <span>
+              {t("{n} 项", { n: total })}
+              {showHidden ? t("（含隐藏）") : ""}
+            </span>
+          )}
           {selected.length > 0 && (
             <span className="flex items-center gap-1">
               <Layers className="h-3 w-3" />

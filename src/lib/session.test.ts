@@ -73,6 +73,17 @@ describe("serializeSessionTab", () => {
     expect(serializeSessionTab(t).panes[0]).toMatchObject({ kind: "tag", tagId: "red" });
   });
 
+  it("Git 视图窗格：kind=git + 子视图，路径仍是真实仓库目录（不带 git://）", () => {
+    const t = tab(5, [pane(14, "F:\\proj\\repo", { gitView: { path: "F:\\proj\\repo", view: "history" } })]);
+    const p = serializeSessionTab(t).panes[0];
+    expect(p).toMatchObject({ kind: "git", gitView: "history", path: "F:\\proj\\repo" });
+    // 聚焦文件是瞬时的，不随快照保存
+    expect(JSON.stringify(p)).not.toContain("focus");
+    // 默认子视图（更改）不额外携带字段
+    const c = tab(6, [pane(15, "/srv/repo", { gitView: { path: "/srv/repo", view: "changes" } })]);
+    expect(serializeSessionTab(c).panes[0]).toMatchObject({ kind: "git", path: "/srv/repo" });
+  });
+
   it("自定义标题随快照保存", () => {
     const t = tab(4, [pane(13, "/tmp")], 13, "工作区");
     expect(serializeSessionTab(t).customTitle).toBe("工作区");

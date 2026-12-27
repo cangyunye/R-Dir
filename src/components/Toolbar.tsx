@@ -188,7 +188,15 @@ export function Toolbar({
         // 远程补全（列父目录本地过滤），未连接不补全；命令补全仍仅限裸词。
         let dirs: string[] = [];
         let cmdItems: CommandSuggest[] = [];
-        if (value.startsWith("sftp://")) {
+        const gitM = value.match(/^git:\/\/(.*)$/i);
+        if (gitM) {
+          // v0.66 git:// 目录补全：路径段交给本地目录补全，结果回填前缀（斜杠归一）
+          const part = gitM[1].replace(/\?view=[a-z]+$/, "");
+          const prefix = value.slice(0, value.length - part.length);
+          dirs = (await completePath(part, cwd).catch(() => [] as string[])).map(
+            (p) => prefix + p.replace(/\\/g, "/"),
+          );
+        } else if (value.startsWith("sftp://")) {
           if (isSftpConnected?.(value)) {
             dirs = await completeRemotePath(value);
           }

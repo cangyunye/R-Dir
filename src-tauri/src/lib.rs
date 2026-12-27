@@ -4202,6 +4202,12 @@ pub fn run() {
         gitinfo::git_restore_head,
         gitinfo::git_stage,
         gitinfo::git_commit,
+        // v0.66 Git 视图（git://）：仓库概览 / fetch / 新建分支 / 增删行数 / 未跟踪 diff
+        gitinfo::git_repo_info,
+        gitinfo::git_fetch,
+        gitinfo::git_create_branch,
+        gitinfo::git_numstat,
+        gitinfo::git_untracked_diff,
         // 插件注册表更新检查（设置 → 插件「检查更新」）
         plugin_registry::plugins_check_updates,
         // HTTP autoindex 插件（v0.6）

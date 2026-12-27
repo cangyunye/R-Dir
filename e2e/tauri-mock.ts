@@ -1280,11 +1280,14 @@ export async function installTauriMock(page: Page): Promise<void> {
           " docs v1",
           "+modified but unstaged",
         ].join("\n"),
-      // 提交面板数据源：已暂存 1 + 未暂存 1 + 未跟踪 1
+      // 提交面板 / v0.66 Git 视图更改页数据源：已暂存 1 + 未暂存 1 + 未跟踪 1；
+      // addInitScript 设 __RDIR_MOCK_GIT_STATUS_EXTRA__（porcelain 条目数组）可追加条目
       git_status_full: () => [
         { index_status: "A", worktree_status: " ", path: "src/staged.txt", old_path: null },
         { index_status: " ", worktree_status: "M", path: "docs.md", old_path: null },
         { index_status: "?", worktree_status: "?", path: "untracked.txt", old_path: null },
+        ...((window as unknown as { __RDIR_MOCK_GIT_STATUS_EXTRA__?: unknown[] })
+          .__RDIR_MOCK_GIT_STATUS_EXTRA__ ?? []),
       ],
       // 目录级状态（详情列表角标）：HOME 直接子项 Notes.txt 未暂存修改 + Documents 子目录聚合（未跟踪）。
       // 非仓库 reject GIT_NOT_REPO（裸串，对齐 Tauri Err(String) 形态）——hook 据此归 null
@@ -1319,6 +1322,84 @@ export async function installTauriMock(page: Page): Promise<void> {
       git_commit: (a: Record<string, unknown>) => {
         gitOps.push({ cmd: "git_commit", args: a });
         return { short: "ddd4444" };
+      },
+      // v0.66 Git 视图（git:// 窗格）：仓库概览（分支 / 标签 / 上游 / 待推送）、
+      // 行数、未跟踪文件整文件 diff、fetch、新建分支。非仓库概览返回 null（视图转整页错误态）。
+      git_repo_info: () =>
+        (window as unknown as { __RDIR_MOCK_GIT_REPO__?: boolean }).__RDIR_MOCK_GIT_REPO__
+          ? {
+              repo_root: HOME,
+              branch: "main",
+              upstream: "origin/main",
+              upstream_short: "bbb2222",
+              ahead: 1,
+              behind: 0,
+              dirty: 3,
+              remote_name: "origin",
+              remote_url: "git@github.com:cangyunye/R-Dir.git",
+              last_fetch_ms: null,
+              branches: [
+                {
+                  name: "main",
+                  current: true,
+                  upstream: "origin/main",
+                  ahead: 1,
+                  behind: 0,
+                  gone: false,
+                  last_hash: "ccc3333",
+                  last_subject: "c3: 领先上游一个提交",
+                },
+                {
+                  name: "feature/x",
+                  current: false,
+                  upstream: null,
+                  ahead: 0,
+                  behind: 0,
+                  gone: false,
+                  last_hash: "bbb2222",
+                  last_subject: "c2: 重命名 app.txt→main.txt 并追加一行",
+                },
+              ],
+              tags: [{ name: "v1.0", short: "aaa1111" }],
+              pending: [
+                {
+                  hash: "ccc3333ccc3333ccc3333ccc3333ccc3333ccc33",
+                  short: "ccc3333",
+                  author: "Mock",
+                  date_iso: "2026-12-03T12:00:00+08:00",
+                  subject: "c3: 领先上游一个提交",
+                  is_head: true,
+                  parents: "bbb2222bbb2222bbb2222bbb2222bbb2222bbb22",
+                },
+              ],
+            }
+          : null,
+      // 行数：commit 模式（提交⇄父）给 bbb 的重命名 + 追加；工作区模式给未暂存 docs.md +1
+      git_numstat: (a: Record<string, unknown>) =>
+        a.commit
+          ? [
+              { path: "src/main.txt", additions: 1, deletions: 0 },
+              { path: "docs.md", additions: 0, deletions: 0 },
+            ]
+          : [{ path: "docs.md", additions: 1, deletions: 0 }],
+      // 未跟踪文件：--no-index /dev/null 整文件新增
+      git_untracked_diff: () =>
+        [
+          "diff --git a/untracked.txt b/untracked.txt",
+          "new file mode 100644",
+          "index 0000000..e69de29",
+          "--- /dev/null",
+          "+++ b/untracked.txt",
+          "@@ -0,0 +1 @@",
+          "+hello",
+        ].join("\n"),
+      git_fetch: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_fetch", args: a });
+        return "";
+      },
+      git_create_branch: (a: Record<string, unknown>) => {
+        gitOps.push({ cmd: "git_create_branch", args: a });
+        return null;
       },
       // v0.65 应用自更新：默认无更新 + 非绿色版（更新链路用单元测试覆盖）
       is_portable_mode: () => false,

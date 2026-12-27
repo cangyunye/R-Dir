@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GitLogDialog, type GitLogRequest } from "./GitLogDialog";
-import { GitCommitDialog } from "./GitCommitDialog";
 import { CommitPickerDialog } from "./CommitPickerDialog";
 
 // api 夹具与 e2e/tauri-mock.ts 的 git 仓库预设同源：3 提交（新→旧）+ 三组状态 + 小 diff
@@ -32,67 +31,8 @@ vi.mock("@/lib/api", () => ({
   gitCommit: vi.fn().mockResolvedValue({ short: "ddd4444" }),
 }));
 
-import { gitStage, gitCommit } from "@/lib/api";
-
-describe("GitCommitDialog（提交面板）", () => {
-  it("渲染三组变更；无提交信息时提交禁用", async () => {
-    const onCommitted = vi.fn();
-    render(
-      <GitCommitDialog dir="/repo" onCommitted={onCommitted} onOpenDiff={vi.fn()} onClose={vi.fn()} />,
-    );
-    await waitFor(() => expect(screen.getByText("已暂存")).toBeTruthy());
-    expect(screen.getByText("未暂存")).toBeTruthy();
-    expect(screen.getByText("未跟踪")).toBeTruthy();
-    // 已暂存 1 个文件（src/staged.txt）
-    expect(screen.getByText("已暂存 1 个文件")).toBeTruthy();
-    const commitBtn = screen.getByText(/提交 \(/) as HTMLButtonElement;
-    expect(commitBtn.disabled).toBe(true);
-    // 提交信息后按钮启用（已暂存 1 > 0）
-    fireEvent.change(screen.getByPlaceholderText(/概述本次变更/), { target: { value: "msg" } });
-    expect(commitBtn.disabled).toBe(false);
-    expect(onCommitted).not.toHaveBeenCalled();
-  });
-
-  it("勾选未暂存条目 = git_stage(dir, [path], false)；点提交走 git_commit", async () => {
-    const onCommitted = vi.fn();
-    render(
-      <GitCommitDialog dir="/repo" onCommitted={onCommitted} onOpenDiff={vi.fn()} onClose={vi.fn()} />,
-    );
-    await waitFor(() => expect(screen.getByText("docs.md")).toBeTruthy());
-    fireEvent.click(screen.getByLabelText("docs.md"));
-    await waitFor(() => expect(gitStage).toHaveBeenCalledWith("/repo", ["docs.md"], false));
-    fireEvent.change(screen.getByPlaceholderText(/概述本次变更/), { target: { value: "信息" } });
-    fireEvent.click(screen.getByText(/提交 \(/));
-    await waitFor(() => expect(gitCommit).toHaveBeenCalledWith("/repo", "信息"));
-    await waitFor(() => expect(onCommitted).toHaveBeenCalledWith("ddd4444"));
-  });
-
-  it("未跟踪条目无 diff 预览（按钮禁用）", async () => {
-    render(
-      <GitCommitDialog dir="/repo" onCommitted={vi.fn()} onOpenDiff={vi.fn()} onClose={vi.fn()} />,
-    );
-    await waitFor(() => expect(screen.getByText("untracked.txt")).toBeTruthy());
-    const btn = screen.getByText("untracked.txt").closest("button") as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-  });
-  it("最大化按钮与 Alt+Enter 切换窗口尺寸", async () => {
-    render(
-      <GitCommitDialog dir="/repo" onCommitted={vi.fn()} onOpenDiff={vi.fn()} onClose={vi.fn()} />,
-    );
-    await waitFor(() => expect(screen.getByText("已暂存")).toBeTruthy());
-    const box = () =>
-      (screen.getByTestId("git-commit-maximize").closest("[data-git-commit]") as HTMLElement)
-        .firstElementChild as HTMLElement;
-    const before = box().style.width;
-    fireEvent.click(screen.getByTestId("git-commit-maximize"));
-    const mid = box().style.width;
-    expect(mid).not.toBe(before);
-    expect(mid).toContain("100vw");
-    // Alt+Enter 再切回（F11 / mod+shift+F 同路；textarea 的 Ctrl+Enter 仍归提交）
-    fireEvent.keyDown(window, { key: "Enter", altKey: true });
-    expect(box().style.width).toBe(before);
-  });
-});
+// 提交面板 GitCommitDialog 已由 v0.66 Git 视图（git:// 窗格）的更改页取代，
+// 对应用例见 ./git/GitView.test.tsx；本文件只留日志面板与提交选择器。
 
 describe("GitLogDialog（日志面板）", () => {
   const req: GitLogRequest = { dir: "/repo" };

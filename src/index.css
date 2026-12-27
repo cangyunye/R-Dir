@@ -118,6 +118,12 @@
   --color-selected: var(--selected);
   --color-folder: var(--folder);
   --color-ok: var(--ok);
+  /* v0.66 Git 视图识别色（变量定义见 components/git/git.css；只点缀不铺底） */
+  --color-git: var(--git);
+  --color-git-strong: var(--git-strong);
+  --color-git-ink: var(--git-ink);
+  --color-git-soft: var(--git-soft);
+  --color-git-line: var(--git-line);
   --shadow-elevate: var(--shadow);
 }
 
