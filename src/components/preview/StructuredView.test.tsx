@@ -5,6 +5,7 @@ import { TomlView, YamlView } from "./StructuredView";
 import { readTextFile } from "@/lib/api";
 import { pushModalLayer, resetModalLayers } from "@/lib/modal-stack";
 import type { FileEntry } from "@/lib/types";
+import { settleEffects } from "@/test/settle";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -92,6 +93,7 @@ describe("YAML 树形预览（v0.61）", () => {
     mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
     render(<YamlView entry={entry("yaml")} />);
     await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
+    await settleEffects();
     const appRow = screen.getByText("app").closest('[role="treeitem"]') as HTMLElement;
     fireEvent.click(appRow.querySelector('button[aria-label*="折叠 app"]') as HTMLElement);
     await waitFor(() => expect(screen.queryByText("server")).toBeNull());
@@ -103,6 +105,7 @@ describe("YAML 树形预览（v0.61）", () => {
     mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
     render(<YamlView entry={entry("yaml")} />);
     await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await settleEffects();
 
     fireEvent.change(screen.getByLabelText("搜索键或值"), { target: { value: "deploy" } });
     await waitFor(() => expect(screen.getByText("deploy")).toBeTruthy());
@@ -117,6 +120,7 @@ describe("YAML 树形预览（v0.61）", () => {
     mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
     render(<YamlView entry={entry("yaml")} onToast={onToast} />);
     await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
+    await settleEffects();
 
     fireEvent.click(screen.getByRole("button", { name: "原文" }));
     await waitFor(() => expect(document.querySelector('[data-source-lang="yaml"]')).toBeTruthy());
@@ -161,6 +165,7 @@ describe("TOML 树形预览（v0.61）", () => {
     mockRead.mockResolvedValueOnce(content(TOML_SAMPLE));
     render(<TomlView entry={entry("toml")} />);
     await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+    await settleEffects();
     const input = screen.getByLabelText("搜索键或值");
     fireEvent.change(input, { target: { value: "host" } });
     await waitFor(() => expect(screen.getByText(/命中 1\/1/)).toBeTruthy());
@@ -194,6 +199,7 @@ describe("结构化预览全屏（v0.63）", () => {
       <YamlView entry={entry("yaml")} onToggleFullscreen={onToggle} />,
     );
     await waitFor(() => expect(screen.getByTestId("preview-yaml")).toBeTruthy());
+    await settleEffects();
     const toggle = screen.getByRole("button", { name: /全屏/ });
     expect(toggle.textContent).toContain("全屏");
     fireEvent.click(toggle);
@@ -222,6 +228,7 @@ describe("结构化预览全屏快捷键（v0.63）", () => {
     const onToggle = vi.fn();
     render(<YamlView entry={entry("yaml")} onToggleFullscreen={onToggle} />);
     await waitFor(() => expect(screen.getByTestId("preview-yaml").textContent).toContain("server"));
+    await settleEffects();
 
     // 焦点在 body（浏览列表/网格）→ 仍可切换
     fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });

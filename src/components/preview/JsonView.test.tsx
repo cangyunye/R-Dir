@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import { JsonView } from "./JsonView";
 import { readTextFile } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
+import { settleEffects } from "@/test/settle";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -46,6 +47,12 @@ function rowTexts(): string[] {
   return Array.from(document.querySelectorAll('[role="treeitem"]')).map((element) => element.textContent ?? '');
 }
 
+/** 等树渲染出来，并等挂载期 passive effect（面板的重置效应）执行完——之后才可靠地操作 */
+async function awaitTree() {
+  await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+  await settleEffects();
+}
+
 function content(text: string) {
   return {
     path: "/mock/home/settings.json",
@@ -66,7 +73,7 @@ beforeEach(() => {
 describe("JsonView 树形预览（v0.58）", () => {
   it("加载后按默认展开策略渲染树：root + 一级容器，users 行可见但用户对象折叠", async () => {
     render(<JsonView entry={entry()} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     expect(screen.getByText("name")).toBeTruthy();
     expect(screen.getByText("server")).toBeTruthy();
     expect(rowTexts().some((text) => text.includes("[0]"))).toBe(true);
@@ -87,16 +94,17 @@ describe("JsonView 树形预览（v0.58）", () => {
   it("折叠/展开 server：users 随父节点隐藏与恢复", async () => {
     render(<JsonView entry={entry()} />);
     await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
+    await settleEffects();
     const serverRow = screen.getByText("server").closest('[role="treeitem"]') as HTMLElement;
     fireEvent.click(within(serverRow).getByRole("button", { name: /折叠 server/ }));
     await waitFor(() => expect(screen.queryByText("users")).toBeNull());
     fireEvent.click(within(serverRow).getByRole("button", { name: /展开 server/ }));
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
   });
 
   it("搜索值为多命中：过滤只保留命中 + 祖先链，命中计数与 Enter 跳转", async () => {
     render(<JsonView entry={entry()} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     const input = screen.getByLabelText("搜索键或值");
     fireEvent.change(input, { target: { value: "r-dir" } });
 
@@ -110,7 +118,7 @@ describe("JsonView 树形预览（v0.58）", () => {
 
   it("搜索 deploy：祖先链完整显示，非命中的兄弟分支隐藏", async () => {
     render(<JsonView entry={entry()} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     fireEvent.change(screen.getByLabelText("搜索键或值"), { target: { value: "deploy" } });
 
     await waitFor(() => expect(screen.getByText("deploy")).toBeTruthy());
@@ -123,7 +131,7 @@ describe("JsonView 树形预览（v0.58）", () => {
 
   it("切到全树高亮：保留兄弟分支，命中仍高亮", async () => {
     render(<JsonView entry={entry()} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     fireEvent.change(screen.getByLabelText("搜索键或值"), { target: { value: "deploy" } });
     await waitFor(() => expect(rowTexts().some((text) => text.includes("[0]"))).toBe(false));
 
@@ -135,7 +143,7 @@ describe("JsonView 树形预览（v0.58）", () => {
 
   it("原文态展示格式化 JSON，并带语法高亮 span", async () => {
     render(<JsonView entry={entry()} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     fireEvent.click(screen.getByRole("button", { name: "原文" }));
 
     await waitFor(() => expect(document.querySelector("[data-json-source]")).toBeTruthy());
@@ -156,7 +164,7 @@ describe("JsonView 树形预览（v0.58）", () => {
   it("复制路径 / 复制值走剪贴板并反馈", async () => {
     const onToast = vi.fn();
     render(<JsonView entry={entry()} onToast={onToast} />);
-    await waitFor(() => expect(screen.getByText("users")).toBeTruthy());
+    await awaitTree();
     fireEvent.click(screen.getByRole("button", { name: "复制路径" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("$"));
     expect(onToast).toHaveBeenCalledWith("路径已复制");
