@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PreviewBody } from "./PreviewBody";
-import { probeLocalFile, readTextFile, xmlOutline } from "@/lib/api";
+import { probeLocalFile, readTextFile, xmlOutline, zipList } from "@/lib/api";
 import type { FileEntry } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -30,6 +30,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 const mockProbe = vi.mocked(probeLocalFile);
 const mockXml = vi.mocked(xmlOutline);
 const mockRead = vi.mocked(readTextFile);
+const mockZipList = vi.mocked(zipList);
 
 function entry(path: string, over: Partial<FileEntry> = {}): FileEntry {
   const name = path.replace(/\/+$/, "").split("/").pop() ?? path;
@@ -266,6 +267,39 @@ describe("PreviewBody 压缩包查看（v0.54 archive 分支）", () => {
     );
     await waitFor(() => expect(document.querySelector('[data-archive-inline=""]')).toBeTruthy());
     expect(screen.queryByTestId("preview-info")).toBeNull();
+  });
+
+  it("切换压缩包 → 重新挂载并按新路径列目录（不残留旧包内容）", async () => {
+    const listing = (name: string) => ({
+      kind: "tar",
+      entries: [
+        { name, isDir: false, size: 12, files: 0, modified: null, index: 0, encrypted: false },
+      ],
+      totalFiles: 1,
+      totalBytes: 12,
+      encrypted: false,
+    });
+    mockZipList.mockReset();
+    mockZipList.mockResolvedValueOnce(listing("old.txt")).mockResolvedValueOnce(listing("new.txt"));
+    const { rerender } = render(
+      <PreviewBody entry={entry("/mock/home/a.tar", { extension: "tar" })} archiveUi={archiveUi} />,
+    );
+    await waitFor(() => expect(screen.getByText("old.txt")).toBeTruthy());
+    rerender(
+      <PreviewBody entry={entry("/mock/home/b.tar", { extension: "tar" })} archiveUi={archiveUi} />,
+    );
+    await waitFor(() => expect(screen.getByText("new.txt")).toBeTruthy());
+    expect(screen.queryByText("old.txt")).toBeNull();
+    expect(mockZipList).toHaveBeenCalledTimes(2);
+    expect(mockZipList.mock.calls[0].slice(0, 2)).toEqual(["/mock/home/a.tar", ""]);
+    expect(mockZipList.mock.calls[1].slice(0, 2)).toEqual(["/mock/home/b.tar", ""]);
+    mockZipList.mockReset().mockResolvedValue({
+      kind: "zip",
+      entries: [],
+      totalFiles: 0,
+      totalBytes: 0,
+      encrypted: false,
+    });
   });
 
   it("rar（不可浏览）+ 插件开启 → 仍走信息卡", () => {

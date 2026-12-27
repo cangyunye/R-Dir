@@ -165,7 +165,12 @@ export function PreviewBody({
       // 带「打开浏览窗口」；rar / 7z 维持信息卡（archiveUi 由 App 按 browsable 装配）
       if (archiveUi && !entry.is_dir && browsableArchiveOf(entry.name)) {
         return (
-          <ArchiveInline entry={entry} ui={archiveUi} big={entry.size > ARCHIVE_INLINE_MAX_BYTES} />
+          <ArchiveInline
+            key={entry.path}
+            entry={entry}
+            ui={archiveUi}
+            big={entry.size > ARCHIVE_INLINE_MAX_BYTES}
+          />
         );
       }
       return <InfoCard entry={entry} onOpenExternal={onOpenExternal} />;
