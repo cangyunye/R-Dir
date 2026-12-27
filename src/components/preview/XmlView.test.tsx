@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 
 describe("XmlView 树形预览（v0.57）", () => {
-  it("加载后渲染元素/属性；默认展开 root + 一级（application 子项可见）", async () => {
+  it("加载后渲染元素/属性；默认全展开（二级 activity 的属性行也直接可见）", async () => {
     render(<XmlView entry={entry()} />);
     await waitFor(() => expect(screen.getByTestId("preview-xml")).toBeTruthy());
     // outline 到达后还有一次 defaultExpanded effect；先等 application 出现再断言属性行。
@@ -89,6 +89,10 @@ describe("XmlView 树形预览（v0.57）", () => {
     expect(screen.getByText("package")).toBeTruthy();
     expect(screen.getByText(/com\.example\.mewmew/)).toBeTruthy();
     expect(screen.getByText("activity")).toBeTruthy();
+    // 旧的 root + 一级策略下 activity 收着，属性行要点开才出；现在默认就亮出来
+    const activityRow = screen.getByText("activity").closest('[role="treeitem"]') as HTMLElement;
+    expect(within(activityRow).getByRole("button", { name: /折叠 activity/ })).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(".MainActivity")).toBeTruthy());
     // 折叠 application 后 activity 消失，再展开恢复
     const appRow = screen.getByText("application").closest('[role="treeitem"]') as HTMLElement;
     const toggle = within(appRow).getByRole("button", { name: /折叠 application/ });

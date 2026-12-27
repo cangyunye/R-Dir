@@ -71,13 +71,15 @@ beforeEach(() => {
 });
 
 describe("JsonView 树形预览（v0.58）", () => {
-  it("加载后按默认展开策略渲染树：root + 一级容器，users 行可见但用户对象折叠", async () => {
+  it("加载后默认全展开：用户对象不再折叠，深层的键值直接可见", async () => {
     render(<JsonView entry={entry()} />);
     await awaitTree();
-    expect(screen.getByText("name")).toBeTruthy();
+    // name：顶层一个 + 三个用户对象各一个（旧的分层策略下用户对象收着，只有顶层那行）
+    expect(screen.getAllByText("name").length).toBeGreaterThanOrEqual(4);
     expect(screen.getByText("server")).toBeTruthy();
     expect(rowTexts().some((text) => text.includes("[0]"))).toBe(true);
-    expect(rowTexts().some((text) => text.includes("guest"))).toBe(false);
+    expect(rowTexts().some((text) => text.includes("[2]"))).toBe(true);
+    expect(rowTexts().some((text) => text.includes("guest"))).toBe(true);
     expect(screen.getByText(/共 .* 项/)).toBeTruthy();
   });
 

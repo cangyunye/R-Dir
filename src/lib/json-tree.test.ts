@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  EXPAND_ALL_LIMIT,
+  allExpandableIds,
   buildJsonTree,
   defaultExpandedJson,
   flattenJson,
@@ -94,7 +96,7 @@ describe("buildJsonTree / 展开与路径", () => {
     expect(jsonPathKey("$", "中文")).toBe('$["中文"]');
   });
 
-  it("默认展开深度 ≤ 2 且子项 ≤ 40（原型口径）", () => {
+  it("默认展开：可展开节点在上限内就全展开（等同于点「展开全部」）", () => {
     const expanded = defaultExpandedJson(tree.root);
     const expandedPaths = [...expanded].map((id) => {
       const node = tree.root.id === id ? tree.root : tree.root.children.find((child) => child.id === id);
@@ -104,6 +106,34 @@ describe("buildJsonTree / 展开与路径", () => {
     expect(expandedPaths).toContain("$.list");
     expect(expandedPaths).toContain("$.nested");
     expect(expanded.size).toBe(3);
+    expect([...expanded].sort((a, b) => a - b)).toEqual(allExpandableIds(tree.root));
+  });
+
+  it("全展开不看深度与宽度：深层嵌套与 40 个以上子项的容器也默认打开", () => {
+    const deep = buildJsonTree({
+      a: { b: { c: { d: { e: 1 } } } },
+      wide: Array.from({ length: 60 }, (_, index) => ({ id: index })),
+    });
+    const expanded = defaultExpandedJson(deep.root);
+    expect(expanded.size).toBe(allExpandableIds(deep.root).length);
+    // $.a.b.c.d：深度 4；$.wide：60 个子项——旧的分层策略下两者都收着
+    expect(expanded.has(deep.root.children[0].children[0].children[0].children[0].id)).toBe(true);
+    expect(expanded.has(deep.root.children[1].id)).toBe(true);
+  });
+
+  it("可展开节点超过「展开全部」上限：退回深度 ≤ 2 且子项 ≤ 40（原型口径）", () => {
+    const big = buildJsonTree({
+      deep: { mid: { leaf: { x: 1 } } },
+      items: Array.from({ length: EXPAND_ALL_LIMIT }, () => ({ ok: true })),
+    });
+    expect(allExpandableIds(big.root).length).toBeGreaterThan(EXPAND_ALL_LIMIT);
+
+    const expanded = defaultExpandedJson(big.root);
+    const [deep, items] = big.root.children;
+    // $.deep.mid：深度 2 → 展开；$.deep.mid.leaf：深度 3 → 收起；$.items：2,000 个子项 → 收起
+    expect(expanded.has(deep.children[0].id)).toBe(true);
+    expect(expanded.has(deep.children[0].children[0].id)).toBe(false);
+    expect(expanded.has(items.id)).toBe(false);
   });
 
   it("节点上限：只索引到上限并置 truncated，childCount 仍是完整值", () => {

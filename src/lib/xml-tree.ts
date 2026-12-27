@@ -165,8 +165,13 @@ export function flattenRows(root: XmlNode, state: TreeViewState, hits: Match[] =
   return rows;
 }
 
-/** 默认展开 root + 一级。 */
+/**
+ * 默认展开：可展开节点（有子元素或属性）在「展开全部」上限内就全展开，
+ * 带属性的叶子元素直接亮出属性行；超出的大文件退回 root + 一级。
+ */
 export function defaultExpanded(root: XmlNode, depth = 1): Set<number> {
+  const all = allExpandableIds(root);
+  if (all.length <= EXPAND_ALL_LIMIT) return new Set(all);
   const ids = new Set<number>();
   const walk = (node: XmlNode) => {
     if (node.depth <= depth) ids.add(node.id);

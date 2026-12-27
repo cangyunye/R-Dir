@@ -59,7 +59,7 @@ export const INDENT = 16;
 export const BASE_PAD = 10;
 export const CHEVRON = 16;
 export const CHEVRON_GAP = 4;
-/** 原型口径：深度 ≤ 2 且子项 ≤ 40 的容器默认展开 */
+/** 全展开超出上限时退回的分层策略（原型口径）：深度 ≤ 2 且子项 ≤ 40 的容器默认展开 */
 export const AUTO_EXPAND_DEPTH = 2;
 export const AUTO_EXPAND_MAX = 40;
 /** 前端索引节点上限：超过后只展示前一部分并提示「已截断」 */
@@ -206,12 +206,18 @@ export function jsonCopySubtree(node: JsonNode): string {
   return JSON.stringify(node.value, null, 2) ?? 'null';
 }
 
-/** 默认展开：深度 ≤ 2 且子项 ≤ 40（原型口径） */
+/**
+ * 默认展开：可展开节点总数在「展开全部」上限内就全展开（配置文件一眼看全，
+ * 与点「展开全部」同一结果）；超出的大文件全展开是一面墙，退回
+ * 「深度 ≤ 2 且子项 ≤ 40」保住结构概览。
+ */
 export function defaultExpandedJson(
   root: JsonNode,
   depth = AUTO_EXPAND_DEPTH,
   maxChildren = AUTO_EXPAND_MAX,
 ): Set<number> {
+  const all = allExpandableIds(root);
+  if (all.length <= EXPAND_ALL_LIMIT) return new Set(all);
   const ids = new Set<number>();
   const walk = (node: JsonNode) => {
     if (node.childCount > 0 && node.depth <= depth && node.childCount <= maxChildren) ids.add(node.id);

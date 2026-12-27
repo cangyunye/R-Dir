@@ -422,6 +422,8 @@ test.describe("预览栏（右侧拉门）", () => {
     await expect(panel).toBeVisible();
     await expect(panel).toContainText("server");
     await expect(panel).toContainText("users");
+    // 默认全展开：users 数组里的用户对象直接摊开，不用逐层点开
+    await expect(panel).toContainText("guest");
 
     // 过滤模式：只保留 deploy 命中值与祖先链，guest 分支隐藏
     const search = panel.getByLabel("搜索键或值");
@@ -432,9 +434,10 @@ test.describe("预览栏（右侧拉门）", () => {
     await expect(panel).not.toContainText("guest");
     await expect(panel.locator("mark").first()).toBeVisible();
 
-    // 全树高亮：兄弟分支回来，命中仍在（对象内部默认折叠，用 [0] 行证明分支恢复）
+    // 全树高亮：过滤时藏掉的 [0] 分支回来，命中仍在
     await panel.getByRole("button", { name: "全树高亮" }).click();
     await expect(panel).toContainText("[0]");
+    await expect(panel).toContainText("guest");
     await expect(panel).toContainText("deploy");
 
     // 树内方向键不穿透到文件列表：焦点在树上时 ArrowDown 只移动节点选中
@@ -466,13 +469,13 @@ test.describe("YAML / TOML 树形预览（v0.61）", () => {
     await openPreview(page);
     await gotoConfig(page);
 
-    // YAML：默认展开前两层，users 数组内元素折叠
+    // YAML：默认全展开，users 数组里的元素直接可见
     await page.locator(`[data-path="${CONFIG}/app.yaml"]`).click();
     const yamlPanel = page.getByTestId("preview-yaml");
     await expect(yamlPanel).toBeVisible();
     await expect(yamlPanel).toContainText("server");
     await expect(yamlPanel).toContainText("users");
-    await expect(yamlPanel).not.toContainText("deploy");
+    await expect(yamlPanel).toContainText("deploy");
 
     // 搜索过滤：deploy 命中 + 祖先链，guest 分支隐藏
     await yamlPanel.getByLabel("搜索键或值").fill("deploy");
@@ -1080,8 +1083,11 @@ test.describe("XML 树形预览（v0.57）", () => {
     await expect(xml).toBeVisible();
     await expect(xml).toContainText("manifest");
     await expect(xml).toContainText("android:name");
-    // activity 在第二层，默认折叠；点 chevron 展开后属性行出现
+    // 默认全展开：第二层 activity 的属性行直接可见（不用再点 chevron）；收起后消失，再点开恢复
     const activityRow = page.getByRole("treeitem").filter({ hasText: "<activity>" });
+    await expect(xml).toContainText(".MainActivity");
+    await activityRow.getByRole("button", { name: /折叠 activity/ }).click();
+    await expect(xml).not.toContainText(".MainActivity");
     await activityRow.getByRole("button", { name: /展开 activity/ }).click();
     await expect(xml).toContainText(".MainActivity");
     await page.getByRole("button", { name: "源码" }).click();

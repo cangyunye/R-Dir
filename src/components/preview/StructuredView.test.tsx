@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 
 describe("YAML 树形预览（v0.61）", () => {
-  it("解析 YAML 后渲染默认展开树，深层数组项折叠", async () => {
+  it("解析 YAML 后默认全展开：users 数组里的元素不再折叠", async () => {
     mockRead.mockResolvedValueOnce(content(YAML_SAMPLE));
     render(<YamlView entry={entry("yaml")} />);
     await waitFor(() => expect(screen.getByText("app")).toBeTruthy());
@@ -85,8 +85,9 @@ describe("YAML 树形预览（v0.61）", () => {
     expect(screen.getByText("server")).toBeTruthy();
     expect(screen.getByText("users")).toBeTruthy();
     expect(screen.getByText(/共 .* 项/)).toBeTruthy();
-    expect(rowTexts().some((text) => text.includes("[0]"))).toBe(false);
-    expect(rowTexts().some((text) => text.includes("guest"))).toBe(false);
+    expect(rowTexts().some((text) => text.includes("[0]"))).toBe(true);
+    expect(rowTexts().some((text) => text.includes("[1]"))).toBe(true);
+    expect(rowTexts().some((text) => text.includes("guest"))).toBe(true);
   });
 
   it("折叠 / 展开父节点", async () => {
@@ -150,7 +151,7 @@ describe("YAML 树形预览（v0.61）", () => {
 });
 
 describe("TOML 树形预览（v0.61）", () => {
-  it("解析 TOML 后渲染表与数组表，默认展开前两层", async () => {
+  it("解析 TOML 后渲染表与数组表，默认全展开", async () => {
     mockRead.mockResolvedValueOnce(content(TOML_SAMPLE));
     render(<TomlView entry={entry("toml")} />);
     await waitFor(() => expect(screen.getByText("server")).toBeTruthy());
