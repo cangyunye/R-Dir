@@ -132,16 +132,30 @@ export function Toolbar({
 
   useEffect(() => setDraft(path), [path]);
 
-  // 外部聚焦信号 → 切到编辑模式并聚焦地址栏输入框
+  // 外部聚焦信号（Ctrl/⌘+L）→ 切到编辑模式，**提交后**再聚焦：输入框挂在 hidden 的 form 里，
+  // 提交前 focus() 是空操作。全局快捷键来自原生 keydown 监听，App 整树重渲染较长时提交会
+  // 晚于下一帧——原先的 rAF 聚焦会落在提交之前（地址栏展开了但打不了字）。
+  const pendingFocusRef = useRef(false);
   useEffect(() => {
     if (focusTick > 0) {
+      pendingFocusRef.current = true;
       setEditing(true);
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      });
     }
   }, [focusTick]);
+  useEffect(() => {
+    if (!editing || !pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [editing, focusTick]);
+
+  // 退出编辑（Esc / 回车导航）时立即把焦点从输入框上挪走。浏览器对「刚变 display:none 的
+  // 聚焦元素」的焦点修正要等到下一帧，这期间到达的按键事件仍以它为 target——全局快捷键
+  // 分发会把紧跟着的 Ctrl+L 当成「正在输入」而忽略，地址栏就再也叫不出来。
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!editing && el && document.activeElement === el) el.blur();
+  }, [editing]);
 
   // 面包屑模式：路径变化（含首次进入）自动滚动到末段
   useEffect(() => {
@@ -404,9 +418,11 @@ export function Toolbar({
                 }}
                 onBlur={() => {
                   // 延迟关闭，允许点击下拉项；若 150ms 内已重新聚焦（Esc 后立刻点铅笔/Ctrl+L），
-                  // 说明用户又进入了编辑，放弃本次收起；右键菜单刚打开时也挂起（焦点被菜单移走）
+                  // 说明用户又进入了编辑，放弃本次收起；右键菜单刚打开时也挂起（焦点被菜单移走）。
+                  // 已排队的重新聚焦（Ctrl+L 的提交还没落地）同样算「又进入了编辑」。
                   window.setTimeout(() => {
                     if (document.activeElement === inputRef.current) return;
+                    if (pendingFocusRef.current) return;
                     if (menuOpeningRef.current) return;
                     setDraft(path);
                     closeCompletion();
