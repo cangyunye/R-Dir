@@ -2702,8 +2702,24 @@ mod tests {
         // 未提交改动留在工作区（切换不丢）
         assert_eq!(info.dirty, 2);
 
-        // 标签：附注标签取剥壳后的提交短 hash
-        let (code, _o, err) = git_run(&base, &["tag", "-a", "v1", "-m", "release"]);
+        // 标签：附注标签取剥壳后的提交短 hash。附注标签和提交一样要有提交者身份——
+        // CI 的 runner 没有全局 git 身份，不带会报「Committer identity unknown」。
+        let (code, _o, err) = git_run(
+            &base,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "tag.gpgsign=false",
+                "tag",
+                "-a",
+                "v1",
+                "-m",
+                "release",
+            ],
+        );
         assert_eq!(code, 0, "git tag 失败: {err}");
         let info = repo_info_core(true, base_s).unwrap().unwrap();
         let tag = info.tags.iter().find(|t| t.name == "v1").expect("标签 v1");
