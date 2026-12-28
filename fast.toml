@@ -1,0 +1,42 @@
+# fast-anything v4 configuration for R-Dir.
+# Workloads live in tools/perf/hot.ts and cover the frontend CPU hot paths; run them via:
+#   fast-anything scan --workload batch-rename
+#   fast-anything optimize --workload json-preview
+
+[[workload]]
+name = "fuzzy"
+run = ["bun", "run", "tools/perf/hot.ts", "fuzzy"]
+
+[[workload]]
+name = "sort"
+run = ["bun", "run", "tools/perf/hot.ts", "sort"]
+
+[[workload]]
+name = "json-preview"
+run = ["bun", "run", "tools/perf/hot.ts", "json-preview"]
+
+[[workload]]
+name = "diff"
+run = ["bun", "run", "tools/perf/hot.ts", "diff"]
+
+[[workload]]
+name = "search-sort"
+run = ["bun", "run", "tools/perf/hot.ts", "search-sort"]
+
+[[workload]]
+name = "batch-rename"
+run = ["bun", "run", "tools/perf/hot.ts", "batch-rename"]
+
+[[workload]]
+name = "git-view"
+run = ["bun", "run", "tools/perf/hot.ts", "git-view"]
+
+[[workload]]
+name = "all"
+run = ["bun", "run", "tools/perf/hot.ts", "all"]
+
+[checks]
+# The isolated snapshot has no git tags, so version.test.ts ("latest git tag matches version")
+# cannot pass inside fast-anything copies. Every other test runs.
+test = ["pnpm", "exec", "vitest", "run", "--exclude", "src/lib/version.test.ts"]
+typecheck = ["pnpm", "exec", "tsc", "--noEmit"]
