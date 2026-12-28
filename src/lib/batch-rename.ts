@@ -201,23 +201,17 @@ export function globToRegExp(glob: string, caseSensitive: boolean): RegExp {
 /** 按特征圈定目录内条目（当前层，含目录本身；pattern 空 = 全部） */
 export function matchEntries(entries: FileEntry[], opts: MatchOptions): FileEntry[] {
   const p = opts.pattern.trim();
-  return entries.filter((e) => {
-    if (!opts.includeHidden && e.name.startsWith(".")) return false;
-    if (!p) return true;
-    if (opts.mode === "substr") {
-      return e.name.toLowerCase().includes(p.toLowerCase());
-    }
-    if (opts.mode === "glob") {
-      try {
-        return globToRegExp(p, false).test(e.name);
-      } catch {
-        return e.name.includes(p);
-      }
-    }
-    try {
-      return new RegExp(p, "i").test(e.name);
-    } catch {
-      return e.name.includes(p);
-    }
-  });
+  const visible = opts.includeHidden ? entries : entries.filter((e) => !e.name.startsWith("."));
+  if (!p) return visible;
+  if (opts.mode === "substr") {
+    const needle = p.toLowerCase();
+    return visible.filter((e) => e.name.toLowerCase().includes(needle));
+  }
+  let re: RegExp | null = null;
+  try {
+    re = opts.mode === "glob" ? globToRegExp(p, false) : new RegExp(p, "i");
+  } catch {
+    re = null;
+  }
+  return re ? visible.filter((e) => re.test(e.name)) : visible.filter((e) => e.name.includes(p));
 }
