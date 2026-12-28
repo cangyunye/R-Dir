@@ -6,6 +6,17 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.68.0 (2026-12-28)
+
+> 浏览模式真正铺满应用窗口；并入批量改名 / JSON 预览热路径优化与 fast-anything 基准接入。
+
+- **修复：图文浏览模式铺满窗口**——`BrowseMode` 根容器由 `absolute inset-0` 改为 `fixed inset-0`（z-40，仍低于 z-50+ 对话框），图片 / 文档 / 表格的沉浸浏览不再露出顶部标签页、路径栏、侧栏与状态栏；同步更新注释，单测断言根容器定位，e2e P6 断言覆盖层铺满视口且顶部被覆盖层命中。
+- **性能：批量改名匹配**——glob / regex 在过滤外只编译一次、substr 模式只小写化一次，10k 条目改模式/规则不再逐条目重算；隐藏项过滤、空 pattern 与无效模式回退保持不变（fast-anything batch-rename 负载 2.59×）。
+- **性能：JSON 预览严格解析**——合法 JSON 直接 `JSON.parse` 命中，只有严格解析失败时才做逐字符 JSONC 清洗；`.jsonc`、宽松回退与错误信息保持不变（json-preview 负载 1.34×）。
+- **开发工具：fast-anything 基准**——新增 `fast.toml` 与 `tools/perf/`（fuzzy / sort / json-preview / diff / search-sort / batch-rename / git-view 工作负载与确定性夹具），不参与构建与测试。
+- **版本**——0.68.0（package.json / tauri.conf.json / Cargo.toml / rdir-nfs Cargo.toml / Cargo.lock）；并入 v0.67.0 之后的 3 个未发布 perf / chore 提交。
+- **测试**——vitest 全量 98 文件 1230 条绿（新增浏览模式 fixed 覆盖 1 条）；`tsc --noEmit` 通过；e2e `G1` / `P6` 通过；本地 `task build` 通过（v0.67.0 代码基线）。
+
 ## v0.67.0 (2026-12-28)
 
 > 大图标并入画廊缩略图与图片查看器；JSON / YAML / TOML / XML 树形预览默认全展开；原生图标缓存与已关闭标签内存优化。
