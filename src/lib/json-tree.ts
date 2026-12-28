@@ -446,27 +446,37 @@ export function sanitizeJsonc(source: string): string {
  */
 export function parseJsonDocument(source: string, options: { jsonc?: boolean } = {}): JsonParseResult {
   const clean = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
-  const sanitized = sanitizeJsonc(clean);
-  const variants: { text: string; relaxed: boolean }[] = [];
-  if (options.jsonc) {
-    variants.push({ text: sanitized, relaxed: sanitized !== clean });
-  } else {
-    variants.push({ text: clean, relaxed: false });
-    if (sanitized !== clean) variants.push({ text: sanitized, relaxed: true });
-  }
+  let sanitized: string | null = null;
+  const getSanitized = () => (sanitized ??= sanitizeJsonc(clean));
 
   let lastError: JsonParseError | undefined;
-  for (const variant of variants) {
+  const attempt = (text: string, relaxed: boolean): JsonParseResult | null => {
     try {
-      const value = JSON.parse(variant.text) as unknown;
+      const value = JSON.parse(text) as unknown;
       return {
         ok: true,
         value,
         pretty: JSON.stringify(value, null, 2) ?? 'null',
-        relaxed: variant.relaxed,
+        relaxed,
       };
     } catch (error) {
       lastError = describeJsonError(error, clean);
+      return null;
+    }
+  };
+
+  if (options.jsonc) {
+    const text = getSanitized();
+    const result = attempt(text, text !== clean);
+    if (result) return result;
+  } else {
+    // 合法 JSON 直接命中严格解析；只有严格解析失败时才做逐字符的 JSONC 清洗
+    const result = attempt(clean, false);
+    if (result) return result;
+    const text = getSanitized();
+    if (text !== clean) {
+      const relaxed = attempt(text, true);
+      if (relaxed) return relaxed;
     }
   }
   return { ok: false, pretty: clean, error: lastError, relaxed: false };
