@@ -1028,6 +1028,17 @@ test.describe("图文浏览模式", () => {
 
     const browse = page.getByTestId("browse-mode");
     await expect(browse).toBeVisible();
+    // v0.67.1 真正铺满窗口：覆盖层盖住顶部标签页与路径栏（fixed inset-0）
+    const vp = page.viewportSize()!;
+    const box = await browse.boundingBox();
+    expect(box).toEqual({ x: 0, y: 0, width: vp.width, height: vp.height });
+    expect(
+      await page.evaluate(() => {
+        const layer = document.querySelector('[data-testid="browse-mode"]');
+        const top = document.elementFromPoint(window.innerWidth / 2, 12);
+        return !!layer && !!top && layer.contains(top);
+      }),
+    ).toBe(true);
     // v0.55 图片类型:工具条出全套图像钮
     await expect(page.getByTestId("browse-toolbar")).toHaveAttribute("data-kind", "image");
     await expect(page.getByTitle("左转90°")).toBeVisible();

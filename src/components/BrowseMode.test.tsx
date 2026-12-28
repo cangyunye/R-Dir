@@ -47,6 +47,14 @@ describe("BrowseMode 图文浏览模式", () => {
     mockProbe.mockReset();
   });
 
+  it("v0.67.1 根容器 fixed inset-0 铺满整个应用窗口（盖住标签页与路径栏）", () => {
+    setup([entry("a.png")]);
+    const cls = screen.getByTestId("browse-mode").className;
+    expect(cls).toContain("fixed");
+    expect(cls).toContain("inset-0");
+    expect(cls).not.toContain("absolute");
+  });
+
   it("渲染调用方清单：图片 tile / 文本 / 文档卡 + 计数", () => {
     setup([entry("a.md"), entry("b.png"), entry("c.pdf")]);
     const strip = screen.getByTestId("browse-mode");

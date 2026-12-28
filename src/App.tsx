@@ -7804,7 +7804,7 @@ useEffect(() => {
           onExport={() => void exportStudio()}
         />
 
-        {/* v0.28 图文浏览模式：沉浸覆盖内容区，导航即选中（与列表/预览栏三方同步） */}
+        {/* v0.28 图文浏览模式：沉浸铺满应用窗口（fixed inset-0），导航即选中（与列表/预览栏三方同步） */}
         {browseOpen && (
           <BrowseMode
             list={imageBrowseList}

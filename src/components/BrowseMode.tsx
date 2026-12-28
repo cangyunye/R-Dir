@@ -1,6 +1,6 @@
 /**
  * 图文浏览模式（v0.28.0）：目录内图片/文档的沉浸式浏览。
- * - 覆盖侧边栏+文件区（挂内容行容器 absolute inset-0，工具栏/状态栏保留），暗色背景
+ * - 铺满整个应用窗口（fixed inset-0，盖住标签页/工具栏/侧栏/状态栏；对话框 z-50+ 仍在之上），暗色背景
  * - 中央：PreviewBody 复用（图片大图 / 文本卡 / 文档首页缩略图卡）
  * - v0.54.1 顶栏工具条（ImageGlass 式排布）：左转/右转90°、水平/垂直翻转、
  *   适配窗口/填满窗口/适配高度/适配宽度、相册面板开关、全屏（桌面 tauri / web API）
@@ -269,7 +269,7 @@ export function BrowseMode({
   const toolBtnActive = "border-primary bg-primary/25 text-zinc-100";
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-black/90 text-zinc-100" data-testid="browse-mode">
+    <div className="fixed inset-0 z-40 flex flex-col bg-black/90 text-zinc-100" data-testid="browse-mode">
       {/* 顶栏：三栏网格（左=文件名可截断 / 中=工具条恒居中 / 右=计数+操作）——
           v0.54.1 工具条不再随文件名长短漂移 */}
       <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
