@@ -1,11 +1,12 @@
-//! 画廊模式缩略图（v0.27.0）：本地文件 → 缩放 PNG → base64 data URL。
+//! 画廊模式缩略图（v0.27.0，v0.67 起照片输出 JPEG）：本地文件 → 缩放缩略图 → base64 data URL。
 //!
 //! 两条生成路径：
-//! - 图片（png/jpg/gif/webp/bmp/tiff）：`image` crate 解码 + 缩放，跨平台；
+//! - 图片（png/jpg/gif/webp/bmp/tiff）：`image` crate 解码（先按 EXIF 方向旋正）+ 缩放，
+//!   不透明图输出 JPEG（体积远小于 PNG），带透明通道的保留 PNG，跨平台；
 //! - PDF / 视频 / Office 文档（macOS）：系统 QuickLook（`QLThumbnailGenerator`），
 //!   系统能预览的都能出图（PDF 首页、视频帧、文档封面），失败回退 None。
 //!
-//! 结果按「路径+mtime+尺寸」哈希缓存到 app_data_dir/thumbs/，返回 base64
+//! 结果按「路径+mtime+尺寸+版本」哈希缓存到 app_data_dir/thumbs/，返回 base64
 //! data URL（不启用 asset protocol、不改 capabilities 权限面）。生成在阻塞
 //! 线程执行（tauri::async_runtime）不卡主线程；不支持的格式返回 None，前端
 //! 回退大类型图标。SFTP 远程文件先回退类型图标（下载链路后续版本再接）。
@@ -63,7 +64,9 @@ fn cache_path(dir: &PathBuf, path: &str, mtime: i64, size: u32) -> PathBuf {
     path.hash(&mut hasher);
     mtime.hash(&mut hasher);
     size.hash(&mut hasher);
-    dir.join(format!("{:016x}.png", hasher.finish()))
+    // v0.67 缩略图编码格式变更（PNG → 照片 JPEG / 透明 PNG）：版本入哈希，旧 PNG 缓存自然作废
+    2u8.hash(&mut hasher);
+    dir.join(format!("{:016x}.thumb", hasher.finish()))
 }
 
 /// 检查路径是否可出缩略图（本地 + 扩展名支持；v0.42 扩展名丢失时 magic 嗅探兜底）。
@@ -130,8 +133,16 @@ fn thumb_blocking(cache_dir: PathBuf, path: String, size: u32) -> Result<Option<
 
     std::fs::create_dir_all(&cache_dir).map_err(|e| format!("无法创建缓存目录: {e}"))?;
     let cached = cache_path(&cache_dir, &path, mtime, size);
-    let png_bytes = match std::fs::read(&cached) {
-        Ok(b) => b,
+    let (bytes, mime) = match std::fs::read(&cached) {
+        Ok(b) => {
+            // JPEG（FF D8）或 PNG（89 50 4E 47）按魔数识别，缓存里不额外存元信息
+            let mime = if b.starts_with(&[0xFF, 0xD8]) {
+                "image/jpeg"
+            } else {
+                "image/png"
+            };
+            (b, mime)
+        }
         Err(_) => {
             let ext = p
                 .extension()
@@ -141,30 +152,48 @@ fn thumb_blocking(cache_dir: PathBuf, path: String, size: u32) -> Result<Option<
             let out = if image_ext(&ext) || crate::preview::sniff_image_at(p).is_some() {
                 image_thumb(p, size)
             } else {
-                ql_thumb(p, size)
+                ql_thumb(p, size).map(|b| (b, "image/png"))
             };
-            let Some(out) = out else { return Ok(None) };
+            let Some((out, mime)) = out else { return Ok(None) };
             // 原子写缓存：写临时文件后改名
             let tmp = cached.with_extension("tmp");
             if std::fs::write(&tmp, &out).is_ok() {
                 let _ = std::fs::rename(&tmp, &cached);
             }
-            out
+            (out, mime)
         }
     };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
-    Ok(Some(format!("data:image/png;base64,{b64}")))
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Some(format!("data:{mime};base64,{b64}")))
 }
 
-/// 图片：image crate 解码 → 等比内切缩放 → PNG。
-fn image_thumb(p: &std::path::Path, size: u32) -> Option<Vec<u8>> {
-    let img = image::open(p).ok()?; // 解码失败（损坏/伪扩展名）→ 静默回退
+/// 图片：image crate 解码（按 EXIF 方向旋正）→ 等比内切缩放 →
+/// 不透明输出 JPEG（照片体积小一个量级），带透明通道保留 PNG。
+fn image_thumb(p: &std::path::Path, size: u32) -> Option<(Vec<u8>, &'static str)> {
+    use image::ImageDecoder as _;
+    let reader = image::ImageReader::open(p)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?; // 解码失败（损坏/伪扩展名）→ 静默回退
+    img.apply_orientation(orientation);
     let thumb = img.thumbnail(size, size);
     let mut out = Vec::new();
-    thumb
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .ok()?;
-    Some(out)
+    if thumb.color().has_alpha() {
+        thumb
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .ok()?;
+        Some((out, "image/png"))
+    } else {
+        let mut cursor = std::io::Cursor::new(&mut out);
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 82);
+        thumb.write_with_encoder(enc).ok()?;
+        Some((out, "image/jpeg"))
+    }
 }
 
 /// QuickLook 路径（仅 macOS）：系统为可预览文件生成缩略图，转 PNG 字节。
@@ -246,6 +275,36 @@ mod ql {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v0.67 缩略图编码：不透明照片输出 JPEG（体积小），带透明通道保留 PNG
+    #[test]
+    fn image_thumb_photo_jpeg_and_alpha_png() {
+        let dir = std::env::temp_dir().join(format!("rdir-thumbs-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let opaque = dir.join("opaque.png");
+        let rgba = dir.join("alpha.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 100, 50]))
+            .save(&opaque)
+            .unwrap();
+        image::RgbaImage::from_pixel(64, 32, image::Rgba([200, 100, 50, 128]))
+            .save(&rgba)
+            .unwrap();
+
+        let (bytes, mime) = image_thumb(&opaque, 32).unwrap();
+        assert_eq!(mime, "image/jpeg");
+        assert!(bytes.starts_with(&[0xFF, 0xD8]), "不透明图应输出 JPEG");
+        let (bytes, mime) = image_thumb(&rgba, 32).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(&bytes[1..4], b"PNG", "透明图应保留 PNG");
+
+        // 走缓存路径：返回 data URL 的 mime 与内容一致（JPEG）
+        let cache = dir.join("cache");
+        let out = thumb_blocking(cache, opaque.to_string_lossy().into_owned(), 32)
+            .unwrap()
+            .unwrap();
+        assert!(out.starts_with("data:image/jpeg;base64,"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     /// 手工构造一份最小合法 PDF（单页、空内容），QuickLook 应能出图。
     fn write_minimal_pdf(dir: &std::path::Path) -> PathBuf {

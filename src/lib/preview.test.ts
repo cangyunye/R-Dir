@@ -5,6 +5,7 @@ import {
   PREVIEW_CENTER_HEIGHT_RATIO,
   PREVIEW_CENTER_MIN_WIDTH,
   computeCenterWindowSize,
+  isImageEntry,
   isPreviewable,
   isRemotePath,
   isTextLike,
@@ -275,5 +276,15 @@ describe("computeImageLayout（v0.54.1 浏览模式适配/变换布局）", () =
   it("零值防御：容器/图片为 0 返回 0 尺寸", () => {
     expect(computeImageLayout(0, 600, 1600, 900, "contain", id)).toEqual({ w: 0, h: 0 });
     expect(computeImageLayout(800, 600, 0, 0, "contain", id)).toEqual({ w: 0, h: 0 });
+  });
+});
+
+describe("isImageEntry（v0.67 画廊图片查看器口径）", () => {
+  it("只收本地图片：常见图片扩展名 → true；文本/目录/远程图片 → false", () => {
+    expect(isImageEntry(entry({ name: "a.jpg", path: "/mock/home/a.jpg", extension: "jpg" }))).toBe(true);
+    expect(isImageEntry(entry({ name: "b.svg", path: "/mock/home/b.svg", extension: "svg" }))).toBe(true);
+    expect(isImageEntry(entry({ name: "a.txt", path: "/mock/home/a.txt", extension: "txt" }))).toBe(false);
+    expect(isImageEntry(entry({ path: "/mock/home/dir", extension: "", is_dir: true }))).toBe(false);
+    expect(isImageEntry(entry({ path: "sftp://host/a.png", name: "a.png", extension: "png" }))).toBe(false);
   });
 });

@@ -31,7 +31,6 @@ function makeProps(overrides: Partial<IconGridProps> = {}) {
   const noop = vi.fn();
   const props: IconGridProps = {
     paneId: 1,
-    mode: "icons",
     iconSize: 64,
     onIconSizeChange: noop,
     entries: ENTRIES,
@@ -168,9 +167,40 @@ describe("IconGrid（v0.27 大图标/画廊视图）", () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "photo.png" }));
   });
 
-  it("画廊模式同样渲染；缩略图组件对图片条目生效（失败回退图标不阻塞渲染）", () => {
-    const { container } = render(<IconGrid {...makeProps({ mode: "gallery" })} />);
+  it("大图标包含缩略图：图片条目渲染；失败回退图标不阻塞渲染", () => {
+    const { container } = render(<IconGrid {...makeProps()} />);
     expect(container.querySelectorAll("[data-grid-item]")).toHaveLength(3);
+  });
+
+  it("大图标双击/回车图片走应用内查看器（onPreviewImage）；非图片仍走 onOpen", () => {
+    const onOpen = vi.fn();
+    const onPreviewImage = vi.fn();
+    const { container } = render(<IconGrid {...makeProps({ onOpen, onPreviewImage })} />);
+    const img = container.querySelector('[data-path="/mock/dir/photo.png"]')!;
+    fireEvent.click(img, { detail: 1 });
+    fireEvent.click(img, { detail: 2 });
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({ name: "photo.png" }));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    const text = container.querySelector('[data-path="/mock/dir/main.rs"]')!;
+    fireEvent.click(text, { detail: 1 });
+    fireEvent.click(text, { detail: 2 });
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: "main.rs" }));
+
+    onOpen.mockClear();
+    onPreviewImage.mockClear();
+    const { container: c2 } = render(
+      <IconGrid
+        {...makeProps({
+          onOpen,
+          onPreviewImage,
+          selection: ["/mock/dir/photo.png"],
+        })}
+      />,
+    );
+    fireEvent.keyDown(c2.querySelector("[data-icongrid-body]")!, { key: "Enter" });
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({ name: "photo.png" }));
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("选中项高亮 bg-selected", () => {

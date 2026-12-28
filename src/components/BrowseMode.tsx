@@ -27,7 +27,8 @@ import {
 import { NativeFileIcon } from "@/components/NativeFileIcon";
 import { ThumbImage } from "@/components/ThumbImage";
 import { PreviewBody } from "@/components/preview/PreviewBody";
-import { browseKindOf, previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type BrowseKind, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
+import { prefetchImage } from "@/components/preview/ImageView";
+import { browseKindOf, isImageEntry, previewKindOf, IDENTITY_TRANSFORM, ZOOM_STEP, clampZoom, type BrowseKind, type ImageTransform, type PreviewFitMode } from "@/lib/preview";
 import { isSniffedImage } from "@/lib/probe";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
@@ -89,6 +90,15 @@ export function BrowseMode({
     setTransform(IDENTITY_TRANSFORM);
     setZoomScale(1);
   }, [index]);
+
+  // v0.67 预取前后相邻图片原图：方向键连续翻图更顺（LRU 上限仍由 ImageView 256MB 把关）
+  useEffect(() => {
+    if (!isImage) return;
+    for (const i of [index - 1, index + 1]) {
+      const e = list[i];
+      if (e && isImageEntry(e)) prefetchImage(e.path, e.modified);
+    }
+  }, [index, isImage, list]);
 
   const rotate = (dir: 1 | -1) => {
     setTransform((tf) => ({ ...tf, rotate: (((tf.rotate + dir * 90) % 360 + 360) % 360) as 0 | 90 | 180 | 270 }));

@@ -32,10 +32,11 @@ export type SortDir = "asc" | "desc";
 /** 主题颜色模式：显式浅色/深色，或跟随系统（随系统深浅色实时切换） */
 export type ThemeMode = "light" | "dark" | "system";
 
-/** 窗格视图模式（v0.27.0）：详情列表 / 大图标（可自由摆放）/ 画廊（缩略图墙）；
- *  v0.52 增树形列表（tree，访达式行内展开目录树，懒加载子目录） */
-export type ViewMode = "details" | "icons" | "gallery" | "tree";
-/** 大图标/画廊模式的图标档位（px） */
+/** 窗格视图模式（v0.27.0）：详情列表 / 大图标（可自由摆放，v0.67 起图片等类型自带缩略图）；
+ *  v0.52 增树形列表（tree，访达式行内展开目录树，懒加载子目录）。
+ *  旧会话里的 gallery 在恢复时归并为 icons（画廊已并入大图标模式）。 */
+export type ViewMode = "details" | "icons" | "tree";
+/** 大图标的图标档位（px） */
 export const ICON_SIZES = [48, 64, 96, 128] as const;
 export type IconSize = (typeof ICON_SIZES)[number];
 
@@ -55,7 +56,7 @@ export interface PaneState {
   zoom: number;
   /** v0.27 视图模式（每窗格独立，随会话保存） */
   viewMode: ViewMode;
-  /** v0.27 大图标/画廊图标档位（随会话保存） */
+  /** v0.27 大图标档位（随会话保存） */
   iconSize: IconSize;
   /** 选中条目路径，首项为主选中 */
   selection: string[];

@@ -1014,7 +1014,7 @@ test.describe("27. 分屏 / 窗格快捷键", () => {
   });
 });
 
-test.describe("28. 视图模式：大图标 / 画廊（v0.27.0）", () => {
+test.describe("28. 视图模式：大图标（v0.27.0，v0.67 并入画廊缩略图）", () => {
   // 网格条目同样带 data-path：列表行需用 role=row 区分
   const DOC_ROW = `[role="row"][data-path="${HOME}/Documents"]`;
   const DOC_GRID = `[data-grid-item][data-path="${HOME}/Documents"]`;
@@ -1034,7 +1034,7 @@ test.describe("28. 视图模式：大图标 / 画廊（v0.27.0）", () => {
     await expect(page.locator("[data-grid-item]")).toHaveCount(0);
   });
 
-  test("V2 Alt+2 / Alt+1 快捷键切换视图（画廊暂未开放，仅两段）", async ({ page }) => {
+  test("V2 Alt+2 / Alt+1 快捷键切换视图（画廊已并入大图标，独立画廊钮不再存在）", async ({ page }) => {
     await expect(page.locator('[data-view-switch] button[data-view-mode="gallery"]')).toHaveCount(0);
     await page.keyboard.press("Alt+2");
     await expect(page.locator("[data-grid-item]")).toHaveCount(6);

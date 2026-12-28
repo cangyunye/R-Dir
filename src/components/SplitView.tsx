@@ -58,6 +58,8 @@ export interface PaneHandlers {
   onSelectRange: (paneId: number, paths: string[]) => void;
   onClearSelection: (paneId: number) => void;
   onOpen: (paneId: number, entry: FileEntry) => void;
+  /** v0.67 画廊图片：在应用内大图查看器打开（仅本地图片；其他文件仍走系统打开） */
+  onPreviewImage?: (paneId: number, entry: FileEntry) => void;
   /** 用系统关联程序打开文件（搜索结果 / 标签视图双击） */
   onOpenFile: (path: string) => void;
   /** 在激活窗格中定位条目：目录进入，文件跳转所在目录并选中 */
@@ -367,9 +369,7 @@ function PaneHead({
               </Fragment>
             ))}
           </div>
-          {/* v0.27 视图切换（详情/大图标，访达式段钮）；v0.52 增树形列表。
-              画廊模式代码已就绪但 v0.27 暂不开放（缩略图覆盖面尚不足以与
-              大图标拉开差距），放开时把 gallery 项加回数组即可。 */}
+          {/* v0.27 视图切换（详情/大图标/树形，访达式段钮）；v0.67 画廊并入大图标（图片自动出缩略图） */}
           <div
             className="mr-1 flex shrink-0 items-center gap-0.5 rounded-md border border-transparent p-0.5"
             role="group"
@@ -377,14 +377,11 @@ function PaneHead({
             data-view-switch=""
           >
             {(
-              (
-                [
-                  ["details", <List key="l" className="h-3.5 w-3.5" />, t("详情列表")],
-                  ["icons", <LayoutGrid key="g" className="h-3.5 w-3.5" />, t("大图标")],
-                  ["tree", <ListTree key="t" className="h-3.5 w-3.5" />, t("树形列表")],
-                  // ["gallery", <GalleryVerticalEnd key="v" className="h-3.5 w-3.5" />, "画廊"],
-                ] as [ViewMode, React.ReactNode, string][]
-              ).filter(([mode]) => mode !== "gallery")
+              [
+                ["details", <List key="l" className="h-3.5 w-3.5" />, t("详情列表")],
+                ["icons", <LayoutGrid key="g" className="h-3.5 w-3.5" />, t("大图标")],
+                ["tree", <ListTree key="t" className="h-3.5 w-3.5" />, t("树形列表")],
+              ] as [ViewMode, React.ReactNode, string][]
             ).map(([mode, icon, label]) => (
               <button
                 key={mode}
@@ -812,7 +809,6 @@ const PaneView = memo(function PaneView({
           ) : (
           <IconGrid
             paneId={pane.id}
-            mode={pane.viewMode === "gallery" ? "gallery" : "icons"}
             iconSize={pane.iconSize}
             onIconSizeChange={(size) => h.onIconSizeChange(pane.id, size)}
             entries={pane.entries}
@@ -824,6 +820,9 @@ const PaneView = memo(function PaneView({
             onSelectRange={(paths) => h.onSelectRange(pane.id, paths)}
             onClearSelection={() => h.onClearSelection(pane.id)}
             onOpen={(e) => h.onOpen(pane.id, e)}
+            onPreviewImage={
+              h.onPreviewImage ? (e) => h.onPreviewImage?.(pane.id, e) : undefined
+            }
             onMiddleOpen={(p) => h.onMiddleOpen(pane.id, p)}
             onCopy={(p) => h.onCopy(pane.id, p)}
             onCut={(p) => h.onCut(pane.id, p)}

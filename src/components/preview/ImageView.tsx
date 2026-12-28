@@ -56,6 +56,20 @@ function cacheSet(key: string, url: string) {
   }
 }
 
+/** v0.67 相邻图片预取：浏览/查看器切图前先把前后一张原图拉进同一份 LRU 缓存 */
+const pendingPrefetch = new Set<string>();
+export function prefetchImage(path: string, mtime: number | null) {
+  const key = `${path}|${mtime ?? 0}`;
+  if (pendingPrefetch.has(key) || cacheGet(key) !== undefined) return;
+  pendingPrefetch.add(key);
+  previewData(path)
+    .then((d) => {
+      if (d) cacheSet(key, d);
+    })
+    .catch(() => {})
+    .finally(() => pendingPrefetch.delete(key));
+}
+
 export function ImageView({
   path,
   mtime,

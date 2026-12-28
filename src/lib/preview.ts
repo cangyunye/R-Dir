@@ -22,6 +22,7 @@
  */
 import type { FileEntry } from "@/lib/types";
 import { fileKindOf } from "@/lib/filekind";
+import { isSniffedImage } from "@/lib/probe";
 
 export type PreviewKind = "image" | "text" | "doc" | "info" | "text-probe" | "sheet" | "xml" | "json" | "yaml" | "toml";
 
@@ -178,6 +179,15 @@ export function browseKindOf(entry: FileEntry): BrowseKind {
 export function isPreviewable(entry: FileEntry): boolean {
   const kind = previewKindOf(entry);
   return kind !== "info" && kind !== "text-probe";
+}
+
+/**
+ * 图片查看器口径（v0.67 大图标大图）：目录内图片条目 + 已嗅探命中的无扩展名图片。
+ * 仅本地图片参与（远程路径 previewKindOf 落 info，不进查看器）。
+ */
+export function isImageEntry(entry: FileEntry): boolean {
+  if (entry.is_dir) return false;
+  return previewKindOf(entry) === "image" || isSniffedImage(entry);
 }
 
 // ---- v0.54 居中大窗尺寸 ----

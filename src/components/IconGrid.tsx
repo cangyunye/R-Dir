@@ -1,5 +1,5 @@
 /**
- * 大图标 / 画廊视图（v0.27.0）。访达式图标网格：
+ * 大图标视图（含缩略图，v0.27.0；原画廊模式于 v0.67 并入）。访达式图标网格：
  * - 布局：槽位坐标 {列,行} 的绝对定位网格 + 按行带虚拟滚动（lib/virtual-scroll）
  * - 自动排列：跟随 sortKey/sortDir；有「自由摆放」记录的条目按记录落位，
  *   其余条目首个空槽补位；右键空白处「整理图标」清空记录回到自动排列
@@ -11,7 +11,8 @@
  *   dragover/drop 统一解析；同窗格拖到空槽 = 改摆放位置，由网格自己的 onDrop 处理。
  *   自研鼠标拖拽保留为 dragstart 未发生时的回落路径（jsdom / 极短拖动），
  *   dragstart 一旦触发即 cleanupDrag 交接，避免两套体系同时收尾
- * - 画廊模式（gallery）：图片条目渲染真实缩略图（ThumbImage），其余大类型图标
+ * - v0.67 缩略图：图片等可出缩略图的类型（THUMBNAIL_KINDS）直接渲染真实缩略图（ThumbImage），
+ *   其余类型与加载失败回退大类型图标；双击/回车图片在应用内打开大图查看器
  * - 交互复用：橡皮筋框选（纯几何）、慢速双击重命名、条目右键菜单（EntryContextMenu）
  *   QuickJump 后续版本接入。
  */
@@ -64,6 +65,7 @@ import type { FileTags, MenuConfig, TagDef, TagNames } from "@/lib/persist";
 import type { LinkSide } from "@/lib/sync-link";
 import type { OpenerItem, ShellItem, GitToolItem } from "@/lib/openerApi";
 import { rowClickIntent } from "@/lib/row-click";
+import { isImageEntry } from "@/lib/preview";
 
 interface Slot {
   c: number;
@@ -118,7 +120,6 @@ export function layoutSlots(
 
 export function IconGrid({
   paneId,
-  mode,
   iconSize,
   onIconSizeChange,
   entries,
@@ -130,6 +131,7 @@ export function IconGrid({
   onSelectRange,
   onClearSelection,
   onOpen,
+  onPreviewImage,
   onMiddleOpen,
   onCopy,
   onCut,
@@ -214,7 +216,6 @@ export function IconGrid({
   linkBadge,
 }: {
   paneId: number;
-  mode: "icons" | "gallery";
   iconSize: IconSize;
   onIconSizeChange: (size: IconSize) => void;
   entries: FileEntry[];
@@ -226,6 +227,8 @@ export function IconGrid({
   onSelectRange: (paths: string[]) => void;
   onClearSelection: () => void;
   onOpen: (entry: FileEntry) => void;
+  /** v0.67 大图标双击/回车图片：由 App 唤起应用内图片查看器 */
+  onPreviewImage?: (entry: FileEntry) => void;
   onMiddleOpen: (path: string) => void;
   onCopy: (paths: string[]) => void;
   onCut: (paths: string[]) => void;
@@ -730,6 +733,15 @@ export function IconGrid({
     if (entry) onSelect(entry, false);
   };
 
+  /** v0.67 图片走应用内查看器；其余条目维持原打开语义（系统默认） */
+  const openItem = (entry: FileEntry) => {
+    if (onPreviewImage && isImageEntry(entry)) {
+      onPreviewImage(entry);
+      return;
+    }
+    onOpen(entry);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.key) {
@@ -757,7 +769,7 @@ export function IconGrid({
           e.preventDefault();
           // 阻断冒泡：全局 keymap「open」会再开一次（文件双开 / SFTP 双下载）
           e.stopPropagation();
-          onOpen(p);
+          openItem(p);
         }
         break;
       }
@@ -858,7 +870,7 @@ export function IconGrid({
                   const isPrimary = primary === entry.path;
                   const isRenaming = renaming?.path === entry.path;
                   const kind = fileKindOf(entry);
-                  const showThumb = mode === "gallery" && THUMBNAIL_KINDS.has(kind) && !entry.is_dir;
+                  const showThumb = THUMBNAIL_KINDS.has(kind) && !entry.is_dir;
                   const targets = selectionSet.has(entry.path) ? selection : [entry.path];
                   const gridLabel = showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir);
                   return (
@@ -947,7 +959,7 @@ export function IconGrid({
                                 );
                             if (intent === "open") {
                               lastClickRef.current = null;
-                              onOpen(entry);
+                              openItem(entry);
                               return;
                             }
                             if (intent === "rename") {
@@ -982,11 +994,13 @@ export function IconGrid({
                           }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                              onOpen(entry);
+                              openItem(entry);
                             }
                           }}
                           className={cn(
                             "group absolute flex cursor-default flex-col items-center gap-1 rounded-lg p-2",
+                            // v0.67 缩略图卡片底：照片墙每格带卡片底（选中/悬停仍按原语义覆盖）
+                            showThumb && !selected && "bg-muted/50",
                             selected ? "bg-selected" : "hover:bg-muted",
                             // v0.52.1 重命名框按内容向右扩出格子：置顶整格，否则 DOM 靠后的
                             // 图标（含文件名）后绘制会把输入框压住（真机表现为邻格文件名叠在
@@ -1119,7 +1133,7 @@ export function IconGrid({
                         canRedo={canRedo}
                         expandedMenu={expandedMenu}
                         onToggleGroup={toggleMenuGroup}
-                        onOpen={onOpen}
+                        onOpen={openItem}
                         onOpenWith={onOpenWith}
                         elevated={elevated}
                         onRunAsAdmin={onRunAsAdmin}
@@ -1259,16 +1273,14 @@ export function IconGrid({
                     </ContextMenuItem>
                   ))}
                 </MenuGroup>
-                {mode === "icons" && (
-                  <ContextMenuItem
-                    onSelect={onToggleAutoArrange}
-                    data-auto-arrange-item=""
-                  >
-                    <LayoutGrid className="mr-2 h-4 w-4" /> {t("自动排列")}
-                    {autoArrange && <span className="ml-1">✓</span>}
-                  </ContextMenuItem>
-                )}
-                {hasPositions && !autoArrange && mode === "icons" && (
+                <ContextMenuItem
+                  onSelect={onToggleAutoArrange}
+                  data-auto-arrange-item=""
+                >
+                  <LayoutGrid className="mr-2 h-4 w-4" /> {t("自动排列")}
+                  {autoArrange && <span className="ml-1">✓</span>}
+                </ContextMenuItem>
+                {hasPositions && !autoArrange && (
                   <ContextMenuItem onSelect={onClearIconPositions}>
                     <LayoutGrid className="mr-2 h-4 w-4" /> {t("整理图标")}
                   </ContextMenuItem>

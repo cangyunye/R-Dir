@@ -310,7 +310,7 @@ import { navDebugPush, navDebugEnabled } from "@/lib/nav-debug";
 import { ThemeStudioDrawer, type ThemeStudioSession } from "@/components/ThemeStudioDrawer";
 import { BrowseMode } from "@/components/BrowseMode";
 import { useSniffPreviewList } from "@/hooks/useSniffPreviewList";
-import { previewKindOf } from "@/lib/preview";
+import { isImageEntry, previewKindOf } from "@/lib/preview";
 import {
   loadPreviewPrefs,
   savePreviewPrefs,
@@ -372,11 +372,13 @@ function buildTabFromSnapshot(st: SessionTab): {
     const p = makePane(sp.path);
     if (typeof sp.zoom === "number" && sp.zoom >= 0.5 && sp.zoom <= 2) p.zoom = sp.zoom;
     // v0.27 视图模式与图标档位（旧会话缺省 details/64；越界值回默认）
-    if (sp.viewMode === "icons" || sp.viewMode === "details") {
-      p.viewMode = sp.viewMode;
+    // v0.67 画廊并入大图标：旧会话里的 gallery 归化为 icons（档位保留）
+    const savedView = sp.viewMode as string | undefined;
+    if (savedView === "gallery") {
+      p.viewMode = "icons";
+    } else if (savedView === "icons" || savedView === "details" || savedView === "tree") {
+      p.viewMode = savedView;
     }
-    // 画廊 v0.27 暂不开放：旧会话里的 gallery 归化为 icons（代码保留，放开即用）
-    if (sp.viewMode === "gallery") p.viewMode = "icons";
     if ([48, 64, 96, 128].includes(sp.iconSize as 48)) {
       p.iconSize = sp.iconSize as PaneState["iconSize"];
     }
@@ -832,6 +834,8 @@ export default function App() {
   const [previewPrefs, setPreviewPrefs] = useState<PreviewPrefs>(() => loadPreviewPrefs());
   /** v0.28 图文浏览模式（沉浸覆盖内容区） */
   const [browseOpen, setBrowseOpen] = useState(false);
+  /** v0.67 图片查看器：true = 浏览清单只保留图片（大图标双击图片进入） */
+  const [browseImagesOnly, setBrowseImagesOnly] = useState(false);
   const updatePreviewPrefs = useCallback((patch: Partial<PreviewPrefs>) => {
     setPreviewPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -1383,6 +1387,11 @@ useEffect(() => {
     activePane?.sortDir ?? "asc",
     showHidden,
     previewPrefs.enabled || browseOpen,
+  );
+  /** v0.67 图片查看器清单：只看图片（扩展名图片 + 已嗅探命中的无扩展名图片） */
+  const imageBrowseList = useMemo(
+    () => (browseImagesOnly ? browseList.filter(isImageEntry) : browseList),
+    [browseList, browseImagesOnly],
   );
 
   /** 搜索面板冻结的窗格（被关闭时回落到活动窗格） */
@@ -3724,6 +3733,17 @@ useEffect(() => {
       }),
     );
   }, []);
+
+  /** v0.67 大图标图片双击/回车：切到该窗格并选中条目，打开只含图片的大图查看器 */
+  const openImageViewer = useCallback(
+    (paneId: number, entry: FileEntry) => {
+      setActivePane(paneId);
+      selectRange(paneId, [entry.path]);
+      setBrowseImagesOnly(true);
+      setBrowseOpen(true);
+    },
+    [setActivePane, selectRange],
+  );
 
   /** 全选指定 pane（遵循隐藏文件开关） */
   const selectAllIn = useCallback(
@@ -6924,9 +6944,6 @@ useEffect(() => {
     viewTree: () => {
       if (activePane) setPaneViewMode(activePane.id, "tree");
     },
-    viewGallery: () => {
-      if (activePane) setPaneViewMode(activePane.id, "gallery");
-    },
     toggleTheme: () => toggleTheme(),
     openSettings: () => setSettingsOpen(true),
     // v0.54 F1 打开独立快捷键一览（再按 F1/Esc 关闭）；改键仍在设置 → 快捷键
@@ -6951,12 +6968,14 @@ useEffect(() => {
     toggleBrowse: () => {
       if (browseOpen) {
         setBrowseOpen(false);
+        setBrowseImagesOnly(false);
         return;
       }
       if (browseList.length === 0) {
         showError(t("当前目录没有可预览的图片或文档"));
         return;
       }
+      setBrowseImagesOnly(false);
       setBrowseOpen(true);
     },
     // v0.39 主题调色盘：mod+alt+p 打开 / 展开 / 收回墙内（与预览栏同款滑门）
@@ -7166,6 +7185,7 @@ useEffect(() => {
     onSelectRange: selectRange,
     onClearSelection: clearSelection,
     onOpen: openEntry,
+    onPreviewImage: openImageViewer,
     onOpenFile: openFileExternal,
     onRevealPath: revealPath,
     onMiddleOpen: (_paneId, path) => newTab(path),
@@ -7312,6 +7332,7 @@ useEffect(() => {
     selectRange,
     clearSelection,
     openEntry,
+    openImageViewer,
     openFileExternal,
     revealPath,
     navigatePane,
@@ -7786,10 +7807,13 @@ useEffect(() => {
         {/* v0.28 图文浏览模式：沉浸覆盖内容区，导航即选中（与列表/预览栏三方同步） */}
         {browseOpen && (
           <BrowseMode
-            list={browseList}
+            list={imageBrowseList}
             primaryPath={activePane?.selection[0] ?? null}
             onNavigate={(path) => activePane && selectRange(activePane.id, [path])}
-            onClose={() => setBrowseOpen(false)}
+            onClose={() => {
+              setBrowseOpen(false);
+              setBrowseImagesOnly(false);
+            }}
             onOpenExternal={openFileExternal}
             onToast={(text) => flashClipboardTip(text, 1800, "copy")}
           />

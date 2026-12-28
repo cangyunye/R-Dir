@@ -39,7 +39,7 @@ export const FILE_KINDS: FileKind[] = [
   "file",
 ];
 
-/** 画廊模式可出真实缩略图的类型：图片走 image crate 解码（跨平台）；
+/** 大图标模式可出真实缩略图的类型：图片走 image crate 解码（跨平台）；
  * PDF/视频/文档走 macOS QuickLook（系统能预览的都能出图，失败回退图标）。 */
 export const THUMBNAIL_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
   "image",
