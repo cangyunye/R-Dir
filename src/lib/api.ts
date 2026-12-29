@@ -176,11 +176,6 @@ export interface GitStatusEntry {
 export const gitStatusFull = (dir: string) =>
   invoke<GitStatusEntry[]>("git_status_full", { dir });
 
-/** 目录级工作区状态（详情列表角标数据源）：路径相对所浏览目录——
- *  直接子项无 `/`，嵌套改动带 `子目录/` 前缀（前端聚合到目录行） */
-export const gitStatusDir = (dir: string) =>
-  invoke<GitStatusEntry[]>("git_status_dir", { dir });
-
 /** 仓库级拉取；成功返回摘要文本 */
 /** 拉取上游（v0.54 流式：id 配对 git-output 事件流，命令返回完整输出文本） */
 export const gitPull = (dir: string, id?: string) =>

@@ -1,12 +1,11 @@
 ﻿import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, GitBranch, Link2, Share2, TerminalSquare } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Link2, Share2, TerminalSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry, SortDir, SortKey } from "@/lib/types";
 import { formatSize, formatTime, hideExtension, extLabel } from "@/lib/format";
 import { sortEntries } from "@/lib/entry-sort";
 import type { DiffMark, DiffMarkMap, LinkSide } from "@/lib/sync-link";
-import type { GitRowStatus } from "@/lib/git-status";
 import { markColor, markTooltip } from "@/components/SyncDiffPanel";
 import { NativeFileIcon } from "@/components/NativeFileIcon";
 import {
@@ -34,8 +33,6 @@ import { canNativeDragOut, fileUriList, setNativeDragOut, setHtml5Drag } from "@
 import { rowClickIntent } from "@/lib/row-click";
 import { useDragRubberBand } from "@/hooks/useDragRubberBand";
 import { useStaleListing } from "@/hooks/useStaleListing";
-import { useGitDirStatus } from "@/hooks/useGitDirStatus";
-import { GitStatusBadge } from "@/components/GitStatusBadge";
 import { QuickJump, type QuickJumpRow } from "@/components/QuickJump";
 import { measureZoomRatio } from "@/lib/zoom";
 
@@ -55,10 +52,6 @@ const COLUMNS: { key: SortKey | null; label: string; width: string }[] = [
   { key: "type", label: "类型", width: "68px" },
   { key: null, label: "权限", width: "88px" },
 ];
-
-/** git 状态列宽（v0.54 方案A）：仓库目录内名称列前置的窄列，字母纵向成扫描轨；
- *  独立格子自行居中，与名称字体/字重/缩放彻底解耦（内联角标的对齐问题整类根治） */
-const GIT_STATUS_COL_W = 20;
 
 /** 打开方式：只显示用户通过“选择其他应用…”注册的自定义工具。
  * 说明：内置工具与系统默认应用依赖跨平台路径探测（mac .app / win 注册表），
@@ -113,10 +106,8 @@ const FileRow = memo(function FileRow({
   renamingName,
   cut,
   mark,
-  gitSt,
   dragHighlight,
   showExtensions,
-  hasGitCol,
   rowGridCols,
   tagScheme,
   fileTags,
@@ -131,10 +122,8 @@ const FileRow = memo(function FileRow({
   renamingName: string | null;
   cut: boolean;
   mark: DiffMark | undefined;
-  gitSt: GitRowStatus | null;
   dragHighlight: boolean;
   showExtensions: boolean;
-  hasGitCol: boolean;
   rowGridCols: string;
   tagScheme: TagScheme;
   fileTags: FileTags;
@@ -188,15 +177,6 @@ const FileRow = memo(function FileRow({
             height: ROW_HEIGHT,
           }}
         >
-          {/* git 状态列（仓库内）：字母在独立格子居中，纵向成扫描轨。
-              格子全部带 key：map null↔非 null 切换时插列按身份匹配，
-              否则按位置复用会把名称格错位成状态格（悬停定时器捕获的
-              span 变 detached，scrollWidth 归零，截断提示失灵） */}
-          {hasGitCol && (
-            <div key="git-status" data-git-col="" className="flex items-center justify-center">
-              {gitSt && <GitStatusBadge status={gitSt} />}
-            </div>
-          )}
           <div key="name" className="relative flex min-w-0 items-center gap-2 px-2 py-1">
             {mark && (
               <span
@@ -603,24 +583,10 @@ export function FileList({
    *  固定后剩余空间只能给最右「权限」列，表现为权限列撑满一大片空白、名称反而被截断；
    *  窗格窄时 minmax(0, …) 让名称先收缩，大小/时间等后续列不被挤出可视区）。 */
   const gridCols = COLUMNS.map((c) => c.width).join(" ");
-
-  // ---- v0.54 详情列表 git 状态角标：本地目录 + git 插件启用时按目录探测，
-  //      entries 引用作 bump（列表重载/刷新/git 写操作后角标随之更新；hook 内 400ms 防抖） ----
-  const gitStatusMap = useGitDirStatus(
-    pluginGit &&
-      currentDir &&
-      !isSftpPath(currentDir) &&
-      !isNfsPath(currentDir) &&
-      !isHttpPath(currentDir)
-      ? currentDir
-      : null,
-    entries,
-  );
-  // 状态列显隐：仓库探测成功（map 非 null，空仓库也是空 Map）→ 名称列前置窄列；
-  // 非仓库/插件停用/探测失败整列不渲染，五列布局与旧版完全一致。
-  // 行与表头同模板（rowGridCols），20px 前置不参与排序/列宽分配。
-  const hasGitCol = gitStatusMap !== null;
-  const rowGridCols = hasGitCol ? `${GIT_STATUS_COL_W}px ${gridCols}` : gridCols;
+  // v0.71 去掉详情列表的行首 git 状态列：仓库/非仓库布局完全一致（不再因异步探测
+  // 出现/消失而整体右移，左缘始终是文件图标）。Git 入口改为顶栏按钮 / Ctrl+Shift+G
+  // 与右键 Git 组；逐文件状态在 Git 视图的更改页查看。
+  const rowGridCols = gridCols;
 
   // ---- v0.34 名称悬停 1 秒的完整名提示：仅当文本被截断时出现，
   //      行内浮层覆盖显示（替代原生 title 的长延迟与全局乱飘） ----
@@ -1253,13 +1219,6 @@ export function FileList({
         className="grid shrink-0 items-center overflow-hidden border-b bg-background text-xs font-medium text-muted-foreground select-none [scrollbar-gutter:stable]"
         style={{ gridTemplateColumns: rowGridCols }}
       >
-        {/* git 状态列表头：GitBranch 记号（同状态栏芯片/右键 Git 组的既有 git 图标，
-            不用 star——GitHub 语境里 star = 收藏，语义不对）。不排序 */}
-        {hasGitCol && (
-          <div key="git-status" aria-hidden="true" title={t("Git 状态")} className="flex h-7 items-center justify-center">
-            <GitBranch className="h-3.5 w-3.5 text-muted-foreground/60" />
-          </div>
-        )}
         {COLUMNS.map((col) => (
           <button
             key={col.label}
@@ -1357,10 +1316,8 @@ export function FileList({
                     renamingName={renaming?.path === entry.path ? renaming.name : null}
                     cut={!!cutPaths?.has(entry.path)}
                     mark={mark}
-                    gitSt={gitStatusMap?.get(entry.name) ?? null}
                     dragHighlight={entry.is_dir && dragDir === entry.path}
                     showExtensions={showExtensions}
-                    hasGitCol={hasGitCol}
                     rowGridCols={rowGridCols}
                     tagScheme={tagScheme}
                     fileTags={fileTags}

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { List, Plus, X } from "lucide-react";
 import { cn, fgOnTagColor } from "@/lib/utils";
-import { isMac } from "@/lib/keymap";
+import { ACTIONS, bindingOf, formatBinding, isMac } from "@/lib/keymap";
 import { toggleWindowMaximize } from "@/lib/window-commands";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,6 +84,7 @@ export function TabBar({
   trailing,
   tagColors,
   tabIcons,
+  openListTick,
 }: {
   tabs: TabItem[];
   activeId: number;
@@ -111,6 +112,8 @@ export function TabBar({
   tagColors?: Record<number, string>;
   /** v0.66 tabId → 标题前图标（Git 视图页签的 GitBranch）；缺省无图标 */
   tabIcons?: Record<number, React.ReactNode>;
+  /** v0.71 快捷键「全部标签」（mod+shift+l）每次触发递增 → 打开全部标签面板并聚焦筛选框 */
+  openListTick?: number;
 }) {
   /** 是否处于按住状态（true 才挂载全局 move/up 监听，避免之前只写 ref 不触发重渲染导致拖不动） */
   const [dragging, setDragging] = useState(false);
@@ -130,6 +133,11 @@ export function TabBar({
   const [listPos, setListPos] = useState({ left: 0, top: 0 });
   const listBtnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listInputRef = useRef<HTMLInputElement>(null);
+  /** v0.71 快速切换：顶部筛选词 + 当前高亮标签 id（键盘 ↑/↓/Enter） */
+  const [listQuery, setListQuery] = useState("");
+  const [listHighlightId, setListHighlightId] = useState<number | null>(null);
+  const listTickRef = useRef(openListTick ?? 0);
   /** macOS 双击最大化接管：第二次 mousedown 的位置（mouseup 时未移动才算双击切换） */
   const dbl2Ref = useRef<{ x: number; y: number } | null>(null);
 
@@ -178,13 +186,76 @@ export function TabBar({
     const c = containerRef.current;
     const b = listBtnRef.current;
     if (c && b) {
-      const LIST_W = 220;
+      const LIST_W = 260;
       setListPos({
         left: Math.max(0, Math.min(b.offsetLeft, c.clientWidth - LIST_W)),
         top: b.offsetTop + b.offsetHeight,
       });
     }
+    setListQuery("");
+    setListHighlightId(activeId);
     setListOpen(true);
+  };
+
+  // v0.71 快捷键触发：父组件递增 openListTick → 打开面板并聚焦筛选框（面板已开则重新聚焦）
+  useEffect(() => {
+    if (openListTick === undefined || openListTick === listTickRef.current) return;
+    listTickRef.current = openListTick;
+    openTabList();
+    window.setTimeout(() => listInputRef.current?.focus(), 0);
+    // openTabList 仅读当前 refs/state 并调 setter；只随触发号变化即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openListTick]);
+
+  // 筛选后的标签（保持原始序号，用于显示「N. 标题」与关闭按钮的索引）
+  const listItems = useMemo(() => {
+    const q = listQuery.trim().toLowerCase();
+    return tabs
+      .map((tab, idx) => ({ tab, idx }))
+      .filter(
+        ({ tab, idx }) =>
+          !q || tab.title.toLowerCase().includes(q) || String(idx + 1) === q,
+      );
+  }, [tabs, listQuery]);
+  // 高亮项：筛选变化导致当前高亮被过滤掉时落到首个匹配项
+  const highlightedItem =
+    listItems.find((x) => x.tab.id === listHighlightId) ?? listItems[0] ?? null;
+  const highlightedId = highlightedItem?.tab.id ?? null;
+
+  // 键盘移动高亮时把对应行滚进面板可视区
+  useEffect(() => {
+    if (!listOpen || highlightedId === null) return;
+    const row = listRef.current?.querySelector(`[data-tabs-list-id="${highlightedId}"]`);
+    (row as HTMLElement | null)?.scrollIntoView?.({ block: "nearest" });
+  }, [listOpen, highlightedId, listQuery]);
+
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setListOpen(false);
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!listItems.length) return;
+      const delta = e.key === "ArrowDown" ? 1 : -1;
+      const cur = listItems.findIndex((x) => x.tab.id === highlightedId);
+      const next =
+        cur < 0
+          ? delta > 0
+            ? 0
+            : listItems.length - 1
+          : (cur + delta + listItems.length) % listItems.length;
+      setListHighlightId(listItems[next].tab.id);
+      return;
+    }
+    if (e.key === "Enter") {
+      if (highlightedId === null) return;
+      e.preventDefault();
+      onSelect(highlightedId);
+      setListOpen(false);
+    }
   };
 
   // 右键菜单/全部标签下拉打开时：点击外部 / Esc / 窗口尺寸变化 → 关闭
@@ -267,6 +338,9 @@ export function TabBar({
     onRename(editingId, draft.trim());
     setEditingId(null);
   };
+
+  const listAction = ACTIONS.find((a) => a.id === "listTabs");
+  const listShortcut = listAction ? formatBinding(bindingOf(listAction)) : null;
 
   return (
     <div
@@ -439,7 +513,10 @@ export function TabBar({
           if (listOpen) setListOpen(false);
           else openTabList();
         }}
-        title={t("全部标签")}
+        title={
+          listShortcut ? t("全部标签（{key}）", { key: listShortcut }) : t("全部标签")
+        }
+        aria-label={t("全部标签")}
         className={cn(
           "mb-0.5 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground",
           listOpen && "bg-accent text-foreground",
@@ -585,57 +662,80 @@ export function TabBar({
         </div>
       )}
 
-      {/* v0.22.2 全部标签下拉：点击切换、行内 ✕ 关闭 */}
+      {/* v0.22.2 全部标签下拉：点击切换、行内 ✕ 关闭；
+          v0.71 顶部加筛选框 + 键盘 ↑/↓/Enter（mod+shift+l 直接呼出） */}
       {listOpen && (
         <div
           ref={listRef}
           data-tabs-list-panel=""
-          className="absolute z-50 max-h-64 min-w-[220px] overflow-y-auto rounded-md border bg-popover p-1 text-sm shadow-elevate"
+          className="absolute z-50 flex max-h-72 min-w-[240px] flex-col overflow-hidden rounded-md border bg-popover p-1 text-sm shadow-elevate"
           style={{ left: listPos.left, top: listPos.top }}
           onMouseDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={onListKeyDown}
         >
-          {tabs.map((tab, idx) => (
-            <div
-              key={tab.id}
-              className={cn(
-                "group flex items-center gap-1 rounded-sm pr-1 text-xs",
-                tab.id === activeId ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
-              )}
-            >
-              <button
-                type="button"
-                data-tabs-list-item={idx}
-                onClick={() => {
-                  onSelect(tab.id);
-                  setListOpen(false);
-                }}
-                className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left"
-              >
-                <span
+          <Input
+            ref={listInputRef}
+            data-tabs-list-filter=""
+            value={listQuery}
+            autoFocus
+            onChange={(e) => setListQuery(e.target.value)}
+            placeholder={t("筛选标签页…")}
+            aria-label={t("筛选标签页")}
+            className="mb-1 h-7 shrink-0 text-xs"
+          />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {listItems.map(({ tab, idx }) => {
+              const highlighted = tab.id === highlightedId;
+              return (
+                <div
+                  key={tab.id}
                   className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full",
-                    tab.id !== activeId && "opacity-60",
+                    "group flex items-center gap-1 rounded-sm pr-1 text-xs",
+                    highlighted ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
                   )}
-                  style={{ background: tagColors?.[tab.id] ?? tabColorOf(tab.id).solid }}
-                />
-                <span className="truncate">{`${idx + 1}. ${tab.title || t("新建标签")}`}</span>
-              </button>
-              <button
-                type="button"
-                data-tabs-close={idx}
-                title={t("关闭")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose(tab.id);
-                  if (tabs.length <= 1) setListOpen(false);
-                }}
-                className="rounded p-0.5 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover:opacity-100"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
+                >
+                  <button
+                    type="button"
+                    data-tabs-list-item={idx}
+                    data-tabs-list-id={tab.id}
+                    data-tabs-list-active={tab.id === activeId ? "true" : undefined}
+                    onMouseEnter={() => setListHighlightId(tab.id)}
+                    onClick={() => {
+                      onSelect(tab.id);
+                      setListOpen(false);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left"
+                  >
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        tab.id !== activeId && "opacity-60",
+                      )}
+                      style={{ background: tagColors?.[tab.id] ?? tabColorOf(tab.id).solid }}
+                    />
+                    <span className="truncate">{`${idx + 1}. ${tab.title || t("新建标签")}`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-tabs-close={idx}
+                    title={t("关闭")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onClose(tab.id);
+                      if (tabs.length <= 1) setListOpen(false);
+                    }}
+                    className="rounded p-0.5 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+            {listItems.length === 0 && (
+              <div className="px-2 py-2 text-xs text-muted-foreground">{t("无匹配项")}</div>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -191,3 +191,31 @@ describe("标题栏侧边栏收放按钮（v0.44.0）", () => {
     expect(btn.title).toBe("展开侧边栏（⌘E）");
   });
 });
+
+describe("顶栏 Git 按钮（v0.71）", () => {
+  it("未提供 onOpenGitView（插件停用）时不渲染", () => {
+    render(<AppMenu {...makeActions()} />);
+    expect(screen.queryByTestId("git-app-toggle")).toBeNull();
+  });
+
+  it("提供 onOpenGitView 时渲染：点击触发回调，提示含快捷键", () => {
+    const onOpenGitView = vi.fn();
+    render(
+      <AppMenu {...makeActions({ onOpenGitView, gitShortcut: "Ctrl+Shift+G" })} />,
+    );
+    const btn = screen.getByTestId("git-app-toggle");
+    expect(btn.title).toBe("打开 Git 窗口（Ctrl+Shift+G）");
+    expect(btn.querySelector("[data-git-dirty-dot]")).toBeNull();
+    fireEvent.click(btn);
+    expect(onOpenGitView).toHaveBeenCalledTimes(1);
+  });
+
+  it("gitDirty=true 时显示脏点，且按钮位于设置齿轮之前", () => {
+    render(<AppMenu {...makeActions({ onOpenGitView: () => {}, gitDirty: true })} />);
+    const btn = screen.getByTestId("git-app-toggle");
+    expect(btn.querySelector("[data-git-dirty-dot]")).toBeTruthy();
+    expect(btn.getAttribute("data-git-dirty")).toBe("true");
+    const settings = screen.getByTitle("设置（快捷键录制）");
+    expect(btn.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

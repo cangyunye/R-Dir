@@ -868,6 +868,22 @@ test.describe("23. 拖拽上传 + 全部标签下拉（v0.22.2）", () => {
     await panel.locator('[data-tabs-close="1"]').click();
     await expect(page.locator("[data-tab-idx]")).toHaveCount(1);
   });
+
+  test("R19b mod+shift+l 呼出全部标签并聚焦筛选框，按序号筛选后回车切换", async ({ page }) => {
+    await page.keyboard.press(`${MOD}+KeyT`);
+    await expect(page.locator("[data-tab-idx]")).toHaveCount(2);
+    await page.keyboard.press(`${MOD}+Shift+L`);
+    const panel = page.locator("[data-tabs-list-panel]");
+    await expect(panel).toBeVisible();
+    const filter = panel.locator("[data-tabs-list-filter]");
+    await expect(filter).toBeFocused();
+    // 输入序号 1 → 只命中第 1 个标签（两标签标题相同也能唯一定位）
+    await filter.fill("1");
+    await expect(panel.locator("[data-tabs-list-item]")).toHaveCount(1);
+    await filter.press("Enter");
+    await expect(page.locator('[data-tab-idx="0"]')).toHaveAttribute("data-tab-active", "true");
+    await expect(panel).toHaveCount(0);
+  });
 });
 
 test.describe("24. 标签栏右键菜单（v0.23）", () => {

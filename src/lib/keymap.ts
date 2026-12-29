@@ -61,6 +61,8 @@ export const ACTIONS: KeyAction[] = [
   A({ id: "jumpTab7", label: "跳转到第 7 个标签页", group: "标签页", win: "mod+7", mac: "mod+7" }),
   A({ id: "jumpTab8", label: "跳转到第 8 个标签页", group: "标签页", win: "mod+8", mac: "mod+8" }),
   A({ id: "jumpTab9", label: "跳转到第 9 个标签页", group: "标签页", win: "mod+9", mac: "mod+9" }),
+  // 右上角「全部标签」列表（带筛选的快速切换器；标签多于一屏时不用找列表按钮）
+  A({ id: "listTabs", label: "全部标签（快速切换标签）", group: "标签页", win: "mod+shift+l", mac: "mod+shift+l" }),
   // 分屏 / 窗格
   A({ id: "splitRow", label: "左右分屏", group: "分屏 / 窗格", win: "mod+\\", mac: "mod+\\" }),
   A({ id: "splitCol", label: "上下分屏", group: "分屏 / 窗格", win: "mod+j", mac: "mod+j" }),
@@ -92,6 +94,8 @@ export const ACTIONS: KeyAction[] = [
   A({ id: "commandPalette", label: "命令面板", group: "视图 / 全局", win: "mod+k / mod+shift+p", mac: "mod+k / mod+shift+p" }),
   // 标签收藏夹面板（mod+b：bookmark 联想；可在设置改键）
   A({ id: "openFavorites", label: "收藏夹（标签布局）", group: "视图 / 全局", win: "mod+b", mac: "mod+b" }),
+  // 顶栏 Git 按钮同款入口：打开活动窗格目录的 Git 视图（更改页）；非仓库给出提示
+  A({ id: "openGitView", label: "打开 Git 窗口", group: "工具", win: "mod+shift+g", mac: "mod+shift+g" }),
 ];
 
 export const isMac =

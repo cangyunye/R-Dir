@@ -599,6 +599,8 @@ function ToastIconSlot({ kind }: { kind?: "copy" | "cut" | "paste" }) {
 export default function App() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeId, setActiveId] = useState<number>(0);
+  /** v0.71 全部标签面板打开请求：快捷键 listTabs 每次触发递增，TabBar 监听后展开并聚焦筛选框 */
+  const [tabListTick, setTabListTick] = useState(0);
   /** v0.22.1（方案B）：保留挂载的标签树（含活动标签，最近激活优先）。
    *  切换标签用 React <Activity> 隐藏而非卸载——不重建虚拟列表行/每行右键菜单子树，
    *  sorted 等 useMemo 与滚动状态全部保留；超 KEEP_ALIVE_MAX 淘汰最旧（配合方案A
@@ -1936,6 +1938,26 @@ useEffect(() => {
     },
     [patchPane, showError, t, flashClipboardTip],
   );
+
+  /** v0.71 顶栏 Git 按钮 / mod+shift+g：打开活动窗格目录的 Git 视图（更改页）。
+   *  复用 openGitView（仓库根归一、同仓库已有视图则切过去、非仓库给出提示）。 */
+  const openGitViewForActivePane = useCallback(() => {
+    if (!pluginGit) {
+      showError(t("未启用（在「插件」分区开启）"));
+      return;
+    }
+    if (!activePanePath) return;
+    if (
+      isSftpPath(activePanePath) ||
+      isNfsPath(activePanePath) ||
+      isHttpPath(activePanePath) ||
+      activePanePath.startsWith("tags://")
+    ) {
+      showError(t("不是 Git 仓库：{path}", { path: activePanePath }));
+      return;
+    }
+    void openGitView(gitUrlOf(activePanePath, "changes"));
+  }, [pluginGit, activePanePath, showError, t, openGitView]);
 
   /** 退出 Git 视图：操作指定窗格，回到导航历史里最后一个非 git:// 的目录；
    *  没有这样的历史（如会话恢复直接落在 Git 视图）就留在当前目录的文件列表。 */
@@ -7155,6 +7177,7 @@ useEffect(() => {
     jumpTab7: () => jumpTab(7),
     jumpTab8: () => jumpTab(8),
     jumpTab9: () => jumpTab(9),
+    listTabs: () => setTabListTick((n) => n + 1),
     splitRow: () => splitPane("row"),
     splitCol: () => splitPane("col"),
     focusNextPane: () => focusNextPane(),
@@ -7227,6 +7250,7 @@ useEffect(() => {
     },
     openSyncDiff: () => toggleSyncDiff(),
     openGitDiff: () => setGitDiffOpen(true),
+    openGitView: () => openGitViewForActivePane(),
     toggleExtensions: () => toggleExtensions(),
     checkUpdate: () => void checkUpdate(false),
     openRepo: () => openRepo(),
@@ -7751,6 +7775,7 @@ useEffect(() => {
         onCloseRight={closeTabsToRight}
         onFavoriteTab={addFavorite}
         onOpenFavorites={() => setFavoritesOpen(true)}
+        openListTick={tabListTick}
         trailing={
           <AppMenu
             keymapVersion={keymapVer}
@@ -7833,6 +7858,9 @@ useEffect(() => {
             sidebarCollapsed={sidebarCollapsed}
             onToggleSidebar={toggleSidebar}
             sidebarShortcut={formatBinding(bindingOf(ACTIONS.find((a) => a.id === "toggleSidebar")!))}
+            onOpenGitView={pluginGit ? openGitViewForActivePane : undefined}
+            gitDirty={pluginGit && (gitBrief?.dirty ?? 0) > 0}
+            gitShortcut={formatBinding(bindingOf(ACTIONS.find((a) => a.id === "openGitView")!))}
             appName={appName}
             appVersion={appVersion}
             dark={effectiveDark}

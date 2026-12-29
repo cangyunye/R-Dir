@@ -13,6 +13,7 @@ import {
   FilePlus2,
   FolderOpen,
   FolderPlus,
+  GitBranch,
   GitCompare,
   Globe,
   Info,
@@ -150,6 +151,12 @@ export interface AppMenuActions {
   onToggleSidebar?: () => void;
   /** 当前平台的 toggleSidebar 键位显示文案（如 Ctrl+E / ⌘E） */
   sidebarShortcut?: string;
+  /** v0.71 顶栏 Git 按钮（设置齿轮左侧）：打开活动窗格目录的 Git 视图；Git 插件停用时不传 */
+  onOpenGitView?: () => void;
+  /** 当前仓库有未提交修改 → 按钮右上角显示琥珀色脏点（复用状态栏 gitBrief，不新增探测） */
+  gitDirty?: boolean;
+  /** 当前平台的 openGitView 键位显示文案（如 Ctrl+Shift+G） */
+  gitShortcut?: string;
 }
 
 /** 菜单项右侧的快捷键提示（按当前平台显示已配置键位） */
@@ -305,6 +312,32 @@ export function AppMenu(actions: AppMenuActions) {
           )}
         >
           <Eye className="h-4 w-4" />
+        </button>
+      )}
+      {/* v0.71 Git 快速入口：从任何本地目录一键打开 Git 窗口（更改页）；仓库内有未提交
+          修改时右上角亮琥珀色脏点。替代详情列表行首状态列（不再为每目录探测 git）。 */}
+      {actions.onOpenGitView && (
+        <button
+          type="button"
+          data-testid="git-app-toggle"
+          data-git-dirty={actions.gitDirty ? "true" : undefined}
+          onClick={actions.onOpenGitView}
+          aria-label={t("打开 Git 窗口")}
+          title={
+            actions.gitShortcut
+              ? t("打开 Git 窗口（{key}）", { key: actions.gitShortcut })
+              : t("打开 Git 窗口")
+          }
+          className="relative rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <GitBranch className="h-4 w-4" />
+          {actions.gitDirty && (
+            <span
+              data-git-dirty-dot=""
+              aria-hidden="true"
+              className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500"
+            />
+          )}
         </button>
       )}
       <button
