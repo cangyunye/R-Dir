@@ -62,6 +62,7 @@ import { isTopModalLayer } from "@/lib/modal-stack";
 import { findFiles, indexSearch, indexStatus, renameEntry, searchContent, dragOutFiles } from "@/lib/api";
 import { matchesSearchType, searchTypeParams, type SearchType } from "@/lib/filekind";
 import { isSftpPath, isNfsPath, isHttpPath } from "@/lib/sftp-path";
+import { tagDropAt } from "@/lib/tag-drop";
 import { canNativeDragOut, fileUriList, setHtml5Drag, setNativeDragOut } from "@/lib/native-drag";
 import {
   emitSearchDragHover,
@@ -956,6 +957,8 @@ export function SearchPanel({
   onError,
   onClose,
   indexPluginEnabled,
+  onDropTag,
+  onTagHover,
 }: {
   entries: FileEntry[];
   dir: string;
@@ -985,6 +988,10 @@ export function SearchPanel({
   onError: (msg: string) => void;
   /** 关闭搜索模态框（右上角 × / 遮罩点击 / Esc） */
   onClose: () => void;
+  /** 搜索拖拽指针链落到标签：只追加标签，不改搜索结果/FS */
+  onDropTag?: (tagId: string, paths: string[]) => void;
+  /** 搜索拖拽指针链悬停标签高亮 */
+  onTagHover?: (tagId: string | null) => void;
 }) {
   // v0.34.1 弹层栈登记（条件渲染，挂载即打开）
   useModalLayer("searchPanel", 50, true);
@@ -1144,10 +1151,14 @@ export function SearchPanel({
         document.body.style.userSelect = "";
         if (dragGhostRef.current) dragGhostRef.current.style.opacity = "0";
         pointerCancelRef.current = null;
+        onTagHover?.(null);
       };
-      const finishWith = (at: ReturnType<typeof resolveSearchDropAt>) => {
+      const finishWith = (at: ReturnType<typeof resolveSearchDropAt>, tagId: string | null) => {
         stop();
-        if (at.kind === "trash") {
+        if (tagId) {
+          finishSearchDrag("tagged");
+          onDropTag?.(tagId, paths);
+        } else if (at.kind === "trash") {
           finishSearchDrag("deleted");
           onTrashDelete(paths);
         } else if (at.kind === "cancel") {
@@ -1175,12 +1186,17 @@ export function SearchPanel({
           g.style.transform = `translate(${(e.clientX + 10) / z}px, ${(e.clientY + 20) / z}px)`;
           g.style.opacity = "1";
         }
+        const tagId = tagDropAt(e.clientX, e.clientY);
+        onTagHover?.(tagId);
         const at = resolveSearchDropAt(e.clientX, e.clientY, paths);
-        emitSearchDragHover(at.kind);
+        emitSearchDragHover(tagId ? null : at.kind);
       };
       const up = (e: MouseEvent) => {
         if (e.button !== 0) return; // 右键松开交给 contextmenu 取消
-        finishWith(resolveSearchDropAt(e.clientX, e.clientY, paths));
+        finishWith(
+          resolveSearchDropAt(e.clientX, e.clientY, paths),
+          tagDropAt(e.clientX, e.clientY),
+        );
       };
       const cancel = () => {
         stop();
@@ -1192,7 +1208,7 @@ export function SearchPanel({
       window.addEventListener("blur", cancel);
       document.body.style.userSelect = "none";
     },
-    [onDropCopy, onTrashDelete, sourcePaneId],
+    [onDropCopy, onTrashDelete, sourcePaneId, onDropTag, onTagHover],
   );
 
   /** 结果行 dragstart 分流（对齐 FileList 三路模式）：

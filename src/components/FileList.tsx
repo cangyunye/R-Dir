@@ -276,6 +276,8 @@ export function FileList({
   onRefresh,
   onDropPaths,
   onDragOverChange,
+  onDropTag,
+  onTagHover,
   onNewFolder,
   onNewFile,
   onShareDir,
@@ -375,6 +377,8 @@ export function FileList({
     targetPaneId: number,
   ) => void;
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  onDropTag?: (tagId: string, paths: string[]) => void;
+  onTagHover?: (tagId: string | null) => void;
   onNewFolder: () => void;
   onNewFile: () => void;
   /** v0.7：右键「分享此目录」 */
@@ -571,6 +575,8 @@ export function FileList({
     onClearSelection,
     onDropPaths,
     onDragOverChange,
+    onDropTag,
+    onTagHover,
   });
   /** 列表滚动容器 */
   const listScrollRef = useRef<HTMLDivElement>(null);

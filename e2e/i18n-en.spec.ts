@@ -254,6 +254,29 @@ test.describe("i18n 英文冒烟", () => {
     }
   });
 
+  test("标签拖拽反馈：为英文（标签投放新文案）", async ({ page }) => {
+    // 等启动闪屏卸载，避免 elementFromPoint 被全屏遮罩吃掉
+    await expect(page.locator('[class*="z-[9999]"]')).toHaveCount(0);
+    await page.evaluate(() => {
+      const src = document.querySelector('[data-path="/mock/home/Notes.txt"]')!;
+      const dst = document.querySelector('[data-tag-drop-id="red"]')!;
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      const r = dst.getBoundingClientRect();
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+        clientX: r.left + r.width / 2,
+        clientY: r.top + r.height / 2,
+      };
+      window.dispatchEvent(new DragEvent("dragover", init));
+      window.dispatchEvent(new DragEvent("drop", init));
+      src.dispatchEvent(new DragEvent("dragend", init));
+    });
+    await expect(page.locator("[data-toast]")).toContainText("Added 1 item(s) to “Red”");
+  });
+
   // 这几条依赖主仓把 @rdir/l10n bump 到含 v0.64 批次的 tag；bump 之前会显示中文原文而失败——
   // 这正是它该拦的：新文案写了 t() 却没把语言包带出来。
   test("硬编码中文补译（v0.64）：表格状态栏行列数、空目录提示、快速跳转无匹配为英文", async ({ page }) => {

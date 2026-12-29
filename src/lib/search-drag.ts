@@ -15,7 +15,7 @@ import type { FileEntry } from "./types";
  * finishSearchDrag(result) 恰好生效一次（首个调用者定结果），面板订阅 finish 恢复
  * 显示并做乐观行移除；OLE promise 收尾读到 finished=true 时不再重复收尾。
  */
-export type SearchDragResult = "deleted" | "cancelled" | "copied";
+export type SearchDragResult = "deleted" | "cancelled" | "copied" | "tagged";
 export type SearchDropKind = "trash" | "cancel";
 
 export interface SearchDragSession {

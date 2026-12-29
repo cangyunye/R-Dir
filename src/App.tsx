@@ -215,6 +215,7 @@ import { LanguageProvider } from "@/lib/LanguageProvider";
 import { serializeSession, serializeSessionTab, sessionSignature, sftpAuthorityId } from "@/lib/session";
 import { getNativeDragOut, probeNativeDragOut, setNativeDragOut, getHtml5Drag, setHtml5Drag, canNativeDragOut } from "@/lib/native-drag";
 import { dropTargetAt, type DropTarget } from "@/lib/drop-target";
+import { addPathsToTag, tagDropAt } from "@/lib/tag-drop";
 import { rootZoomFactor } from "@/lib/zoom";
 import {
   getSearchDrag,
@@ -711,6 +712,8 @@ export default function App() {
   } | null>(null);
   /** 拖拽悬停的目录条目（详情列表目录行 / 大图标文件夹图标）：投放 = 移入/复制进该目录 */
   const [dragDir, setDragDir] = useState<{ paneId: number; path: string } | null>(null);
+  /** 拖拽悬停中的左侧标签 id（Sidebar 高亮用；落点命中由 tagDropAt 统一解析） */
+  const [tagDropTarget, setTagDropTarget] = useState<string | null>(null);
   /** 应用发起的原生/HTML5 拖拽会话的跟手拖影（v0.49 特性4 补口）：Windows 原生
    *  CF_HDROP 拖拽时 WebView2 区域内系统拖拽影像不可见（实测「毫无抓住的感觉」），
    *  应用自渲染 DragGhost 内容；悬停目录条目时落点行显示「复制/移动到「目录名」」
@@ -4862,6 +4865,40 @@ useEffect(() => {
     [fileTags],
   );
 
+  /** 拖放回调常驻 window/Tauri 监听，需要同步可读的最新标签表 */
+  const fileTagsRef = useRef(fileTags);
+  useEffect(() => {
+    fileTagsRef.current = fileTags;
+  }, [fileTags]);
+
+  /** 标签投放：只追加，不移动/复制文件；重复项幂等。 */
+  const assignTagPaths = useCallback(
+    (tagId: string, paths: readonly string[]) => {
+      const def = tags.find((t) => t.id === tagId);
+      if (!def) return;
+      const res = addPathsToTag(fileTagsRef.current, tagId, paths);
+      if (res.added.length === 0 && res.already.length === 0) return;
+      if (res.added.length > 0) {
+        fileTagsRef.current = res.next;
+        saveFileTags(res.next);
+        setFileTags(res.next);
+        showInfo(
+          t("已添加 {n} 项到「{name}」", {
+            n: res.added.length,
+            name: tagLabel(def, tagNames),
+          }),
+        );
+      } else {
+        showInfo(t("所选项目已在「{name}」中", { name: tagLabel(def, tagNames) }));
+      }
+    },
+    [tags, tagNames, showInfo, t],
+  );
+
+  /** 常驻拖放监听持有旧闭包：经 ref 读取最新的标签落盘与高亮函数 */
+  const tagActionsRef = useRef({ assignTagPaths, setTagDropTarget });
+  tagActionsRef.current = { assignTagPaths, setTagDropTarget };
+
   /**
    * 标签视图中重命名条目（v0.31：标签作用于文件夹后可就地改名本体）。
    * 改名后迁移 fileTags / 快捷访问 / 别名里指向旧本体/旧子路径的键——目录改名
@@ -5623,6 +5660,7 @@ useEffect(() => {
       let lastAlt = false;
       let altPollAt = 0;
       const clear = () => {
+        tagActionsRef.current.setTagDropTarget(null);
         setDragOver(null);
         setDragDir(null);
         updateDropBadge(null);
@@ -5646,6 +5684,7 @@ useEffect(() => {
         op: "copy" | "move",
         alwaysPaneHighlight = false,
       ) => {
+        tagActionsRef.current.setTagDropTarget(null);
         const key = `${t?.paneId ?? ""}|${t?.dirPath ?? ""}|${op}|${alwaysPaneHighlight}`;
         if (key === lastKey) return;
         lastKey = key;
@@ -5672,6 +5711,39 @@ useEffect(() => {
           }
           const c = toClient(p.position);
           const native = getNativeDragOut();
+          const tagId = tagDropAt(c.x, c.y);
+          if (p.type === "drop") {
+            if (tagId) {
+              const paths = native ? native.paths : p.paths;
+              if (native?.search) finishSearchDrag("tagged");
+              tagActionsRef.current.assignTagPaths(tagId, paths);
+              clear();
+              setNativeDragOut(null);
+              return;
+            }
+          } else if (tagId) {
+            tagActionsRef.current.setTagDropTarget(tagId);
+            setDragOver(null);
+            setDragDir(null);
+            updateDropBadge(null);
+            emitSearchDragHover(null);
+            lastKey = "";
+            if (native) {
+              const searchEntries = native.search
+                ? (getSearchDrag()?.entries ?? native.entries)
+                : undefined;
+              showNativeGhost(
+                native.sourcePaneId,
+                native.paths,
+                "copy",
+                c.x,
+                c.y,
+                null,
+                searchEntries,
+              );
+            }
+            return;
+          }
           if (native) {
             // 搜索结果拖拽会话（feat/search-drag）：落点先解析专属投放区（右上角取消区/
             // 右下角垃圾箱），悬停经 emitSearchDragHover 通报面板渲染 zone 高亮与拖影提示行；
@@ -5835,6 +5907,7 @@ useEffect(() => {
     let lastKey = "";
     let lastOp: "copy" | "move" = "copy";
     let lastPos = { x: 0, y: 0 };
+    let lastTagId: string | null = null;
     let lastSwapTarget: number | null = null;
     const finishSwap = () => {
       setPaneSwap(null);
@@ -5868,6 +5941,7 @@ useEffect(() => {
       y: number,
       alwaysPaneHighlight = false,
     ) => {
+      setTagDropTarget(null);
       lastOp = op; // dragend 兜底投放用最近一次 dragover 的操作类型
       const key = `${t?.paneId ?? ""}|${t?.dirPath ?? ""}|${op}|${alwaysPaneHighlight}`;
       if (key === lastKey) return;
@@ -5890,6 +5964,38 @@ useEffect(() => {
         }
         return;
       }
+      const dragNative = getNativeDragOut();
+      const tagId =
+        dragNative || isInternal(e) ? tagDropAt(e.clientX, e.clientY) : null;
+      if (tagId) {
+        e.preventDefault();
+        if (isInternal(e)) seenInternal = true;
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        lastPos = { x: e.clientX, y: e.clientY };
+        lastTagId = tagId;
+        lastKey = "";
+        setTagDropTarget(tagId);
+        setDragOver(null);
+        setDragDir(null);
+        updateDropBadge(null);
+        emitSearchDragHover(null);
+        const html5 = getHtml5Drag();
+        const entries =
+          dragNative?.search || html5?.search
+            ? (getSearchDrag()?.entries ?? dragNative?.entries)
+            : undefined;
+        showNativeGhost(
+          dragNative?.sourcePaneId ?? html5?.sourcePaneId ?? null,
+          dragNative?.paths ?? html5?.paths ?? [],
+          "copy",
+          e.clientX,
+          e.clientY,
+          null,
+          entries,
+        );
+        return;
+      }
+      lastTagId = null;
       const native = getNativeDragOut();
       if (native) {
         if (!e.dataTransfer?.types.includes("Files")) return;
@@ -5973,11 +6079,13 @@ useEffect(() => {
       }
     };
     const finishDrag = () => {
+      setTagDropTarget(null);
       setDragOver(null);
       setDragDir(null);
       updateDropBadge(null);
       hideNativeGhost();
       lastKey = "";
+      lastTagId = null;
     };
     /** 文件拖拽投放（HTML5 / 原生 / dragend 兜底三条链路共用）：目录条目 → 移入/复制
      *  进该目录（同窗格、跨窗格都成立）；窗格级 → 跨窗格复制/移动。同窗格的窗格级
@@ -6004,6 +6112,25 @@ useEffect(() => {
         if (!Number.isNaN(source) && target !== null && target !== source) {
           swapPanePositions(source, target);
         }
+        return;
+      }
+      const dragNative = getNativeDragOut();
+      const tagId =
+        dragNative || isInternal(e) ? tagDropAt(e.clientX, e.clientY) : null;
+      if (tagId) {
+        e.preventDefault();
+        droppedAtRef.current = Date.now();
+        const html5 = getHtml5Drag();
+        const search = dragNative?.search || html5?.search ? getSearchDrag() : null;
+        const paths =
+          dragNative?.paths ??
+          html5?.paths ??
+          (e.dataTransfer?.getData("text/plain") ?? "").split(/\r?\n/).filter(Boolean);
+        finishDrag();
+        setHtml5Drag(null);
+        setNativeDragOut(null);
+        if (search) finishSearchDrag("tagged");
+        tagActionsRef.current.assignTagPaths(tagId, paths);
         return;
       }
       const native = getNativeDragOut();
@@ -6058,18 +6185,36 @@ useEffect(() => {
     const onDragEnd = (e: DragEvent) => {
       // 窗格交换拖拽收尾（松手 / Esc 取消 / 拖出窗口释放都会触发 dragend）
       finishSwap();
+      const html5Session = getHtml5Drag();
+      const searchSession = getSearchDrag();
+      const fallbackTagId = lastTagId;
       // HTML5 会话无论怎样收场都清掉（drop 已清，这里兜 Esc 取消 / 拖出窗口）
       setHtml5Drag(null);
-      // 搜索拖拽会话（feat/search-drag）：drop 已收尾时 no-op；Esc 取消（浏览器原生
-      // 取消 drag → dragend）与拖出窗口松手在此兜底恢复面板
-      if (getSearchDrag()) finishSearchDrag("cancelled");
       // dragend 阶段 dataTransfer 已进入保护模式（types 清空），用 dragover 里的标记
-      if (!seenInternal) return;
-      seenInternal = false;
-      if (Date.now() - droppedAtRef.current < 300 || leftWindow) {
+      if (!seenInternal) {
+        if (searchSession) finishSearchDrag("cancelled");
         finishDrag();
         return;
       }
+      seenInternal = false;
+      if (Date.now() - droppedAtRef.current < 300 || leftWindow) {
+        if (searchSession) finishSearchDrag("cancelled");
+        finishDrag();
+        return;
+      }
+      // DOM drop 被 webview 拦截时：鼠标最后悬停在标签上则按标签投放兜底
+      if (fallbackTagId) {
+        const fallbackPaths = html5Session?.paths ?? searchSession?.paths ?? [];
+        finishDrag();
+        if (searchSession) finishSearchDrag("tagged");
+        if (fallbackPaths.length > 0) {
+          tagActionsRef.current.assignTagPaths(fallbackTagId, fallbackPaths);
+        }
+        return;
+      }
+      // 搜索拖拽会话（feat/search-drag）：drop 已收尾时 no-op；Esc 取消（浏览器原生
+      // 取消 drag → dragend）与拖出窗口松手在此兜底恢复面板
+      if (searchSession) finishSearchDrag("cancelled");
       // DOM drop 被 webview 拦截的平台：dragend + 最近 dragover 坐标兜底完成投放
       const row = (e.target as HTMLElement | null)?.closest?.("[data-pane-id]") as HTMLElement | null;
       const source = row ? Number(row.dataset.paneId) : null;
@@ -7293,6 +7438,8 @@ useEffect(() => {
     onRefresh: refreshPane,
     onDropPaths: (src, paths, op, target) => void doDropPaths(src, paths, op, target),
     onDragOverChange: setDragOver,
+    onDropTag: assignTagPaths,
+    onTagHover: setTagDropTarget,
     onActivate: setActivePane,
     onRatioChange,
     onNewFolder: (paneId) => void createAndRename(paneId, "dir"),
@@ -7437,6 +7584,7 @@ useEffect(() => {
     refreshPane,
     doDropPaths,
     doDropIntoDir,
+    assignTagPaths,
     setPaneViewMode,
     setPaneIconSize,
     setIconPosition,
@@ -7729,6 +7877,7 @@ useEffect(() => {
           onTagsFullHint={tagsFullHint}
           activeTagId={activePane?.tagId ?? null}
           onSelectTag={(tagId) => navigate(`tags://${tagId}`)}
+          tagDropTargetId={tagDropTarget}
           sftpServers={plugins?.find((p) => p.id === "sftp")?.enabled === false ? [] : sftp.servers}
           onSftpOpen={sftp.openServer}
           onSftpDisconnect={sftp.disconnect}
@@ -7811,6 +7960,8 @@ useEffect(() => {
             // feat/search-drag：搜索结果拖拽 = 复制到窗格/目录、垃圾箱删除（可撤销）
             onDropCopy={doSearchDropCopy}
             onTrashDelete={doSearchTrashDelete}
+            onDropTag={assignTagPaths}
+            onTagHover={setTagDropTarget}
             onError={showError}
             // v0.48：全盘索引插件启用时，Ctrl+F 的默认检索引擎 = 全盘索引
             indexPluginEnabled={plugins?.some((p) => p.id === "index-search" && p.enabled) ?? false}

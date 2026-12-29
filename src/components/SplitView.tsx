@@ -119,6 +119,10 @@ export interface PaneHandlers {
   ) => void;
   /** 拖拽悬停目标变化 */
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  /** 拖到左侧标签：只追加标签，不复制/移动文件 */
+  onDropTag: (tagId: string, paths: string[]) => void;
+  /** 拖拽悬停左侧标签高亮（null = 清除） */
+  onTagHover: (tagId: string | null) => void;
   onActivate: (paneId: number) => void;
   onRatioChange: (splitId: number, ratio: number) => void;
   /** 空白右键菜单（作用于指定窗格） */
@@ -674,6 +678,8 @@ const PaneView = memo(function PaneView({
         onRefresh={() => h.onRefresh(pane.id)}
         onDropPaths={(src, paths, op, target) => h.onDropPaths(src, paths, op, target)}
         onDragOverChange={h.onDragOverChange}
+        onDropTag={h.onDropTag}
+        onTagHover={h.onTagHover}
         onNewFolder={() => h.onNewFolder(pane.id)}
         onNewFile={() => h.onNewFile(pane.id)}
         onShareDir={(dir) => h.onShareDir(dir)}
@@ -768,6 +774,8 @@ const PaneView = memo(function PaneView({
         onRefresh={() => h.onRefresh(pane.id)}
         onDropPaths={(src, paths, op, target) => h.onDropPaths(src, paths, op, target)}
         onDragOverChange={h.onDragOverChange}
+        onDropTag={h.onDropTag}
+        onTagHover={h.onTagHover}
         onNewFolder={() => h.onNewFolder(pane.id)}
         onNewFile={() => h.onNewFile(pane.id)}
         onShareDir={(dir) => h.onShareDir(dir)}
@@ -849,6 +857,8 @@ const PaneView = memo(function PaneView({
             onDropPaths={(src, paths, op, target) => h.onDropPaths(src, paths, op, target)}
             onDropIntoDir={(paths, op, dir) => h.onDropIntoDir(pane.id, paths, op, dir)}
             onDragOverChange={h.onDragOverChange}
+            onDropTag={h.onDropTag}
+            onTagHover={h.onTagHover}
             onNewFolder={() => h.onNewFolder(pane.id)}
             onNewFile={() => h.onNewFile(pane.id)}
             onPaste={() => h.onPaste(pane.id)}

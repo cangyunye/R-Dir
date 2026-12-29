@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { tagDropAt } from "@/lib/tag-drop";
 import { measureZoomRatio } from "@/lib/zoom";
 import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
 
@@ -74,6 +75,10 @@ export interface DragRubberBandOptions {
    *  位置仍由 ghostRef 命令式 transform 驱动。 */
   onDragActiveChange?: (s: { paths: string[]; op: "copy" | "move" } | null) => void;
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  /** 拖拽悬停左侧标签（null = 离开标签）；仅指针链，原生/HTML5 链路由 App 处理 */
+  onTagHover?: (tagId: string | null) => void;
+  /** 松手落在标签上：调用方只追加标签，不移动/复制文件 */
+  onDropTag?: (tagId: string, paths: string[]) => void;
 }
 
 export interface DragRubberBand {
@@ -126,6 +131,12 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
   const zoomRatioRef = useRef<number | null>(null);
   /** 拖影换算比（懒量：拖拽激活时量 ghost 的 DOM 父元素一次；zoom 中途不变） */
   const ghostRatioRef = useRef<number | null>(null);
+  const lastTagRef = useRef<string | null>(null);
+  const reportTagHover = (tagId: string | null) => {
+    if (lastTagRef.current === tagId) return;
+    lastTagRef.current = tagId;
+    optsRef.current.onTagHover?.(tagId);
+  };
 
   const cleanupDrag = () => {
     window.removeEventListener("mousemove", onWinMouseMove);
@@ -151,6 +162,7 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
       optsRef.current.onDragActiveChange?.(null);
     }
     optsRef.current.onDragOverChange(null);
+    reportTagHover(null);
   };
 
   const onWinMouseMove = (e: MouseEvent) => {
@@ -184,19 +196,32 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
           dragStateRef.current = { paths: [...cand.paths], op };
           opts.onDragActiveChange?.(dragStateRef.current);
         }
-        // 目标检测（仅变化时通知，避免高频重渲染）
-        const hit = opts.resolveTarget(e.clientX, e.clientY, cand.paths);
-        const folder = hit.dirPath;
-        if (folder !== hoverRef.current) {
-          hoverRef.current = folder;
-          opts.onHoverChange?.(folder);
-        }
-        if (hit.paneId !== lastTargetRef.current || op !== lastOpRef.current) {
-          lastTargetRef.current = hit.paneId;
-          lastOpRef.current = op;
-          opts.onDragOverChange(
-            hit.paneId !== null ? { targetPaneId: hit.paneId, op } : null,
-          );
+        // 目标检测（仅变化时通知，避免高频重渲染）：左侧标签优先于窗格/文件夹
+        const tagId = tagDropAt(e.clientX, e.clientY);
+        reportTagHover(tagId);
+        if (tagId) {
+          if (lastTargetRef.current !== null) {
+            lastTargetRef.current = null;
+            opts.onDragOverChange(null);
+          }
+          if (hoverRef.current !== null) {
+            hoverRef.current = null;
+            opts.onHoverChange?.(null);
+          }
+        } else {
+          const hit = opts.resolveTarget(e.clientX, e.clientY, cand.paths);
+          const folder = hit.dirPath;
+          if (folder !== hoverRef.current) {
+            hoverRef.current = folder;
+            opts.onHoverChange?.(folder);
+          }
+          if (hit.paneId !== lastTargetRef.current || op !== lastOpRef.current) {
+            lastTargetRef.current = hit.paneId;
+            lastOpRef.current = op;
+            opts.onDragOverChange(
+              hit.paneId !== null ? { targetPaneId: hit.paneId, op } : null,
+            );
+          }
         }
       }
       return;
@@ -229,11 +254,16 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
     if (cand) {
       dragCandRef.current = null;
       if (dragActiveRef.current) {
-        const hit = opts.resolveTarget(e.clientX, e.clientY, cand.paths);
+        const tagId = tagDropAt(e.clientX, e.clientY);
+        const hit = tagId
+          ? { paneId: null, dirPath: null }
+          : opts.resolveTarget(e.clientX, e.clientY, cand.paths);
         const op = lastOpRef.current;
         const folder = hoverRef.current;
         cleanupDrag();
-        if (hit.dirPath !== null) {
+        if (tagId) {
+          if (cand.paths.length > 0) opts.onDropTag?.(tagId, cand.paths);
+        } else if (hit.dirPath !== null) {
           opts.onDropIntoDir?.(cand.paths, op, hit.dirPath);
         } else if (
           hit.paneId !== null &&

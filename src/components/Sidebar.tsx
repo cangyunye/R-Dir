@@ -195,6 +195,7 @@ export function Sidebar({
   onTagsFullHint,
   activeTagId,
   onSelectTag,
+  tagDropTargetId,
   sftpServers,
   onSftpOpen,
   onSftpDisconnect,
@@ -241,6 +242,8 @@ export function Sidebar({
   onTagsFullHint: () => void;
   activeTagId: string | null;
   onSelectTag: (tagId: string) => void;
+  /** 拖拽悬停中的标签 id（App 全局拖拽落点状态驱动；null/undefined = 无） */
+  tagDropTargetId?: string | null;
   /** SFTP 远程服务器（v0.2） */
   sftpServers: SftpServerView[];
   onSftpOpen: (sv: SftpServerView) => void;
@@ -917,6 +920,9 @@ export function Sidebar({
                   <button
                     onClick={() => onSelectTag(tag.id)}
                     onAuxClick={(e) => e.button === 1 && (e.preventDefault(), onMiddleOpen(`tags://${tag.id}`))}
+                    data-tag-drop-id={tag.id}
+                    data-tag-drop-active={tagDropTargetId === tag.id ? "" : undefined}
+                    style={{ "--tag-drop-color": tag.color } as React.CSSProperties}
                     title={
                       t("查看「{name}」标签的文件", { name: tagLabel(tag, tagNames) }) +
                       (count > 0 ? t("（{n} 项）", { n: count }) : "")
@@ -929,6 +935,8 @@ export function Sidebar({
                         : count === 0
                           ? "text-muted-foreground/70 hover:bg-muted"
                           : "text-foreground hover:bg-muted",
+                      tagDropTargetId === tag.id &&
+                        "bg-[color-mix(in_srgb,var(--tag-drop-color)_16%,transparent)] ring-2 ring-inset ring-[var(--tag-drop-color)]",
                     )}
                   >
                     <span
