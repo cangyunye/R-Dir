@@ -5636,6 +5636,7 @@ useEffect(() => {
       let lastAlt = false;
       let altPollAt = 0;
       const clear = () => {
+        tagActionsRef.current.setTagDropTarget(null);
         setDragOver(null);
         setDragDir(null);
         updateDropBadge(null);
@@ -5659,6 +5660,7 @@ useEffect(() => {
         op: "copy" | "move",
         alwaysPaneHighlight = false,
       ) => {
+        tagActionsRef.current.setTagDropTarget(null);
         const key = `${t?.paneId ?? ""}|${t?.dirPath ?? ""}|${op}|${alwaysPaneHighlight}`;
         if (key === lastKey) return;
         lastKey = key;
@@ -5685,6 +5687,39 @@ useEffect(() => {
           }
           const c = toClient(p.position);
           const native = getNativeDragOut();
+          const tagId = tagDropAt(c.x, c.y);
+          if (p.type === "drop") {
+            if (tagId) {
+              const paths = native ? native.paths : p.paths;
+              if (native?.search) finishSearchDrag("tagged");
+              tagActionsRef.current.assignTagPaths(tagId, paths);
+              clear();
+              setNativeDragOut(null);
+              return;
+            }
+          } else if (tagId) {
+            tagActionsRef.current.setTagDropTarget(tagId);
+            setDragOver(null);
+            setDragDir(null);
+            updateDropBadge(null);
+            emitSearchDragHover(null);
+            lastKey = "";
+            if (native) {
+              const searchEntries = native.search
+                ? (getSearchDrag()?.entries ?? native.entries)
+                : undefined;
+              showNativeGhost(
+                native.sourcePaneId,
+                native.paths,
+                "copy",
+                c.x,
+                c.y,
+                null,
+                searchEntries,
+              );
+            }
+            return;
+          }
           if (native) {
             // 搜索结果拖拽会话（feat/search-drag）：落点先解析专属投放区（右上角取消区/
             // 右下角垃圾箱），悬停经 emitSearchDragHover 通报面板渲染 zone 高亮与拖影提示行；
