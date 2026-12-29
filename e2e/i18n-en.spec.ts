@@ -33,6 +33,16 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.getByText("0 = unlimited", { exact: true })).toBeVisible();
   });
 
+  test("关于：更新日志（v0.72）为英文", async ({ page }) => {
+    await page.getByTitle("Settings (shortcut recording)").click();
+    await page.getByRole("button", { name: "About", exact: true }).click();
+    const view = page.locator("[data-settings-view]");
+    await expect(view.getByText("Changelog", { exact: true })).toBeVisible();
+    await expect(view.getByText(/The latest 5 versions are bundled/)).toBeVisible();
+    await expect(view.getByRole("button", { name: "Load more" })).toBeVisible();
+    await expect(view.getByRole("button", { name: "View on GitHub" })).toBeVisible();
+  });
+
   test("应用菜单：条目为英文", async ({ page }) => {
     await page.getByTitle("App menu").click();
     await expect(page.getByRole("menuitem", { name: /New tab/ })).toBeVisible();

@@ -36,7 +36,8 @@ test.describe("右键配置与快捷链接", () => {
     await shellSwitch.click();
     // mock 注册后三处状态全 ✓
     await expect(page.getByText("✓ 目录 · ✓ 目录空白处 · ✓ 任意文件")).toBeVisible();
-    await page.keyboard.press("Escape");
+    // v0.72 设置改为全屏标签页：Esc 不再关闭，用标题栏关闭按钮回到文件视图
+    await page.locator('[data-settings-view] button[title="关闭"]').click();
 
     // 右键出现「快捷链接」组；展开后点「创建快捷方式」
     await page.locator(`[data-path="${HOME}/Notes.txt"]`).click({ button: "right" });

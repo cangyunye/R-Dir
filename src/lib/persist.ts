@@ -1070,3 +1070,25 @@ export function saveDiffIgnorePatterns(patterns: string[]): void {
     /* ignore */
   }
 }
+
+// ---- v0.72 更新日志：已读版本（NEW 徽标：版本号大于此值的条目视为未读） ----
+const CHANGELOG_SEEN_VERSION_KEY = "rfm.changelog-seen-version";
+
+export function loadChangelogSeenVersion(): string | null {
+  try {
+    const v = localStorage.getItem(CHANGELOG_SEEN_VERSION_KEY);
+    return v && /^\d+\.\d+\.\d+/.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveChangelogSeenVersion(version: string): void {
+  try {
+    if (version && /^\d+\.\d+\.\d+/.test(version)) {
+      localStorage.setItem(CHANGELOG_SEEN_VERSION_KEY, version);
+    }
+  } catch {
+    /* ignore */
+  }
+}

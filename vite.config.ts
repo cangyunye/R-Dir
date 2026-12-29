@@ -6,6 +6,8 @@ import { fileURLToPath, URL } from "node:url";
 import process from "node:process";
 // @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
+// @ts-expect-error tools 下的 mjs 插件不带类型声明（vite.config 不参与 tsc 检查）
+import { recentChangelogPlugin } from "./tools/vite-plugin-changelog.mjs";
 const host = process.env.TAURI_DEV_HOST;
 
 // 构建期注入应用版本：web 模式没有 Tauri 的 getVersion，前端用它兜底
@@ -15,7 +17,7 @@ const pkg = JSON.parse(
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), recentChangelogPlugin()],
   /** 应用版本（package.json）：Tauri 下 getVersion() 优先，web 模式用它兜底 */
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   resolve: {

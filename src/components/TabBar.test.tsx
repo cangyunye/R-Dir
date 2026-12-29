@@ -28,6 +28,35 @@ function setup(overrides: Partial<Parameters<typeof TabBar>[0]> = {}) {
   return { props, container, rerender };
 }
 
+describe("TabBar 设置伪标签（v0.72）", () => {
+  it("渲染在真实标签之后，点击切换/关闭，且设置激活时真实标签不高亮", () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    const { container } = setup({
+      utilityTab: {
+        title: "设置",
+        icon: <span data-test-icon="">⚙</span>,
+        active: true,
+        onSelect,
+        onClose,
+      },
+    });
+    const el = container.querySelector("[data-utility-tab='settings']") as HTMLElement;
+    expect(el).toBeTruthy();
+    expect(el.textContent).toContain("设置");
+    expect(el.getAttribute("data-tab-active")).toBe("true");
+    // 真实标签与设置伪标签互斥高亮
+    expect(container.querySelector("[data-tab-idx='0']")?.getAttribute("data-tab-active")).toBeNull();
+    // 伪标签不进入拖拽排序索引
+    expect(container.querySelectorAll("[data-tab-idx]").length).toBe(2);
+    fireEvent.click(el);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    fireEvent.click(container.querySelector("[data-utility-tab-close]") as HTMLElement);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("TabBar", () => {
   // 回归：以前 mousedown 只写 ref 不触发重渲染，全局 move/up 监听从未挂载 → 拖不动
   it("左键按住标签拖到另一个标签上触发重排", () => {

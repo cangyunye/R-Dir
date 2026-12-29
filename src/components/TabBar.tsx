@@ -85,6 +85,7 @@ export function TabBar({
   tagColors,
   tabIcons,
   openListTick,
+  utilityTab,
 }: {
   tabs: TabItem[];
   activeId: number;
@@ -114,6 +115,15 @@ export function TabBar({
   tabIcons?: Record<number, React.ReactNode>;
   /** v0.71 快捷键「全部标签」（mod+shift+l）每次触发递增 → 打开全部标签面板并聚焦筛选框 */
   openListTick?: number;
+  /** v0.72 设置伪标签：固定在真实标签之后、新建按钮之前；独立于 tabs 状态，
+   *  不参与拖拽排序/重命名/收藏/会话，仅提供标签外观的切换与关闭 */
+  utilityTab?: {
+    title: string;
+    icon?: React.ReactNode;
+    active: boolean;
+    onSelect: () => void;
+    onClose: () => void;
+  };
 }) {
   /** 是否处于按住状态（true 才挂载全局 move/up 监听，避免之前只写 ref 不触发重渲染导致拖不动） */
   const [dragging, setDragging] = useState(false);
@@ -387,7 +397,7 @@ export function TabBar({
           const color = tabColorOf(tab.id);
           // 标签虚拟视图：芯片整体换成标签本色（深浅文字按标签色亮度自适应）
           const tagC = tagColors?.[tab.id];
-          const active = tab.id === activeId;
+          const active = tab.id === activeId && !utilityTab?.active;
           return (
             <div
               key={tab.id}
@@ -492,6 +502,75 @@ export function TabBar({
             </div>
           );
         })}
+        {/* v0.72 设置伪标签：视觉与真实标签一致，但不参与拖拽排序/右键菜单/会话 */}
+        {utilityTab && (
+          <div
+            role="button"
+            tabIndex={0}
+            data-utility-tab="settings"
+            data-tab-active={utilityTab.active ? "true" : undefined}
+            onClick={utilityTab.onSelect}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                utilityTab.onSelect();
+              }
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                utilityTab.onClose();
+              }
+            }}
+            style={
+              {
+                "--tab-c": "oklch(0.58 0.04 255)",
+                "--tab-fg": "white",
+                "--tab-deep": "oklch(0.32 0.05 255)",
+              } as React.CSSProperties
+            }
+            className={cn(
+              "rdirtab group relative flex min-w-0 max-w-52 shrink cursor-pointer items-center gap-1.5 rounded-t-md border border-b-0 px-2.5 text-xs",
+              utilityTab.active
+                ? "h-[30px] border-transparent bg-[var(--tab-active-bg)] text-[var(--tab-active-fg)]"
+                : "h-[26px] border-transparent bg-[var(--tab-idle-bg)] text-muted-foreground hover:bg-[var(--tab-idle-hover-bg)]",
+            )}
+            title={utilityTab.title}
+          >
+            {utilityTab.icon}
+            <span className="truncate">{utilityTab.title}</span>
+            <span
+              role="button"
+              tabIndex={0}
+              data-utility-tab-close=""
+              onClick={(e) => {
+                e.stopPropagation();
+                utilityTab.onClose();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  utilityTab.onClose();
+                }
+              }}
+              className={cn(
+                "shrink-0 rounded p-0.5",
+                utilityTab.active
+                  ? "hover:bg-[var(--tab-x-hover)]"
+                  : "opacity-0 hover:bg-muted group-hover:opacity-60",
+              )}
+            >
+              <X className="h-3 w-3" />
+            </span>
+            {utilityTab.active && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--tab-c)]"
+              />
+            )}
+          </div>
+        )}
         {/* v0.54 新建标签页按钮贴在最后一个标签右侧（浏览器式），比原先右上角常驻区更近；
             shrink-0 保证标签收缩挤压时不被 overflow-hidden 裁掉 */}
         <Button
@@ -699,7 +778,9 @@ export function TabBar({
                     type="button"
                     data-tabs-list-item={idx}
                     data-tabs-list-id={tab.id}
-                    data-tabs-list-active={tab.id === activeId ? "true" : undefined}
+                    data-tabs-list-active={
+                      tab.id === activeId && !utilityTab?.active ? "true" : undefined
+                    }
                     onMouseEnter={() => setListHighlightId(tab.id)}
                     onClick={() => {
                       onSelect(tab.id);
@@ -710,7 +791,7 @@ export function TabBar({
                     <span
                       className={cn(
                         "h-1.5 w-1.5 shrink-0 rounded-full",
-                        tab.id !== activeId && "opacity-60",
+                        (tab.id !== activeId || utilityTab?.active) && "opacity-60",
                       )}
                       style={{ background: tagColors?.[tab.id] ?? tabColorOf(tab.id).solid }}
                     />

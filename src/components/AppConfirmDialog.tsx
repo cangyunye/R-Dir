@@ -70,7 +70,7 @@ export function AppConfirmDialog({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="w-[360px] max-w-[92vw] rounded-lg border bg-background p-4 shadow-xl">
+      <div className="w-[420px] max-w-[92vw] rounded-lg border bg-background p-4 shadow-xl">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <TriangleAlert
             className={`h-4 w-4 ${req.danger ? "text-destructive" : "text-amber-500"}`}

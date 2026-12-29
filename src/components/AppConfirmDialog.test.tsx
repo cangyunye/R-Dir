@@ -34,6 +34,29 @@ describe("AppConfirmDialog", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it("更新提示三按钮（长英文标签）在 420px 卡片内可单行排布，且保留 flex-wrap 兜底", () => {
+    render(
+      <AppConfirmDialog
+        req={{
+          title: "New version v0.69.0 found",
+          message: "Current version v0.66.0. Download and install v0.69.0 from GitHub now?",
+          cancelLabel: "Later",
+          altLabel: "Go to download page",
+          confirmLabel: "Update now",
+        }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+        onAlt={vi.fn()}
+      />,
+    );
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(buttons).toEqual(["Later", "Go to download page", "Update now"]);
+    const card = screen.getByText("New version v0.69.0 found").closest("div.w-\\[420px\\]");
+    expect(card).toBeTruthy();
+    const footer = screen.getByText("Later").parentElement!;
+    expect(footer.className).toContain("flex-wrap");
+  });
+
   it("缺少 onAlt 回调时即使给了 altLabel 也不渲染第三按钮", () => {
     render(
       <AppConfirmDialog

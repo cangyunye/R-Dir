@@ -63,10 +63,13 @@ function setup(over: Partial<Parameters<typeof SettingsDialog>[0]> = {}) {
       onOpenDocs={() => {}}
       onCheckUpdate={() => {}}
       onOpenFavorites={() => {}}
+      onOpenChangelog={() => {}}
       {...over}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
+  if (over.active !== false) {
+    fireEvent.click(screen.getByRole("button", { name: "打开方式" }));
+  }
   return { onRemoveOpener, onSetOpenerExtensions, onAddOpener, onThemeModeChange };
 }
 
@@ -303,5 +306,25 @@ describe("SettingsDialog 预览展示位置（v0.54）", () => {
     expect(onPreviewSheetSearchBudgetChange).toHaveBeenCalledWith(4096);
     fireEvent.change(input, { target: { value: "-5" } });
     expect(onPreviewSheetSearchBudgetChange).toHaveBeenCalledWith(0);
+  });
+});
+
+describe("SettingsDialog 设置标签页与更新日志（v0.72）", () => {
+  it("关于分区内嵌更新日志（内置最近版本）并可打开 GitHub CHANGELOG", () => {
+    const onOpenChangelog = vi.fn();
+    setup({ onOpenChangelog, appVersion: "0.72.0" });
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    expect(screen.getByText("更新日志")).toBeTruthy();
+    expect(screen.getByText("v0.72.0")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /在 GitHub 查看/ }));
+    expect(onOpenChangelog).toHaveBeenCalledTimes(1);
+  });
+
+  it("非激活状态保持挂载但以 hidden 隐藏（切标签回来状态不丢）", () => {
+    setup({ active: false });
+    const root = document.querySelector("[data-settings-view]") as HTMLElement;
+    expect(root).toBeTruthy();
+    expect(root.className).toContain("invisible");
+    expect(root.getAttribute("aria-hidden")).toBe("true");
   });
 });

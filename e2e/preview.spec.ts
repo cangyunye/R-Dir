@@ -929,7 +929,8 @@ test.describe("表格预览与原生图标（v0.55）", () => {
     await expect(page.getByTestId("sheet-palette-theme")).toHaveAttribute("aria-pressed", "true");
     await expect(html).toHaveAttribute("data-sheet-palette", "theme");
     expect(await page.evaluate(() => localStorage.getItem("rfm.sheet-palette"))).toBe("theme");
-    await page.keyboard.press("Escape");
+    // v0.72 设置改为全屏标签页：Esc 不再关闭，用标题栏关闭按钮
+    await page.locator('[data-settings-view] button[title="关闭"]').click();
     await expect(page.getByTestId("sheet-palette-theme")).toBeHidden();
 
     /** 表面 / 强调色 / 选区随 <html> 的 token；并校验可读性阈值（内置主题下必须达标） */

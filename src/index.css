@@ -537,6 +537,13 @@ html:not([data-anim="elegant"]) [data-slot="dialog-content"] {
   background: var(--glass-nav, linear-gradient(180deg, oklch(1 0 0 / 6%), oklch(1 0 0 / 2%)));
 }
 
+/* v0.72 设置页：占满标签栏下方内容区（无遮罩、无圆角/外阴影；覆盖 .settings-glass/.dark 的圆角阴影） */
+.settings-glass.settings-page,
+.dark .settings-glass.settings-page {
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* —— 滚动条：跟随面板皮肤（右侧内容区 + 左侧导航）——
    胶囊滑块 + 透明轨道，默认中性灰、悬停/拖动渐变主题强调色（浅色蓝 / 深色金）。
    --muted-foreground 与 --primary 已被皮肤及主题包重定义，滚动条随之自动换色。 */

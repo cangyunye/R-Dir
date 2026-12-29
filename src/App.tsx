@@ -233,6 +233,7 @@ import {
   type AvailableUpdate,
   type UpdateProgress,
 } from "@/lib/update";
+import { CHANGELOG_PAGE_URL } from "@/lib/changelogRemote";
 import {
   loadCustomQuick,
   loadFileTags,
@@ -291,7 +292,7 @@ import { shareStopByDir, shareList, type IconPositionMap } from "@/lib/api";
 import { loadAutoArrangeDirs, saveAutoArrangeDirs } from "@/lib/persist";
 import { type ClipOp, type IconSize, type ViewMode } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Download, GitBranch, Scissors } from "lucide-react";
+import { AlertCircle, Bird, Check, ClipboardCheck, ClipboardPaste, Download, GitBranch, Scissors, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PropertiesDialog } from "@/components/PropertiesDialog";
 import { BatchRenameDialog } from "@/components/BatchRenameDialog";
@@ -596,6 +597,22 @@ function ToastIconSlot({ kind }: { kind?: "copy" | "cut" | "paste" }) {
   );
 }
 
+/** v0.72 设置伪标签激活时仍放行的应用级快捷键；文件/窗格操作类一律屏蔽，避免误操作后台窗格 */
+const SETTINGS_ALLOWED_ACTION_IDS = new Set([
+  "newTab",
+  "closeTab",
+  "nextTab",
+  "prevTab",
+  "reopenTab",
+  "openSettings",
+  "commandPalette",
+  "openFavorites",
+  "listTabs",
+  "toggleTheme",
+  "toggleThemeStudio",
+  "refresh",
+]);
+
 export default function App() {
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeId, setActiveId] = useState<number>(0);
@@ -865,16 +882,30 @@ export default function App() {
       return !prev;
     });
   }, []);
-  /** 设置 / 快捷键一览对话框 */
+  /** v0.72 设置伪标签：settingsOpen = 设置标签存在标签栏；settingsActive = 当前显示设置视图 */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsActive, setSettingsActive] = useState(false);
+  const settingsActiveRef = useRef(false);
+  settingsActiveRef.current = settingsActive;
   /** v0.54 快捷键一览弹层（F1 / ⋮ 菜单；只读键位表，改键仍在设置） */
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   // v0.29.0 设置分区跳转：非 null 时打开设置并滚动到该分区（常用条「＋」入口）
   const [settingsJump, setSettingsJump] = useState<SettingsSectionId | null>(null);
-  const openQuickToolsSettings = useCallback(() => {
-    setSettingsJump("quickTools");
+  /** v0.72 打开/聚焦设置标签（jump 可选定位分区） */
+  const openSettings = useCallback((jump?: SettingsSectionId | null) => {
+    if (jump) setSettingsJump(jump);
     setSettingsOpen(true);
+    setSettingsActive(true);
   }, []);
+  /** v0.72 关闭设置标签（卸载设置视图，回到原文件标签） */
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsActive(false);
+    setSettingsJump(null);
+  }, []);
+  const openQuickToolsSettings = useCallback(() => {
+    openSettings("quickTools");
+  }, [openSettings]);
   /** 应用名 / 版本：Tauri 运行时识别（Windows 任务栏与应用内一致，均为 productName） */
   const [appName, setAppName] = useState("R-Dir");
   const [appVersion, setAppVersion] = useState("");
@@ -1518,6 +1549,13 @@ useEffect(() => {
   const openDocs = useCallback(() => {
     void apiOpenExternal(DOCS_URL).catch((e) => showError(t("打开使用指南失败：{msg}", { msg: String(e) })));
   }, [showError]);
+
+  /** v0.72 打开完整 CHANGELOG.md（更新日志「在 GitHub 查看」） */
+  const openChangelog = useCallback(() => {
+    void apiOpenExternal(CHANGELOG_PAGE_URL).catch((e) =>
+      showError(t("打开更新日志失败：{msg}", { msg: String(e) })),
+    );
+  }, [showError, t]);
 
   /** v0.65 应用内更新：下载/验签/安装并重启（插件完成，失败回到可重试状态） */
   const installUpdate = useCallback(
@@ -3476,6 +3514,7 @@ useEffect(() => {
     };
     setTabs((ts) => [...ts, tab]);
     setActiveId(tab.id);
+    setSettingsActive(false);
   }, [activePane, homePath]);
 
   // v0.46 系统打开转发：目录 → 新标签；文件 → 父目录新标签并选中
@@ -3527,7 +3566,10 @@ useEffect(() => {
     [activeId],
   );
 
-  const selectTab = useCallback((id: number) => setActiveId(id), []);
+  const selectTab = useCallback((id: number) => {
+    setActiveId(id);
+    setSettingsActive(false);
+  }, []);
 
   // keep-alive LRU：激活即置顶，超 KEEP_ALIVE_MAX 淘汰最久未用的标签树
   useEffect(() => {
@@ -3633,6 +3675,7 @@ useEffect(() => {
       const { tab } = buildTabFromSnapshot(fav.tab);
       setTabs((ts) => [...ts, tab]);
       setActiveId(tab.id);
+      setSettingsActive(false);
       for (const p of Object.values(tab.panes)) {
         if (p.path.startsWith("sftp://")) continue;
         if (p.id === tab.activePane) continue; // 活动窗格由 listDir effect 加载
@@ -3644,10 +3687,11 @@ useEffect(() => {
 
   const cycleTab = useCallback(
     (delta: number) => {
+      if (tabs.length === 0) return;
       const idx = tabs.findIndex((t) => t.id === activeId);
-      if (idx < 0 || tabs.length <= 1) return;
-      const next = tabs[(idx + delta + tabs.length) % tabs.length];
+      const next = tabs[(Math.max(0, idx) + delta + tabs.length) % tabs.length];
       setActiveId(next.id);
+      setSettingsActive(false);
     },
     [tabs, activeId],
   );
@@ -3655,7 +3699,10 @@ useEffect(() => {
   const jumpTab = useCallback(
     (n: number) => {
       const t = tabs[n - 1];
-      if (t) setActiveId(t.id);
+      if (t) {
+        setActiveId(t.id);
+        setSettingsActive(false);
+      }
     },
     [tabs],
   );
@@ -3669,6 +3716,7 @@ useEffect(() => {
       return next;
     });
     setActiveId(rec.tab.id);
+    setSettingsActive(false);
     // 入栈时 entries 已清空：活动窗格由 listDir effect 自动重载，其余窗格在此补加载。
     // SFTP 窗格已由 stripClosedTab 重置为 sftpPrompt，不自动连接。
     for (const p of Object.values(rec.tab.panes)) {
@@ -7164,7 +7212,7 @@ useEffect(() => {
     redo: () => void redo(),
     properties: () => setShowProperties((v) => !v),
     newTab: () => newTab(),
-    closeTab: () => activeTab && closeTab(activeTab.id),
+    closeTab: () => (settingsActive ? closeSettings() : activeTab && closeTab(activeTab.id)),
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
     reopenTab: () => reopenTab(),
@@ -7196,7 +7244,7 @@ useEffect(() => {
       if (activePane) setPaneViewMode(activePane.id, "tree");
     },
     toggleTheme: () => toggleTheme(),
-    openSettings: () => setSettingsOpen(true),
+    openSettings: () => openSettings(),
     // v0.54 F1 打开独立快捷键一览（再按 F1/Esc 关闭）；改键仍在设置 → 快捷键
     openHelp: () => setShortcutsHelpOpen((v) => !v),
     toggleSyncResults: () => {
@@ -7230,7 +7278,11 @@ useEffect(() => {
       setBrowseOpen(true);
     },
     // v0.39 主题调色盘：mod+alt+p 打开 / 展开 / 收回墙内（与预览栏同款滑门）
-    toggleThemeStudio: () => toggleThemeStudio(),
+    toggleThemeStudio: () => {
+      // 调色盘需要背后文件界面做实时预览：未打开时先切回文件标签
+      if (!studio) setSettingsActive(false);
+      toggleThemeStudio();
+    },
     // v0.20 命令面板 + 无默认键位的应用命令（面板 / ⋮ 菜单共用此分发表）
     commandPalette: () => setPaletteOpen((v) => !v),
     // 标签收藏夹面板（mod+b，与命令面板同款开关语义）
@@ -7288,7 +7340,6 @@ useEffect(() => {
   // mod+shift+x / mod+shift+e 是它们文档化的开关键位，保持可切换。
   const modalActive =
     searchOpen ||
-    settingsOpen ||
     shortcutsHelpOpen ||
     paletteOpen ||
     favoritesOpen ||
@@ -7332,7 +7383,7 @@ useEffect(() => {
       if (typing) {
         const combo = keyEventString(e);
         // 输入框聚焦时拦截"刷新"类快捷键，避免漏到 WebView 触发整页重载（状态全丢）
-        if ((combo === "f5" || combo === "mod+r") && !modalActiveRef.current) {
+        if ((combo === "f5" || combo === "mod+r") && !modalActiveRef.current && !settingsActiveRef.current) {
           e.preventDefault();
           actionsRef.current.refresh?.();
         }
@@ -7353,6 +7404,8 @@ useEffect(() => {
       const combo = keyEventString(e);
       const action = findAction(combo);
       if (!action) return;
+      // v0.72 设置标签激活：只放行应用级动作（切标签/命令面板/主题等），屏蔽文件与窗格类快捷键
+      if (settingsActiveRef.current && !SETTINGS_ALLOWED_ACTION_IDS.has(action.id)) return;
       // 有非空文本选区时 mod+c 交给 WebView 原生复制（预览文字优先），不抢去做「复制文件」。
       // 点/框选文件会清掉文本选区，文件复制自动恢复，不需要额外状态。
       const sel = window.getSelection();
@@ -7776,6 +7829,17 @@ useEffect(() => {
         onFavoriteTab={addFavorite}
         onOpenFavorites={() => setFavoritesOpen(true)}
         openListTick={tabListTick}
+        utilityTab={
+          settingsOpen
+            ? {
+                title: t("设置"),
+                icon: <Settings className="h-3.5 w-3.5" />,
+                active: settingsActive,
+                onSelect: () => setSettingsActive(true),
+                onClose: closeSettings,
+              }
+            : undefined
+        }
         trailing={
           <AppMenu
             keymapVersion={keymapVer}
@@ -7842,7 +7906,7 @@ useEffect(() => {
             onMasterKey={() => sftp.setMasterKeyOpen(true)}
             onExportServers={() => void sftp.exportServers()}
             onImportServers={() => void sftp.importServers()}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openSettings()}
             onOpenHelp={() => setShortcutsHelpOpen(true)}
             onCheckUpdate={() => void checkUpdate(false)}
             onOpenRepo={openRepo}
@@ -7869,6 +7933,10 @@ useEffect(() => {
         }
       />
 
+      {/* v0.72 设置伪标签：文件工作区（工具栏+侧栏+窗格+状态栏）与设置视图叠在同一网格单元，
+          用 visibility 切换显示（不卸载也不 display:none，保留滚动/选中/输入状态） */}
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-1">
+      <div className={cn("col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col", settingsActive && "invisible pointer-events-none")}>
       <Toolbar
         canBack={(activePane?.histIndex ?? 0) > 0}
         canForward={
@@ -8184,40 +8252,14 @@ useEffect(() => {
             : undefined
         }
       />
-
-      <ShareDialog
-        open={shareDialogOpen}
-        dir={shareDir}
-        onClose={() => setShareDialogOpen(false)}
-        onCreated={() => {
-          setShareDialogOpen(false);
-          setSharePanelOpen(true);
-        }}
-        onError={(msg) => {
-          showError(msg);
-          setShareDialogOpen(false);
-        }}
-      />
-
-      <SharePanel
-        key={shareVer}
-        open={sharePanelOpen}
-        onClose={() => setSharePanelOpen(false)}
-        onNewShare={() => {
-          setSharePanelOpen(false);
-          if (activePane) {
-            setShareDir(activePane.path);
-            setShareDialogOpen(true);
-          }
-        }}
-      />
+      </div>
 
       <SettingsDialog
         open={settingsOpen}
-        onClose={() => {
-          setSettingsOpen(false);
-          setSettingsJump(null);
-        }}
+        active={settingsActive}
+        onClose={closeSettings}
+        onJumpConsumed={() => setSettingsJump(null)}
+        onOpenChangelog={openChangelog}
         themeMode={themeMode}
         onThemeModeChange={changeThemeMode}
         animLevel={animLevel}
@@ -8238,9 +8280,10 @@ useEffect(() => {
         onUninstallNfsPlugin={() => void handleUninstallNfsPlugin()}
         nfsPluginBusy={nfsPluginBusy}
         onOpenThemeStudio={() => {
-          openThemeStudio();
-          setSettingsOpen(false);
+          // v0.72 主题调色盘需要背后文件界面做实时预览：先切回文件标签（设置伪标签留在栏中）
+          setSettingsActive(false);
           setSettingsJump(null);
+          openThemeStudio();
         }}
         language={language}
         onLanguageChange={changeLanguage}
@@ -8294,6 +8337,34 @@ useEffect(() => {
         onOpenDocs={openDocs}
         onCheckUpdate={() => void checkUpdate(false)}
         onOpenFavorites={() => setFavoritesOpen(true)}
+      />
+      </div>
+
+      <ShareDialog
+        open={shareDialogOpen}
+        dir={shareDir}
+        onClose={() => setShareDialogOpen(false)}
+        onCreated={() => {
+          setShareDialogOpen(false);
+          setSharePanelOpen(true);
+        }}
+        onError={(msg) => {
+          showError(msg);
+          setShareDialogOpen(false);
+        }}
+      />
+
+      <SharePanel
+        key={shareVer}
+        open={sharePanelOpen}
+        onClose={() => setSharePanelOpen(false)}
+        onNewShare={() => {
+          setSharePanelOpen(false);
+          if (activePane) {
+            setShareDir(activePane.path);
+            setShareDialogOpen(true);
+          }
+        }}
       />
 
       {/* v0.20 命令面板：动作经 actionsRef 分发，与快捷键语义一致 */}

@@ -73,8 +73,7 @@ import {
   indexStatus,
 } from "@/lib/api";
 import type { IndexConfigFile, IndexStatusView } from "@/lib/types";
-import { useModalLayer } from "@/hooks/useModalLayer";
-import { isTopModalLayer } from "@/lib/modal-stack";
+import { ChangelogList } from "./ChangelogList";
 import {
   PREVIEW_WIDTH_MAX,
   PREVIEW_WIDTH_MIN,
@@ -86,6 +85,7 @@ import {
   loadShareDefaultExpires,
   saveShareDefaultExpires,
   saveUiFontFamilyCustom,
+  saveChangelogSeenVersion,
 } from "@/lib/persist";
 import { useT } from "@/lib/LanguageProvider";
 import type { Language } from "@/lib/i18n";
@@ -534,6 +534,7 @@ function IndexSettingsSection({ open }: { open: boolean }) {
 
 export function SettingsDialog({
   open,
+  active = true,
   onClose,
   themeMode,
   onThemeModeChange,
@@ -603,8 +604,12 @@ export function SettingsDialog({
   onOpenDocs,
   onCheckUpdate,
   onOpenFavorites,
+  onOpenChangelog,
+  onJumpConsumed,
 }: {
   open: boolean;
+  /** v0.72 设置伪标签：当前是否激活显示（false 时保持挂载但隐藏，切回状态不丢） */
+  active?: boolean;
   onClose: () => void;
   /** 主题颜色模式：显式浅色/深色，或跟随系统 */
   themeMode: ThemeMode;
@@ -691,9 +696,15 @@ export function SettingsDialog({
   onCheckUpdate: () => void;
   /** 打开收藏夹面板（收藏夹分区入口按钮；先关设置再弹面板） */
   onOpenFavorites: () => void;
+  /** v0.72 更新日志：在 GitHub 查看完整 CHANGELOG.md */
+  onOpenChangelog: () => void;
+  /** v0.72 分区跳转已消费（清空 App 侧 jump，保证再次触发） */
+  onJumpConsumed?: () => void;
 }) {
   /** v0.38 绑定当前语言包的 t（本阶段仅界面语言项自身走翻译，其余文案 m2 批次迁移） */
   const t = useT();
+  /** 组件当前确实可见（存在且激活）：轮询/刷新/跳转/已读标记都以此为准 */
+  const shown = open && active;
   /** v0.7 分享设置 */
   const [shareAllowParent, setShareAllowParent] = useState(() => loadShareAllowParent());
   const [shareExpiresHours, setShareExpiresHours] = useState<number | null>(() => loadShareDefaultExpires());
@@ -724,8 +735,8 @@ export function SettingsDialog({
     }
   }, []);
   useEffect(() => {
-    if (open) refreshRemoteTempUsage();
-  }, [open, remoteTempDir, refreshRemoteTempUsage]);
+    if (shown) refreshRemoteTempUsage();
+  }, [shown, remoteTempDir, refreshRemoteTempUsage]);
 
   // v0.46 系统集成：Explorer 右键注册状态（仅 Windows 有意义；开关打开期间拉取）
   const [shellStatus, setShellStatus] = useState<ShellIntegrationStatusView | null>(null);
@@ -737,8 +748,8 @@ export function SettingsDialog({
       .catch(() => setShellStatus(null));
   }, []);
   useEffect(() => {
-    if (open) refreshShellStatus();
-  }, [open, shellBusy, refreshShellStatus]);
+    if (shown) refreshShellStatus();
+  }, [shown, shellBusy, refreshShellStatus]);
   const handleShellToggle = useCallback(async () => {
     if (!shellStatus?.supported || shellBusy) return;
     const registered = shellStatus.directory && shellStatus.background && shellStatus.files;
@@ -781,8 +792,8 @@ export function SettingsDialog({
       );
   }, []);
   useEffect(() => {
-    if (open) refreshShellMode();
-  }, [open, shellModeBusy, refreshShellMode]);
+    if (shown) refreshShellMode();
+  }, [shown, shellModeBusy, refreshShellMode]);
 
   const handleDefaultManagerToggle = useCallback(async () => {
     if (!shellMode?.supported || shellModeBusy) return;
@@ -884,12 +895,13 @@ export function SettingsDialog({
     sectionRefs.current[id]?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
-  // v0.29.0 外部指定分区（常用条「＋」→ 设置 → 常用工具）：打开时滚动定位
+  // v0.29.0 外部指定分区（常用条「＋」→ 设置 → 常用工具）：每次跳转消费后清空
   useEffect(() => {
-    if (!open || !jumpTo) return;
+    if (!shown || !jumpTo) return;
     if (SECTIONS.some((sec) => sec.id === jumpTo)) scrollToSection(jumpTo);
+    onJumpConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, jumpTo]);
+  }, [shown, jumpTo]);
 
   /** 右栏滚动 → 反推当前分区，同步左栏高亮 */
   const handleScroll = useCallback(() => {
@@ -904,34 +916,21 @@ export function SettingsDialog({
     setSection((prev) => (prev === current ? prev : current));
   }, []);
 
-  // v0.34.1 弹层栈登记：本框 Esc 只在栈顶时生效（更高层弹层打开时让位）
-  useModalLayer("settings", 50, open);
+  // v0.72 设置改为标签页内的全屏视图后不再登记模态层、Esc 也不再关闭设置
+  // （Esc 仍用于键位录制取消与内层确认弹层）。切换到文件标签时重置进行中的录制。
 
+  // 打开/关闭/切走时重置录制状态
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        // 录制中 Esc = 取消录制，由下方录制监听器处理，不关整个对话框
-        // （此前监听注册顺序更早先执行，按 Esc 会把整个设置一起关掉）
-        if (recordingId !== null) return;
-        // 栈顶仲裁：更高层弹层打开时让位，避免一次 Esc 关多层
-        if (!isTopModalLayer("settings")) return;
-        e.stopPropagation();
-        setConflict(null);
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open, onClose, recordingId]);
-
-  // 打开/关闭时重置录制状态
-  useEffect(() => {
-    if (!open) {
+    if (!shown) {
       setRecordingId(null);
       setConflict(null);
     }
-  }, [open]);
+  }, [shown]);
+
+  // v0.72 更新日志：看到「关于」分区即把当前版本记为已读（NEW 徽标在本次挂载内保持显示）
+  useEffect(() => {
+    if (shown && section === "about" && appVersion) saveChangelogSeenVersion(appVersion);
+  }, [shown, section, appVersion]);
 
   const startRecording = useCallback((actionId: string) => {
     setRecordingId(actionId);
@@ -997,12 +996,13 @@ export function SettingsDialog({
 
   return (
     <div
-      className="settings-overlay fixed inset-0 z-50 flex items-center justify-center"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className={cn(
+        "settings-glass settings-page col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
+        !active && "invisible pointer-events-none",
+      )}
+      aria-hidden={active ? undefined : true}
+      data-settings-view=""
     >
-      <div className="settings-glass flex h-[min(600px,85vh)] w-[720px] max-w-[94vw] flex-col overflow-hidden rounded-lg border bg-background shadow-xl">
         <div className="flex items-center justify-between border-b px-4 py-2.5">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Settings className="h-4 w-4" /> {t("设置")}
@@ -1010,7 +1010,7 @@ export function SettingsDialog({
           <button
             onClick={onClose}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            title={t("关闭（Esc）")}
+            title={t("关闭")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -1018,7 +1018,7 @@ export function SettingsDialog({
 
         <div className="flex min-h-0 flex-1">
           {/* 左侧分类导航 */}
-          <nav className="flex w-36 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-2">
+          <nav className="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r p-2.5">
             {SECTIONS.map((sec) => (
               <button
                 key={sec.id}
@@ -1040,8 +1040,9 @@ export function SettingsDialog({
           <div
             ref={scrollRef}
             onScroll={handleScroll}
-            className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+            className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
           >
+            <div className="mx-auto w-full max-w-3xl">
             <div
               ref={(el) => { sectionRefs.current.appearance = el; }}
               data-settings-section="appearance"
@@ -2271,7 +2272,7 @@ export function SettingsDialog({
               data-settings-section="index"
               className="scroll-mt-3 mb-6"
             >
-              <IndexSettingsSection open={open} />
+              <IndexSettingsSection open={shown} />
             </div>
 
             <div
@@ -2490,7 +2491,17 @@ export function SettingsDialog({
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   {t("版本号取自应用元数据（tauri.conf.json），随发布 tag 同步。")}
                 </p>
+                <div className="border-t pt-4">
+                  <div className="mb-2 text-[11px] font-medium text-muted-foreground">
+                    {t("更新日志")}
+                  </div>
+                  <ChangelogList
+                    currentVersion={appVersion}
+                    onOpenChangelog={onOpenChangelog}
+                  />
+                </div>
               </div>
+            </div>
             </div>
           </div>
         </div>
@@ -2503,7 +2514,6 @@ export function SettingsDialog({
             {appName} v{appVersion || "—"} · {isMac ? "macOS" : "Windows"}
           </span>
         </div>
-      </div>
     </div>
   );
 }

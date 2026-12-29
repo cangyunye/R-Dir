@@ -260,7 +260,7 @@ test.describe("9. 设置对话框滑动分区", () => {
     await page.getByTitle("设置（快捷键录制）").click();
     await expect(page.getByText("更改会自动保存")).toBeVisible();
 
-    const dialog = page.locator(".fixed.inset-0 > div").first();
+    const dialog = page.locator("[data-settings-view]");
     const scroller = dialog.locator(".overflow-y-auto").last();
     const height0 = (await dialog.boundingBox())!.height;
 
@@ -1326,10 +1326,10 @@ test.describe("30. 常用工具条（v0.29.0）", () => {
     await page.locator(`[data-path="${HOME}/Documents"]`).click({ button: "right" });
     const menu = page.locator('[data-slot="context-menu-content"]');
     await menu.locator('[role=menuitem][title="配置常用工具…"]').click();
-    const dialog = page.locator('[data-settings-dialog], [role="dialog"]').first();
+    const dialog = page.locator("[data-settings-view]");
+    await expect(dialog).toBeVisible();
     await expect(page.getByText("检测到本机已安装", { exact: false })).toBeHidden(); // mock detect_editors 为空
     await expect(page.getByText("还没有常用工具").or(page.getByText("右键菜单第一行按此顺序横排显示"))).toBeVisible();
-    void dialog;
   });
 });
 
