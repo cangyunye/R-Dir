@@ -32,26 +32,26 @@ export function SftpConnectPromptView({
       className="flex min-h-0 flex-1 items-center justify-center p-6"
     >
       <div className="flex w-full max-w-md flex-col items-center text-center">
-        <div className="flex max-w-full items-center gap-3 text-left">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
+        <div className="flex max-w-full items-center gap-2.5 text-left">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm">
             {loading ? (
-              <Loader2 className="h-7 w-7 animate-spin" />
+              <Loader2 className="h-5 w-5 animate-spin" />
             ) : (
-              <Server className="h-7 w-7" />
+              <Server className="h-5 w-5" />
             )}
           </div>
           <div className="min-w-0">
-            <div className="truncate text-xl font-semibold leading-tight">{server}</div>
+            <div className="truncate text-base font-semibold leading-tight">{server}</div>
             {remotePath && (
-              <div className="mt-0.5 truncate text-xs text-muted-foreground">{remotePath}</div>
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{remotePath}</div>
             )}
           </div>
         </div>
 
-        <div className="mt-6 text-base font-semibold">
+        <div className="mt-5 text-sm font-semibold">
           {loading ? t("正在连接…") : failed ? t("连接失败") : t("会话已恢复")}
         </div>
-        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
           {loading
             ? t("正在连接「{server}」…", { server })
             : failed
@@ -61,28 +61,28 @@ export function SftpConnectPromptView({
         {failed && (
           <p
             role="alert"
-            className="mt-2 max-h-24 max-w-full overflow-auto break-all text-xs leading-relaxed text-destructive"
+            className="mt-1.5 max-h-24 max-w-full overflow-auto break-all text-[11px] leading-relaxed text-destructive"
           >
             {prompt.error}
           </p>
         )}
 
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-4 flex items-center justify-center gap-2.5">
           <Button
             variant="outline"
-            size="lg"
-            className="h-10 w-28 rounded-lg"
+            size="sm"
+            className="h-8 w-24 rounded-md text-xs"
             onClick={onDismiss}
           >
             {t("关闭")}
           </Button>
           <Button
-            size="lg"
-            className="h-10 w-28 rounded-lg"
+            size="sm"
+            className="h-8 w-24 rounded-md text-xs"
             onClick={onConnect}
             disabled={loading}
           >
-            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {failed ? t("重新连接") : t("连接")}
           </Button>
         </div>
