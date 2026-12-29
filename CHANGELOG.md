@@ -6,6 +6,17 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 格式：`## vX.Y.Z (YYYY-MM-DD)`，段落之间用下一个 `## ` 标题分隔。
 
 
+## v0.69.0 (2026-12-29)
+
+> 点击文件激活与快速切换不再卡顿：选中去重、详情行级重渲染、预览会话缓存；本地 debug 构建改为内嵌前端。
+
+- **性能：点击选中链路去重**——详情 / 大图标 / 树形三视图在 mousedown 已立即单选后，随后的 click 不再重复提交同一选区（修饰键加选/切换与多选收敛仍走 click）；`select` / `selectRange` / `clearSelection` 与 `setActivePane` 对同值调用 no-op，点击当前活动窗格不再重建 tabs；`setActivePane` 改读最新活动标签，消除旧闭包。
+- **性能：详情列表行级重渲染**——`FileRow` 拆为 memo 组件，选中变化只重渲染新旧两行，其余可见行的右键菜单 / 图标 / 标签子树跳过；点击、拖拽、右键菜单与名称提示经 `rowApiRef` 读取最新选中与回调，避免 memo 后旧选区（含右键菜单 targets）。
+- **性能：预览加载收缩**——右侧拉门与居中大窗收起时不再跟随新选中触发读取（保留上次内容与 JSON / 表格 UI 状态），展开后才切到当前选中；文本预览新增 16MB 会话 LRU 缓存与在途请求去重（`TextView` / `StructuredView` 共用），图片预览在途请求共享且晚到响应仍回填缓存，未知类型探测合并在途请求。
+- **修复：本地 debug 构建无法独立打开**——`Taskfile.yml` 的 `build:debug` 改为 `pnpm tauri build --debug --no-bundle`（内嵌 dist），不再直接 `cargo build` 导致 exe 指向 `devUrl` localhost:1420、独立运行显示「无法访问此页面」。
+- **版本**——0.69.0（package.json / tauri.conf.json / Cargo.toml / rdir-nfs Cargo.toml / Cargo.lock）；无新增 i18n key，`@rdir/l10n` 保持 v0.6.30。
+- **测试**——vitest 全量 98 文件 1232 条绿（新增 FileList / IconGrid 点击去重用例各 1）；`tsc --noEmit` 通过；e2e `preview.spec.ts` 39 条及 `optimizations-52` / `blank-menu-shortcuts` / `drill-storm` 9 条通过；本地 `pnpm tauri build --debug --no-bundle` 成功并产出可独立启动的 debug exe。
+
 ## v0.68.0 (2026-12-28)
 
 > 浏览模式真正铺满应用窗口；并入批量改名 / JSON 预览热路径优化与 fast-anything 基准接入。
