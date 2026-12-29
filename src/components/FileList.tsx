@@ -147,8 +147,16 @@ const FileRow = memo(function FileRow({
   const isRenaming = renamingName !== null;
   const label = showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir);
   const tipHandlers = apiRef.current?.nameTipHandlers(label) ?? {};
+  // 菜单按需挂载：打开瞬间本行重渲染，FileRowMenu 现读 apiRef（最新选区/快捷工具/插件状态），
+  // 不再沿用首次挂载时捕获的旧 props；关闭即卸载，也省掉所有可见行的菜单 JSX 开销。
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <ContextMenu onOpenChange={(o) => apiRef.current?.onMenuOpenChange(o)}>
+    <ContextMenu
+      onOpenChange={(o) => {
+        setMenuOpen(o);
+        apiRef.current?.onMenuOpenChange(o);
+      }}
+    >
       <ContextMenuTrigger asChild>
         <div
           role="row"
@@ -241,7 +249,7 @@ const FileRow = memo(function FileRow({
           </div>
         </div>
       </ContextMenuTrigger>
-      <FileRowMenu entry={entry} apiRef={apiRef} menuRevision={menuRevision} />
+      {menuOpen && <FileRowMenu entry={entry} apiRef={apiRef} menuRevision={menuRevision} />}
     </ContextMenu>
   );
 });
