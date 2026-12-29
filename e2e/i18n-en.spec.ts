@@ -223,6 +223,9 @@ test.describe("i18n 英文冒烟", () => {
     await yaml.getByText("server", { exact: true }).click({ button: "right" });
     await expect(page.getByRole("menuitem", { name: "Copy subtree as JSON" })).toBeVisible();
     await page.keyboard.press("Escape");
+    // Esc 同时退出预览并收起面板；重新展开预览栏后继续断言表格预览
+    await page.getByTestId("preview-handle").click();
+    await expect(page.getByTestId("preview-drawer")).toHaveClass(/translate-x-0/);
 
     // 表格列宽:手柄提示与右键三项
     await page.locator("[data-pathbar-edit]").first().click();

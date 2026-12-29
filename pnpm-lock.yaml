@@ -167,8 +167,8 @@ importers:
   .:
     dependencies:
       '@rdir/l10n':
-        specifier: github:cangyunye/R-Dir-L10n#v0.6.31
-        version: https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/c51e58fb1e99b0e3e1ca1970c8b35e06bad86844
+        specifier: github:cangyunye/R-Dir-L10n#v0.6.32
+        version: https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/219ba47bb7abd29d4be18b764c72821cda99dcf5
       '@tauri-apps/api':
         specifier: ^2
         version: 2.11.1
@@ -1070,8 +1070,8 @@ packages:
   '@radix-ui/rect@1.1.3':
     resolution: {integrity: sha512-JtyZR+mqgBibTo8xea3B6ZRmzZiM/YeVBtUkas6zMuXjAlfIFIW2FgqeM9eLyvEaYX66vr6DJMK+4U6LV0KhNw==}
 
-  '@rdir/l10n@https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/c51e58fb1e99b0e3e1ca1970c8b35e06bad86844':
-    resolution: {gitHosted: true, integrity: sha512-OpWXvC63EmGFXdF0nbqE3UrRSSEl6ZkBjGuwZtgbWQrC4GFxg++jxDZUK2YwpApbZPJy366TiIQDkCM8e0L9TQ==, tarball: https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/c51e58fb1e99b0e3e1ca1970c8b35e06bad86844}
+  '@rdir/l10n@https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/219ba47bb7abd29d4be18b764c72821cda99dcf5':
+    resolution: {gitHosted: true, integrity: sha512-yJdC9hZuR1bfno61HjoaPKVsY5/X/6nmRWiVvs0WBT7BoK74j5gWiM9lV1LswxEi6OzlPqjyCWQlNaWrBa5nOg==, tarball: https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/219ba47bb7abd29d4be18b764c72821cda99dcf5}
     version: 0.1.1
 
   '@rolldown/binding-android-arm-eabi@1.2.9':
@@ -2949,7 +2949,7 @@ snapshots:
 
   '@radix-ui/rect@1.1.3': {}
 
-  '@rdir/l10n@https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/c51e58fb1e99b0e3e1ca1970c8b35e06bad86844': {}
+  '@rdir/l10n@https://codeload.github.com/cangyunye/R-Dir-L10n/tar.gz/219ba47bb7abd29d4be18b764c72821cda99dcf5': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.9':
     optional: true
