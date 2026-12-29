@@ -66,26 +66,28 @@ test.describe("左侧标签拖拽添加", () => {
     await page.locator(`[data-path="${HOME}/Documents"]`).click();
     await page.locator(`[data-path="${HOME}/Notes.txt"]`).click({ modifiers: [MOD] });
     await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "orange");
+    await expect(tagRow(page, "orange")).toContainText("2");
+    await expect(page.locator("[data-toast]")).toContainText("已添加 2 项到「橙色」");
 
     const expected = {
       [`${HOME}/Documents`]: ["orange"],
       [`${HOME}/Notes.txt`]: ["orange"],
     };
     expect(await readTags(page)).toEqual(expected);
-    await expect(tagRow(page, "orange")).toContainText("2");
 
     await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "orange");
-    expect(await readTags(page)).toEqual(expected);
-    await expect(tagRow(page, "orange")).toContainText("2");
     await expect(page.locator("[data-toast]")).toContainText("所选项目已在「橙色」中");
+    await expect(tagRow(page, "orange")).toContainText("2");
+    expect(await readTags(page)).toEqual(expected);
   });
 
   test("收起侧栏为图标栏后圆点仍可投放，并保留已有标签", async ({ page }) => {
     await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "red");
+    await expect(page.locator("[data-toast]")).toContainText("已添加 1 项到「红色」");
     await page.getByTestId("sidebar-collapse-toggle").click();
     const highlighted = await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "blue");
     expect(highlighted).toBe(true);
-    expect(await readTags(page)).toEqual({ [`${HOME}/Notes.txt`]: ["red", "blue"] });
     await expect(page.locator("[data-toast]")).toContainText("已添加 1 项到「蓝色」");
+    expect(await readTags(page)).toEqual({ [`${HOME}/Notes.txt`]: ["red", "blue"] });
   });
 });
