@@ -111,11 +111,12 @@ tasks:
       - task: tauri:build
 
   build:debug:
-    desc: 调试版桌面 exe（cargo build，不打包、不签名；产物在 <target>/debug/R-Dir.exe）
+    desc: 调试版桌面 exe（tauri build --debug --no-bundle，内嵌 dist；不打包、不签名；产物在 <target>/debug/R-Dir.exe）
     deps: [check:tools, check:deps]
     cmds:
-      - pnpm build
-      - cargo build --manifest-path src-tauri/Cargo.toml
+      # 不能直接 cargo build：debug 运行时指向 devUrl（localhost:1420）而不内嵌 dist，
+      # 独立打开会显示「无法访问此页面」。tauri CLI 才会启用 custom-protocol 嵌入前端。
+      - pnpm tauri build --debug --no-bundle
 
   web:
     desc: Web 版 rdir-web.exe（前端内嵌；zip 在 dist-release/）
