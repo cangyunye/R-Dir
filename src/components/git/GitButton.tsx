@@ -12,7 +12,7 @@ type Size = "xs" | "sm" | "md" | "iconSm" | "icon";
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    "border border-transparent bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/85",
+    "border border-transparent bg-action text-action-foreground hover:bg-action/90 active:bg-action/85",
   secondary:
     "border border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
   outline:

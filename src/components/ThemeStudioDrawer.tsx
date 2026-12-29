@@ -318,7 +318,7 @@ export function ThemeStudioDrawer({
             onClick={onSave}
             disabled={!!invalid}
             title={invalid ? t(invalid) : t("保存到已安装主题包并选用")}
-            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-primary px-2 py-1.5 text-xs text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-action px-2 py-1.5 text-xs text-action-foreground transition-colors hover:bg-action/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" /> {t("存为主题包")}
           </button>

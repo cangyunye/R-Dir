@@ -566,7 +566,7 @@ export function XmlTreePanel({
               <button
                 type="button"
                 onClick={() => changeView('source')}
-                className="h-[26px] rounded-md bg-primary px-2.5 text-xs text-primary-foreground"
+                className="h-[26px] rounded-md bg-action px-2.5 text-xs text-action-foreground hover:bg-action/90"
               >
                 {t('以文本方式打开')}
               </button>

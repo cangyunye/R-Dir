@@ -119,7 +119,7 @@ export function SharePanel({
             </button>
             <button
               onClick={onNewShare}
-              className="flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+              className="flex items-center gap-1 rounded-lg bg-action px-2.5 py-1 text-[11px] font-medium text-action-foreground hover:bg-action/90"
             >
               <Share2 className="h-3 w-3" /> {t("新建分享")}
             </button>
