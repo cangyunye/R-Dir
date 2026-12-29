@@ -2945,19 +2945,18 @@ useEffect(() => {
       });
   }, [activeId, activePane?.id, activePane?.path, activePane?.refreshKey]);
 
-  const setActivePane = useCallback(
-    (paneId: number) => {
-      if (!activeTab) return;
-      setTabs((ts) =>
-        ts.map((t) =>
-          t.id === activeTab.id
-            ? { ...t, activePane: paneId, title: t.panes[paneId]?.title ?? t.title }
-            : t,
-        ),
+  const setActivePane = useCallback((paneId: number) => {
+    // 读最新活动标签（不经 activeTab 闭包）：回调引用稳定，且点击已激活窗格时不制造新 tabs 对象。
+    setTabs((ts) => {
+      const tab = ts.find((t) => t.id === activeIdRef.current);
+      if (!tab || tab.activePane === paneId) return ts;
+      return ts.map((t) =>
+        t.id === tab.id
+          ? { ...t, activePane: paneId, title: t.panes[paneId]?.title ?? t.title }
+          : t,
       );
-    },
-    [activeTab],
-  );
+    });
+  }, []);
 
   // 导航（作用于活动 pane）
   // SFTP 与 navigate 互相引用（navigate 要读 sftp.connectedRef，sftp 连接成功后要 navigate），
@@ -3693,45 +3692,56 @@ useEffect(() => {
   );
 
   // 列表操作（作用于指定 pane）
-  const select = useCallback(
-    (paneId: number, entry: FileEntry, additive: boolean) => {
-      setTabs((ts) =>
-        ts.map((t) => {
-          const pane = t.panes[paneId];
-          if (!pane) return t;
-          let selection: string[];
-          if (additive) {
-            selection = pane.selection.includes(entry.path)
-              ? pane.selection.filter((p) => p !== entry.path)
-              : [...pane.selection, entry.path];
-          } else {
-            selection = [entry.path];
-          }
-          return { ...t, panes: { ...t.panes, [paneId]: { ...pane, selection } } };
-        }),
-      );
-    },
-    [],
-  );
-
-  const selectRange = useCallback((paneId: number, paths: string[]) => {
-    setTabs((ts) =>
-      ts.map((t) => {
+  const select = useCallback((paneId: number, entry: FileEntry, additive: boolean) => {
+    setTabs((ts) => {
+      let changed = false;
+      const next = ts.map((t) => {
         const pane = t.panes[paneId];
         if (!pane) return t;
+        const cur = pane.selection;
+        if (!additive && cur.length === 1 && cur[0] === entry.path) return t;
+        let selection: string[];
+        if (additive) {
+          selection = cur.includes(entry.path)
+            ? cur.filter((p) => p !== entry.path)
+            : [...cur, entry.path];
+        } else {
+          selection = [entry.path];
+        }
+        changed = true;
+        return { ...t, panes: { ...t.panes, [paneId]: { ...pane, selection } } };
+      });
+      return changed ? next : ts;
+    });
+  }, []);
+
+  const selectRange = useCallback((paneId: number, paths: string[]) => {
+    setTabs((ts) => {
+      let changed = false;
+      const next = ts.map((t) => {
+        const pane = t.panes[paneId];
+        if (!pane) return t;
+        const cur = pane.selection;
+        if (cur.length === paths.length && cur.every((p, i) => p === paths[i])) return t;
+        changed = true;
         return { ...t, panes: { ...t.panes, [paneId]: { ...pane, selection: paths } } };
-      }),
-    );
+      });
+      return changed ? next : ts;
+    });
   }, []);
 
   const clearSelection = useCallback((paneId: number) => {
-    setTabs((ts) =>
-      ts.map((t) => {
+    setTabs((ts) => {
+      let changed = false;
+      const next = ts.map((t) => {
         const pane = t.panes[paneId];
         if (!pane) return t;
+        if (pane.selection.length === 0) return t;
+        changed = true;
         return { ...t, panes: { ...t.panes, [paneId]: { ...pane, selection: [] } } };
-      }),
-    );
+      });
+      return changed ? next : ts;
+    });
   }, []);
 
   /** v0.67 大图标图片双击/回车：切到该窗格并选中条目，打开只含图片的大图查看器 */
@@ -7386,6 +7396,7 @@ useEffect(() => {
     handleCompareSelected,
     showError,
     onRatioChange,
+    setActivePane,
   ]);
 
   // Set 化 + 仅在活动窗格数据变化时重算：避免全选万级条目时每次渲染 O(n·m) 字符串比较

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, waitFor } from "@testing-library/react";
 import { TextView } from "./TextView";
 import { readTextFile } from "@/lib/api";
@@ -16,6 +17,8 @@ const content = (text: string) => ({
   text,
   encoding: "UTF-8",
 });
+
+afterEach(() => clearTextPreviewCache());
 
 describe("TextView 语法高亮（v0.41 渐进增强）", () => {
   beforeEach(() => {

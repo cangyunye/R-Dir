@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 import { JsonView } from "./JsonView";
@@ -69,6 +70,8 @@ beforeEach(() => {
   mockRead.mockResolvedValue(content(SAMPLE));
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 });
+
+afterEach(() => clearTextPreviewCache());
 
 describe("JsonView 树形预览（v0.58）", () => {
   it("加载后默认全展开：用户对象不再折叠，深层的键值直接可见", async () => {

@@ -1,11 +1,12 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, GitBranch, Link2, Share2, TerminalSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 import type { FileEntry, SortDir, SortKey } from "@/lib/types";
 import { formatSize, formatTime, hideExtension, extLabel } from "@/lib/format";
 import { sortEntries } from "@/lib/entry-sort";
-import type { LinkSide } from "@/lib/sync-link";
+import type { DiffMark, DiffMarkMap, LinkSide } from "@/lib/sync-link";
+import type { GitRowStatus } from "@/lib/git-status";
 import { markColor, markTooltip } from "@/components/SyncDiffPanel";
 import { NativeFileIcon } from "@/components/NativeFileIcon";
 import {
@@ -23,7 +24,6 @@ import { TAG_DEFS, tagLabel, type FileTags, type MenuConfig, type TagDef, type T
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import type { OpenerItem, ShellItem, GitToolItem, QuickToolItem } from "@/lib/openerApi";
 import { ROW_HEIGHT, visibleRange } from "@/lib/virtual-scroll";
-import type { DiffMarkMap } from "@/lib/sync-link";
 import { TagMarker } from "@/components/TagView";
 import { BlankContextMenuContent, EntryContextMenuContent, type GitAction } from "@/components/EntryContextMenu";
 import { rank } from "@/lib/fuzzy";
@@ -73,6 +73,178 @@ export interface RenameState {
   path: string;
   name: string;
 }
+
+/** 详情行通过 ref 读取最新回调/菜单数据：行子树按视觉 props memo，事件与右键菜单不持有过期选区。 */
+interface FileRowApi {
+  startRowPress: (e: React.MouseEvent, entry: FileEntry) => void;
+  onRowDragStart: (e: React.DragEvent, entry: FileEntry) => void;
+  onRowClick: (e: React.MouseEvent, entry: FileEntry) => void;
+  onRowAuxClick: (e: React.MouseEvent, entry: FileEntry) => void;
+  onRowKeyDown: (e: React.KeyboardEvent, entry: FileEntry) => void;
+  onMenuOpenChange: (open: boolean) => void;
+  onRenameCommit: (path: string, name: string) => void;
+  onRenameCancel: () => void;
+  renderMenu: (entry: FileEntry) => React.ReactNode;
+  nameTipHandlers: (text: string) => React.HTMLAttributes<HTMLSpanElement>;
+}
+
+function FileRowMenu({
+  entry,
+  apiRef,
+  menuRevision,
+}: {
+  entry: FileEntry;
+  apiRef: React.RefObject<FileRowApi | null>;
+  menuRevision: string;
+}) {
+  // 菜单打开时由通过 apiRef 现取最新 props（revision 变化时触发重渲染）。
+  void menuRevision;
+  return <>{apiRef.current?.renderMenu(entry) ?? null}</>;
+}
+
+/**
+ * 详情模式单行（memo）：选中变化只重渲染新旧两行，其余可见行整棵子树（ContextMenu /
+ * 图标 / 标签 / 菜单内容）跳过。事件与菜单经 apiRef 读最新选中，避免旧闭包。
+ */
+const FileRow = memo(function FileRow({
+  entry,
+  selected,
+  isPrimary,
+  renamingName,
+  cut,
+  mark,
+  gitSt,
+  dragHighlight,
+  showExtensions,
+  hasGitCol,
+  rowGridCols,
+  tagScheme,
+  fileTags,
+  tags,
+  tagNames,
+  menuRevision,
+  apiRef,
+}: {
+  entry: FileEntry;
+  selected: boolean;
+  isPrimary: boolean;
+  renamingName: string | null;
+  cut: boolean;
+  mark: DiffMark | undefined;
+  gitSt: GitRowStatus | null;
+  dragHighlight: boolean;
+  showExtensions: boolean;
+  hasGitCol: boolean;
+  rowGridCols: string;
+  tagScheme: TagScheme;
+  fileTags: FileTags;
+  tags: TagDef[];
+  tagNames: TagNames;
+  menuRevision: string;
+  apiRef: React.RefObject<FileRowApi | null>;
+}) {
+  const t = useT();
+  const isRenaming = renamingName !== null;
+  const label = showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir);
+  const tipHandlers = apiRef.current?.nameTipHandlers(label) ?? {};
+  return (
+    <ContextMenu onOpenChange={(o) => apiRef.current?.onMenuOpenChange(o)}>
+      <ContextMenuTrigger asChild>
+        <div
+          role="row"
+          tabIndex={0}
+          data-path={entry.path}
+          data-drop-dir={entry.is_dir ? "" : undefined}
+          // 重命名会话中禁用本行拖拽（对齐 IconGrid v0.49 BUG2 硬化）：
+          // 拖选路由（startRowPress 的 input 早退 / RenameInput 光标态早退）
+          // 都不 preventDefault——光标态按拖时 Blink 沿祖先链找到 draggable=true
+          // 的行起原生拖拽，框内拖选被「文件拖动」劫持（真硬件鼠标实测 dragstart
+          // 触发、选区不动）。关掉来源后光标态按拖回归原生文本选择。
+          draggable={!isRenaming}
+          onDragStart={(e) => apiRef.current?.onRowDragStart(e, entry)}
+          onMouseDown={(e) => apiRef.current?.startRowPress(e, entry)}
+          onClick={(e) => apiRef.current?.onRowClick(e, entry)}
+          onAuxClick={(e) => apiRef.current?.onRowAuxClick(e, entry)}
+          onKeyDown={(e) => apiRef.current?.onRowKeyDown(e, entry)}
+          className={cn(
+            "grid cursor-default items-center text-[13px]",
+            selected ? "bg-selected" : "hover:bg-muted",
+            // v0.52 剪切置灰（Windows 语义）：剪贴板 op=cut 的行半透明
+            cut && "opacity-50",
+            isPrimary && "ring-1 ring-inset ring-primary/40",
+            dragHighlight && "bg-primary/15 ring-2 ring-inset ring-primary",
+          )}
+          style={{
+            gridTemplateColumns: rowGridCols,
+            height: ROW_HEIGHT,
+          }}
+        >
+          {/* git 状态列（仓库内）：字母在独立格子居中，纵向成扫描轨。
+              格子全部带 key：map null↔非 null 切换时插列按身份匹配，
+              否则按位置复用会把名称格错位成状态格（悬停定时器捕获的
+              span 变 detached，scrollWidth 归零，截断提示失灵） */}
+          {hasGitCol && (
+            <div key="git-status" data-git-col="" className="flex items-center justify-center">
+              {gitSt && <GitStatusBadge status={gitSt} />}
+            </div>
+          )}
+          <div key="name" className="relative flex min-w-0 items-center gap-2 px-2 py-1">
+            {mark && (
+              <span
+                data-diff-mark={mark.status}
+                className="absolute inset-y-0 left-0 w-[3px]"
+                style={{ background: markColor(mark) }}
+                title={markTooltip(mark)}
+              />
+            )}
+            <NativeFileIcon entry={entry} size={16} className="shrink-0" />
+            {/* v0.52 标签方案：圆点/竖条置于图标与文件名之间（现状位置），
+                药丸自带语义文字，移到文件名之后（对标 tag-stripe-preview.html） */}
+            {tagScheme !== "pills" && (
+              <TagMarker path={entry.path} fileTags={fileTags} tags={tags} tagNames={tagNames} scheme={tagScheme} />
+            )}
+            {isRenaming ? (
+              <RenameInput
+                initial={renamingName}
+                isDir={entry.is_dir}
+                growInRow
+                onCommit={(name) => apiRef.current?.onRenameCommit(entry.path, name)}
+                onCancel={() => apiRef.current?.onRenameCancel()}
+              />
+            ) : (
+              <span
+                className={cn(
+                  "truncate",
+                  entry.is_dir && "font-medium",
+                  entry.is_symlink && "italic",
+                  selected && "font-semibold",
+                )}
+                {...tipHandlers}
+              >
+                {label}
+              </span>
+            )}
+            {/* 重命名会话中不渲染：扩宽输入框已越过名称格，药丸会被挤出格宽 */}
+            {tagScheme === "pills" && !isRenaming && (
+              <TagMarker path={entry.path} fileTags={fileTags} tags={tags} tagNames={tagNames} scheme="pills" />
+            )}
+          </div>
+          <div key="size" className="px-2 text-right tabular-nums text-muted-foreground">
+            {entry.is_dir ? "—" : formatSize(entry.size)}
+          </div>
+          <div key="modified" className="px-2 tabular-nums text-muted-foreground">
+            {formatTime(entry.modified)}
+          </div>
+          <div key="type" className="px-2 text-muted-foreground">{t(extLabel(entry))}</div>
+          <div key="permissions" className="px-2 font-mono text-xs text-muted-foreground">
+            {entry.permissions}
+          </div>
+        </div>
+      </ContextMenuTrigger>
+      <FileRowMenu entry={entry} apiRef={apiRef} menuRevision={menuRevision} />
+    </ContextMenu>
+  );
+});
 
 export function FileList({
   paneId,
@@ -639,6 +811,7 @@ export function FileList({
     selectionSet,
   });
   propsRef.current = { onSelect, onSelectRange, onClearSelection, onOpen, selection, selectionSet };
+  const rowApiRef = useRef<FileRowApi | null>(null);
 
   const startRowPress = (e: React.MouseEvent, entry: FileEntry) => {
     if (e.button !== 0) return;
@@ -677,6 +850,221 @@ export function FileList({
       beginRubber(e.clientX, e.clientY, additive || e.shiftKey, true);
     }
     armDragListeners();
+  };
+
+  const handleRowDragStart = (e: React.DragEvent, entry: FileEntry) => {
+    // 拖拽已被外部取消（测试钩子/上层否决）→ 浏览器不会进入原生拖拽，
+    // mousemove 照常派发，自研引擎 A 继续接管（同 IconGrid）
+    if (e.defaultPrevented) return;
+    const paths = selectionSet.has(entry.path) ? selection : [entry.path];
+    // 原生拖出仅支持真实文件系统路径；sftp://、http:// 等虚拟路径走 HTML5 文本拖拽
+    // （应用内投放两条链路都由 App 的 window 监听完成，目标窗格类型无关）
+    const canNative =
+      canNativeDragOut() && paths.every((p) => !isSftpPath(p) && !isNfsPath(p) && !isHttpPath(p));
+    if (canNative) {
+      // Windows 原生拖出（OLE 拖拽携带 CF_HDROP 文件引用）：浏览器上传
+      // 投放区 / 资源管理器只认真实文件，HTML5 的 text/uri-list 文本
+      // 格式一律被拒。preventDefault 后 HTML5 拖拽不会发生，拖回落到
+      // 本窗口的 dragover/drop 由 App 的 window 监听按 nativeDragOut 会话驱动
+      console.info("[rdir] drag-out: 原生 CF_HDROP 拖拽", paths.length, "项");
+      e.preventDefault();
+      cleanupDrag();
+      setNativeDragOut({ sourcePaneId: paneId, paths });
+      dragOutFiles(paths)
+        .catch((err) => console.warn("[rdir] 原生拖出失败：", err))
+        .finally(() => {
+          setNativeDragOut(null);
+          // 拖出窗外松手时 JS 收不到 drop/dragend，在此兜底清提示条
+          cleanupDrag();
+        });
+      return;
+    }
+    if (canNativeDragOut()) {
+      // v0.34 Windows 原生拖放接管（dragDropEnabled）后，wry 替换了 WebView2 的
+      // IDropTarget，HTML5 文本拖拽的投放不再到达页面：sftp/http 等虚拟路径
+      // 无法 CF_HDROP 原生拖出，改走自研鼠标拖拽（窗格级投放 + 提示条，Alt=移动）。
+      // 阻止 HTML5 拖拽；从未选中行拖动时 startRowPress 开的是框选，这里升级为拖拽候选
+      console.info("[rdir] drag-out: 虚拟路径走应用内鼠标拖拽", paths.length, "项");
+      e.preventDefault();
+      resetRubber();
+      beginDragCandidate(e.clientX, e.clientY, paths);
+      return;
+    }
+    console.info("[rdir] drag-out: HTML5 文本拖拽（原生拖出不可用）");
+    // macOS / 非 Tauri 环境：HTML5 拖出（WKWebView 把 file:// uri-list 映射为
+    // NSURL；路径须百分号编码 + CRLF 结尾，中文/空格文件名才能进
+    // Finder / Dock 废纸篓，见 fileUriList）。选中文本为空时拖当前项，
+    // 否则拖选中项
+    e.dataTransfer.setData('text/uri-list', fileUriList(paths));
+    e.dataTransfer.setData('text/plain', paths.join('\n'));
+    // v0.22.2 应用内拖拽标记：window 的 dragover 据此开投放光标/提示条，
+    // drop 据此拿源窗格 id（types 全程可读；值在 drop 阶段才可读）
+    e.dataTransfer.setData('application/x-rdir-dnd', String(paneId));
+    e.dataTransfer.effectAllowed = 'copyMove';
+    setHtml5Drag({ sourcePaneId: paneId, paths });
+    // 原生拖拽接管后 mousemove/mouseup 停发——必须停掉自研鼠标拖拽，
+    // 否则提示条滞留到松手后、下一次点击的 mouseup 误触发一次投放
+    cleanupDrag();
+  };
+
+  const handleRowClick = (e: React.MouseEvent, entry: FileEntry) => {
+    // 框选刚结束，抑制随后的 click，避免单行选择覆盖框选结果
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    // v0.52 双击改由单击自行判定（lib/row-click），不再挂 onDoubleClick：
+    // 桌面端 WKWebView 只在连击序号==2 时派发 dblclick，连续快速点击时
+    // 序号递增到 3/4/5…，之后的偶数击不再触发（快速连钻卡在下一层的根因）。
+    // 重命名输入框内的点击不参与判定（框内双击是选词，不是打开）。
+    const now = Date.now();
+    const last = lastClickRef.current;
+    const intent = (e.target as HTMLElement).closest?.("input")
+      ? "select"
+      : rowClickIntent(
+          e.detail,
+          last && last.path === entry.path ? now - last.time : Infinity,
+        );
+    if (intent === "open") {
+      lastClickRef.current = null;
+      onOpen(entry);
+      return;
+    }
+    if (intent === "rename") {
+      // 慢速双击（Finder 风格）：两次独立单击同一条目、间隔 >450ms → 重命名
+      lastClickRef.current = null;
+      onRename(entry);
+      return;
+    }
+    if (e.detail === 1) lastClickRef.current = { path: entry.path, time: now };
+    if (e.shiftKey) {
+      e.preventDefault();
+      const anchor = anchorRef.current;
+      const anchorIdx = anchor ? sorted.findIndex((x) => x.path === anchor) : -1;
+      const clickIdx = sorted.findIndex((x) => x.path === entry.path);
+      if (anchorIdx >= 0 && clickIdx >= 0 && anchorIdx !== clickIdx) {
+        const [lo, hi] =
+          anchorIdx < clickIdx ? [anchorIdx, clickIdx] : [clickIdx, anchorIdx];
+        onSelectRange(sorted.slice(lo, hi + 1).map((x) => x.path));
+        return;
+      }
+      anchorRef.current = entry.path;
+      onSelect(entry, false);
+      return;
+    }
+    anchorRef.current = entry.path;
+    // 未选中项在 mousedown 已立即单选：随后 click 不再重复提交同一结果；
+    // 修饰键（加选/切换）与多选收敛为单选仍走 onSelect。
+    const additive = e.metaKey || e.ctrlKey;
+    if (!additive && propsRef.current.selection.length === 1 && propsRef.current.selection[0] === entry.path) {
+      return;
+    }
+    onSelect(entry, additive);
+  };
+
+  const handleRowAuxClick = (e: React.MouseEvent, entry: FileEntry) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      if (entry.is_dir) onMiddleOpen(entry.path);
+    }
+  };
+
+  const handleRowKeyDown = (e: React.KeyboardEvent, entry: FileEntry) => {
+    // mod/alt+Enter 留给应用级快捷键（v0.63 结构化预览全屏），
+    // 仅裸 Enter 走行内打开
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // 行内已打开目标条目；放行会冒泡到全局 keymap「open」再开一次
+      // （本地文件被外部程序打开两次 / SFTP 文件双重下载）
+      e.stopPropagation();
+      onOpen(entry);
+    }
+    if (e.key === " ") {
+      // 空格 = 预览开关（App 全局 togglePreview，含「未开启→直接开启」）：
+      // 行内不再消费为切换选中。preventDefault 防列表滚动，放行冒泡
+      e.preventDefault();
+    }
+  };
+
+  const renderRowMenu = (entry: FileEntry) => {
+    const targets = selectionSet.has(entry.path) ? selection : [entry.path];
+    return (
+      <EntryContextMenuContent
+        entry={entry}
+        targets={targets}
+        entries={entries}
+        paneId={paneId}
+        pluginOpener={pluginOpener}
+        pluginTerminal={pluginTerminal}
+        openers={openers}
+        shells={shells}
+        vscodeDetected={vscodeDetected}
+        gitTools={gitTools}
+        pluginGit={pluginGit}
+        onGitAction={onGitAction}
+        quickTools={quickTools}
+        onOpenVscode={onOpenVscode}
+        onOpenGitTool={onOpenGitTool}
+        onOpenQuickTool={onOpenQuickTool}
+        onConfigureQuickTools={onConfigureQuickTools}
+        fileTags={fileTags}
+        tags={tags}
+        tagNames={tagNames}
+        customQuick={customQuick}
+        compareBase={compareBase}
+        renaming={renaming}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        expandedMenu={expandedMenu}
+        onToggleGroup={toggleMenuGroup}
+        onOpen={onOpen}
+        onOpenWith={onOpenWith}
+        elevated={elevated}
+        onRunAsAdmin={onRunAsAdmin}
+        onAddCustomOpener={onAddCustomOpener}
+        onOpenTerminal={onOpenTerminal}
+        onShareDir={onShareDir}
+        onCompress={onCompress}
+        onExtract={onExtract}
+        onBrowseArchive={onBrowseArchive}
+        onCreateShortcuts={onCreateShortcuts}
+        menuCfg={menuCfg}
+        onCopy={onCopy}
+        onCut={onCut}
+        onRename={onRename}
+        onBatchRename={onBatchRename}
+        onDelete={onDelete}
+        onUndo={onUndo}
+        onRedo={onRedo}
+        onCopyPath={onCopyPath}
+        onSetCompareBase={onSetCompareBase}
+        onCompareWithBase={onCompareWithBase}
+        onComparePick={onComparePick}
+        onCompareSelected={onCompareSelected}
+        onViewPatch={onViewPatch}
+        onToggleTag={onToggleTag}
+        onToggleQuick={onToggleQuick}
+        onRefresh={onRefresh}
+        onProperties={onProperties}
+        onCheckLock={onCheckLock}
+        onNewFolder={onNewFolder}
+        onNewFile={onNewFile}
+      />
+    );
+  };
+
+  rowApiRef.current = {
+    startRowPress,
+    onRowDragStart: handleRowDragStart,
+    onRowClick: handleRowClick,
+    onRowAuxClick: handleRowAuxClick,
+    onRowKeyDown: handleRowKeyDown,
+    onMenuOpenChange: (o) => {
+      if (!o) setExpandedMenu(null);
+    },
+    onRenameCommit: (path, name) => onRenameCommit(path, name),
+    onRenameCancel: () => onRenameCancel(),
+    renderMenu: renderRowMenu,
+    nameTipHandlers,
   };
 
   return (
@@ -939,298 +1327,29 @@ export function FileList({
             <>
               {padTop > 0 && <div style={{ height: padTop }} />}
               {sorted.slice(start, end).map((entry) => {
-          const selected = selectionSet.has(entry.path);
-          const isPrimary = primary === entry.path;
-          const isRenaming = renaming?.path === entry.path;
-          const mark = diffMarks?.[entry.name];
-          const gitSt = gitStatusMap?.get(entry.name) ?? null;
-          const targets = selectionSet.has(entry.path) ? selection : [entry.path];
-          return (
-            <ContextMenu
-              key={entry.path}
-              onOpenChange={(o) => {
-                if (!o) setExpandedMenu(null);
-              }}
-            >
-              <ContextMenuTrigger asChild>
-                <div
-                  role="row"
-                  tabIndex={0}
-                  data-path={entry.path}
-                  data-drop-dir={entry.is_dir ? "" : undefined}
-                  // 重命名会话中禁用本行拖拽（对齐 IconGrid v0.49 BUG2 硬化）：
-                  // 拖选路由（startRowPress 的 input 早退 / RenameInput 光标态早退）
-                  // 都不 preventDefault——光标态按拖时 Blink 沿祖先链找到 draggable=true
-                  // 的行起原生拖拽，框内拖选被「文件拖动」劫持（真硬件鼠标实测 dragstart
-                  // 触发、选区不动）。关掉来源后光标态按拖回归原生文本选择。
-                  draggable={renaming?.path !== entry.path}
-                  onDragStart={(e) => {
-                    // 拖拽已被外部取消（测试钩子/上层否决）→ 浏览器不会进入原生拖拽，
-                    // mousemove 照常派发，自研引擎 A 继续接管（同 IconGrid）
-                    if (e.defaultPrevented) return;
-                    const paths = selectionSet.has(entry.path) ? selection : [entry.path];
-                    // 原生拖出仅支持真实文件系统路径；sftp://、http:// 等虚拟路径走 HTML5 文本拖拽
-                    // （应用内投放两条链路都由 App 的 window 监听完成，目标窗格类型无关）
-                    const canNative =
-                      canNativeDragOut() && paths.every((p) => !isSftpPath(p) && !isNfsPath(p) && !isHttpPath(p));
-                    if (canNative) {
-                      // Windows 原生拖出（OLE 拖拽携带 CF_HDROP 文件引用）：浏览器上传
-                      // 投放区 / 资源管理器只认真实文件，HTML5 的 text/uri-list 文本
-                      // 格式一律被拒。preventDefault 后 HTML5 拖拽不会发生，拖回落到
-                      // 本窗口的 dragover/drop 由 App 的 window 监听按 nativeDragOut 会话驱动
-                      console.info("[rdir] drag-out: 原生 CF_HDROP 拖拽", paths.length, "项");
-                      e.preventDefault();
-                      cleanupDrag();
-                      setNativeDragOut({ sourcePaneId: paneId, paths });
-                      dragOutFiles(paths)
-                        .catch((err) => console.warn("[rdir] 原生拖出失败：", err))
-                        .finally(() => {
-                          setNativeDragOut(null);
-                          // 拖出窗外松手时 JS 收不到 drop/dragend，在此兜底清提示条
-                          cleanupDrag();
-                        });
-                      return;
-                    }
-                    if (canNativeDragOut()) {
-                      // v0.34 Windows 原生拖放接管（dragDropEnabled）后，wry 替换了 WebView2 的
-                      // IDropTarget，HTML5 文本拖拽的投放不再到达页面：sftp/http 等虚拟路径
-                      // 无法 CF_HDROP 原生拖出，改走自研鼠标拖拽（窗格级投放 + 提示条，Alt=移动）。
-                      // 阻止 HTML5 拖拽；从未选中行拖动时 startRowPress 开的是框选，这里升级为拖拽候选
-                      console.info("[rdir] drag-out: 虚拟路径走应用内鼠标拖拽", paths.length, "项");
-                      e.preventDefault();
-                      resetRubber();
-                      beginDragCandidate(e.clientX, e.clientY, paths);
-                      return;
-                    }
-                    console.info("[rdir] drag-out: HTML5 文本拖拽（原生拖出不可用）");
-                    // macOS / 非 Tauri 环境：HTML5 拖出（WKWebView 把 file:// uri-list 映射为
-                    // NSURL；路径须百分号编码 + CRLF 结尾，中文/空格文件名才能进
-                    // Finder / Dock 废纸篓，见 fileUriList）。选中文本为空时拖当前项，
-                    // 否则拖选中项
-                    e.dataTransfer.setData('text/uri-list', fileUriList(paths));
-                    e.dataTransfer.setData('text/plain', paths.join('\n'));
-                    // v0.22.2 应用内拖拽标记：window 的 dragover 据此开投放光标/提示条，
-                    // drop 据此拿源窗格 id（types 全程可读；值在 drop 阶段才可读）
-                    e.dataTransfer.setData('application/x-rdir-dnd', String(paneId));
-                    e.dataTransfer.effectAllowed = 'copyMove';
-                    setHtml5Drag({ sourcePaneId: paneId, paths });
-                    // 原生拖拽接管后 mousemove/mouseup 停发——必须停掉自研鼠标拖拽，
-                    // 否则提示条滞留到松手后、下一次点击的 mouseup 误触发一次投放
-                    cleanupDrag();
-                  }}
-                  onMouseDown={(e) => startRowPress(e, entry)}
-                  onClick={(e) => {
-                    // 框选刚结束，抑制随后的 click，避免单行选择覆盖框选结果
-                    if (suppressClickRef.current) {
-                      suppressClickRef.current = false;
-                      return;
-                    }
-                    // v0.52 双击改由单击自行判定（lib/row-click），不再挂 onDoubleClick：
-                    // 桌面端 WKWebView 只在连击序号==2 时派发 dblclick，连续快速点击时
-                    // 序号递增到 3/4/5…，之后的偶数击不再触发（快速连钻卡在下一层的根因）。
-                    // 重命名输入框内的点击不参与判定（框内双击是选词，不是打开）。
-                    const now = Date.now();
-                    const last = lastClickRef.current;
-                    const intent = (e.target as HTMLElement).closest?.("input")
-                      ? "select"
-                      : rowClickIntent(
-                          e.detail,
-                          last && last.path === entry.path ? now - last.time : Infinity,
-                        );
-                    if (intent === "open") {
-                      lastClickRef.current = null;
-                      onOpen(entry);
-                      return;
-                    }
-                    if (intent === "rename") {
-                      // 慢速双击（Finder 风格）：两次独立单击同一条目、间隔 >450ms → 重命名
-                      lastClickRef.current = null;
-                      onRename(entry);
-                      return;
-                    }
-                    if (e.detail === 1) lastClickRef.current = { path: entry.path, time: now };
-                    if (e.shiftKey) {
-                      e.preventDefault();
-                      const anchor = anchorRef.current;
-                      const anchorIdx = anchor ? sorted.findIndex((x) => x.path === anchor) : -1;
-                      const clickIdx = sorted.findIndex((x) => x.path === entry.path);
-                      if (anchorIdx >= 0 && clickIdx >= 0 && anchorIdx !== clickIdx) {
-                        const [lo, hi] =
-                          anchorIdx < clickIdx ? [anchorIdx, clickIdx] : [clickIdx, anchorIdx];
-                        onSelectRange(sorted.slice(lo, hi + 1).map((x) => x.path));
-                        return;
-                      }
-                      anchorRef.current = entry.path;
-                      onSelect(entry, false);
-                      return;
-                    }
-                    anchorRef.current = entry.path;
-                    onSelect(entry, e.metaKey || e.ctrlKey);
-                  }}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      if (entry.is_dir) onMiddleOpen(entry.path);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    // mod/alt+Enter 留给应用级快捷键（v0.63 结构化预览全屏），
-                    // 仅裸 Enter 走行内打开
-                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                      // 行内已打开目标条目；放行会冒泡到全局 keymap「open」再开一次
-                      // （本地文件被外部程序打开两次 / SFTP 文件双重下载）
-                      e.stopPropagation();
-                      onOpen(entry);
-                    }
-                    if (e.key === " ") {
-                      // 空格 = 预览开关（App 全局 togglePreview，含「未开启→直接开启」）：
-                      // 行内不再消费为切换选中。preventDefault 防列表滚动，放行冒泡
-                      e.preventDefault();
-                    }
-                  }}
-                  className={cn(
-                    "grid cursor-default items-center text-[13px]",
-                    selected ? "bg-selected" : "hover:bg-muted",
-                    // v0.52 剪切置灰（Windows 语义）：剪贴板 op=cut 的行半透明
-                    cutPaths?.has(entry.path) && "opacity-50",
-                    isPrimary && "ring-1 ring-inset ring-primary/40",
-                    entry.is_dir &&
-                      dragDir === entry.path &&
-                      "bg-primary/15 ring-2 ring-inset ring-primary",
-                  )}
-                  style={{
-                    gridTemplateColumns: rowGridCols,
-                    height: ROW_HEIGHT,
-                  }}
-                >
-                  {/* git 状态列（仓库内）：字母在独立格子居中，纵向成扫描轨。
-                      格子全部带 key：map null↔非null 切换时插列按身份匹配，
-                      否则按位置复用会把名称格错位成状态格（悬停定时器捕获的
-                      span 变 detached，scrollWidth 归零，截断提示失灵） */}
-                  {hasGitCol && (
-                    <div key="git-status" data-git-col="" className="flex items-center justify-center">
-                      {gitSt && <GitStatusBadge status={gitSt} />}
-                    </div>
-                  )}
-                  <div key="name" className="relative flex min-w-0 items-center gap-2 px-2 py-1">
-                    {mark && (
-                      <span
-                        data-diff-mark={mark.status}
-                        className="absolute inset-y-0 left-0 w-[3px]"
-                        style={{ background: markColor(mark) }}
-                        title={markTooltip(mark)}
-                      />
-                    )}
-                    <NativeFileIcon entry={entry} size={16} className="shrink-0" />
-                    {/* v0.52 标签方案：圆点/竖条置于图标与文件名之间（现状位置），
-                        药丸自带语义文字，移到文件名之后（对标 tag-stripe-preview.html） */}
-                    {tagScheme !== "pills" && (
-                      <TagMarker path={entry.path} fileTags={fileTags} tags={tags} tagNames={tagNames} scheme={tagScheme} />
-                    )}
-                    {isRenaming ? (
-                      <RenameInput
-                        initial={renaming.name}
-                        isDir={entry.is_dir}
-                        growInRow
-                        onCommit={(name) => onRenameCommit(entry.path, name)}
-                        onCancel={onRenameCancel}
-                      />
-                    ) : (
-                      <span
-                        className={cn(
-                          "truncate",
-                          entry.is_dir && "font-medium",
-                          entry.is_symlink && "italic",
-                          selected && "font-semibold",
-                        )}
-                        {...nameTipHandlers(
-                          showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir),
-                        )}
-                      >
-                        {showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir)}
-                      </span>
-                    )}
-                    {/* git 状态角标已移至行首独立状态列（v0.54 方案A） */}
-                    {/* 重命名会话中不渲染：扩宽输入框已越过名称格，药丸会被挤出格宽 */}
-                    {tagScheme === "pills" && !isRenaming && (
-                      <TagMarker path={entry.path} fileTags={fileTags} tags={tags} tagNames={tagNames} scheme="pills" />
-                    )}
-                  </div>
-                  <div key="size" className="px-2 text-right tabular-nums text-muted-foreground">
-                    {entry.is_dir ? "—" : formatSize(entry.size)}
-                  </div>
-                  <div key="modified" className="px-2 tabular-nums text-muted-foreground">
-                    {formatTime(entry.modified)}
-                  </div>
-                  <div key="type" className="px-2 text-muted-foreground">{t(extLabel(entry))}</div>
-                  <div key="permissions" className="px-2 font-mono text-xs text-muted-foreground">
-                    {entry.permissions}
-                  </div>
-                </div>
-              </ContextMenuTrigger>
-              <EntryContextMenuContent
-                entry={entry}
-                targets={targets}
-                entries={entries}
-                paneId={paneId}
-                pluginOpener={pluginOpener}
-                pluginTerminal={pluginTerminal}
-                openers={openers}
-                shells={shells}
-                vscodeDetected={vscodeDetected}
-                gitTools={gitTools}
-                pluginGit={pluginGit}
-                onGitAction={onGitAction}
-                quickTools={quickTools}
-                onOpenVscode={onOpenVscode}
-                onOpenGitTool={onOpenGitTool}
-                onOpenQuickTool={onOpenQuickTool}
-                onConfigureQuickTools={onConfigureQuickTools}
-                fileTags={fileTags}
-                tags={tags}
-                tagNames={tagNames}
-                customQuick={customQuick}
-                compareBase={compareBase}
-                renaming={renaming}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                expandedMenu={expandedMenu}
-                onToggleGroup={toggleMenuGroup}
-                onOpen={onOpen}
-                onOpenWith={onOpenWith}
-                elevated={elevated}
-                onRunAsAdmin={onRunAsAdmin}
-                onAddCustomOpener={onAddCustomOpener}
-                onOpenTerminal={onOpenTerminal}
-                onShareDir={onShareDir}
-                onCompress={onCompress}
-                onExtract={onExtract}
-                onBrowseArchive={onBrowseArchive}
-                onCreateShortcuts={onCreateShortcuts}
-                menuCfg={menuCfg}
-                onCopy={onCopy}
-                onCut={onCut}
-                onRename={onRename}
-                onBatchRename={onBatchRename}
-                onDelete={onDelete}
-                onUndo={onUndo}
-                onRedo={onRedo}
-                onCopyPath={onCopyPath}
-                onSetCompareBase={onSetCompareBase}
-                onCompareWithBase={onCompareWithBase}
-                onComparePick={onComparePick}
-                onCompareSelected={onCompareSelected}
-                onViewPatch={onViewPatch}
-                onToggleTag={onToggleTag}
-                onToggleQuick={onToggleQuick}
-                onRefresh={onRefresh}
-                onProperties={onProperties}
-                        onCheckLock={onCheckLock}
-                onNewFolder={onNewFolder}
-                onNewFile={onNewFile}
-              />
-            </ContextMenu>
-          );
+                const mark = diffMarks?.[entry.name];
+                return (
+                  <FileRow
+                    key={entry.path}
+                    entry={entry}
+                    selected={selectionSet.has(entry.path)}
+                    isPrimary={primary === entry.path}
+                    renamingName={renaming?.path === entry.path ? renaming.name : null}
+                    cut={!!cutPaths?.has(entry.path)}
+                    mark={mark}
+                    gitSt={gitStatusMap?.get(entry.name) ?? null}
+                    dragHighlight={entry.is_dir && dragDir === entry.path}
+                    showExtensions={showExtensions}
+                    hasGitCol={hasGitCol}
+                    rowGridCols={rowGridCols}
+                    tagScheme={tagScheme}
+                    fileTags={fileTags}
+                    tags={tags}
+                    tagNames={tagNames}
+                    menuRevision={`${expandedMenu ?? ""}|${canUndo ? 1 : 0}|${canRedo ? 1 : 0}`}
+                    apiRef={rowApiRef}
+                  />
+                );
               })}
               {padBottom > 0 && <div style={{ height: padBottom }} />}
             </>

@@ -984,7 +984,11 @@ export function IconGrid({
                               onSelect(entry, false);
                               return;
                             }
-                            onSelect(entry, e.metaKey || e.ctrlKey);
+                            // 未选中项在 mousedown 已立即单选：随后 click 不再重复提交同一结果；
+                            // 修饰键（加选/切换）与多选收敛为单选仍走 onSelect。
+                            const additive = e.metaKey || e.ctrlKey;
+                            if (!additive && selection.length === 1 && selection[0] === entry.path) return;
+                            onSelect(entry, additive);
                           }}
                           onAuxClick={(e) => {
                             if (e.button === 1) {

@@ -133,6 +133,18 @@ describe("IconGrid（v0.27 大图标/画廊视图）", () => {
     );
   });
 
+  it("mousedown 已选中后 click 不重复 onSelect；已单选项 click 同样跳过", () => {
+    const onSelect = vi.fn();
+    const props = makeProps({ onSelect });
+    const item = (c: HTMLElement) => c.querySelector('[data-path="/mock/dir/main.rs"]')!;
+    const { container, rerender } = render(<IconGrid {...props} />);
+    fireEvent.mouseDown(item(container), { button: 0, clientX: 10, clientY: 10 });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    rerender(<IconGrid {...props} selection={["/mock/dir/main.rs"]} onSelect={onSelect} />);
+    fireEvent.click(item(container));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
   it("双击打开：单击序号 1 → 2（真实浏览器序列；不再依赖浏览器 dblclick 事件）", () => {
     const onOpen = vi.fn();
     const { container } = render(<IconGrid {...makeProps({ onOpen })} />);

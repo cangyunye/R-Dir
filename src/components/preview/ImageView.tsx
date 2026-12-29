@@ -56,18 +56,26 @@ function cacheSet(key: string, url: string) {
   }
 }
 
-/** v0.67 相邻图片预取：浏览/查看器切图前先把前后一张原图拉进同一份 LRU 缓存 */
-const pendingPrefetch = new Set<string>();
-export function prefetchImage(path: string, mtime: number | null) {
-  const key = `${path}|${mtime ?? 0}`;
-  if (pendingPrefetch.has(key) || cacheGet(key) !== undefined) return;
-  pendingPrefetch.add(key);
-  previewData(path)
+/** v0.67 相邻图片预取：浏览/查看器切图前先把前后一张原图拉进同一份 LRU 缓存。
+ *  v0.67 perf：同 key 在途请求共享；即使调用方已取消/切走，响应仍回填缓存，
+ *  快速 A→B→A 不再重新读整张图。 */
+const pendingImages = new Map<string, Promise<string | null>>();
+function fetchImage(path: string, key: string): Promise<string | null> {
+  const existing = pendingImages.get(key);
+  if (existing) return existing;
+  const task = previewData(path)
     .then((d) => {
       if (d) cacheSet(key, d);
+      return d;
     })
-    .catch(() => {})
-    .finally(() => pendingPrefetch.delete(key));
+    .finally(() => pendingImages.delete(key));
+  pendingImages.set(key, task);
+  return task;
+}
+export function prefetchImage(path: string, mtime: number | null) {
+  const key = `${path}|${mtime ?? 0}`;
+  if (cacheGet(key) !== undefined || pendingImages.has(key)) return;
+  void fetchImage(path, key).catch(() => {});
 }
 
 export function ImageView({
@@ -134,11 +142,10 @@ export function ImageView({
   useEffect(() => {
     if (url || failed) return;
     let cancelled = false;
-    previewData(path)
+    fetchImage(path, key)
       .then((d) => {
         if (cancelled) return;
         if (d) {
-          cacheSet(key, d);
           setUrl(d);
         } else {
           setFailed(true);

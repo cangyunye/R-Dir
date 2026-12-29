@@ -2,7 +2,8 @@
  * PreviewCenter 冒烟（v0.54）：A4 默认尺寸 / 收起隐藏 / 头部两按钮回调 /
  * 图片自然尺寸上报 → 面板按图片宽高比自适应（jsdom 桩 ResizeObserver + clientWidth/Height）。
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { PreviewCenter } from "./PreviewCenter";
 import { previewData, sheetInfo, sheetRead } from "@/lib/api";
@@ -76,6 +77,8 @@ function setup(props: Partial<Parameters<typeof PreviewCenter>[0]> = {}) {
   });
   return { onCollapse, onSwitchSide };
 }
+
+afterEach(() => clearTextPreviewCache());
 
 describe("PreviewCenter（v0.54 居中大窗）", () => {
   it("默认 A4 竖版比例：容器 1200×900、chrome 84 → 面板 501×792，不超容器", () => {

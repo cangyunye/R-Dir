@@ -62,7 +62,7 @@ export function TextProbe({
       return entry.size > PREVIEW_TEXT_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
-        <TextView path={entry.path} className="h-full w-full" probe />
+        <TextView path={entry.path} mtime={entry.modified} size={entry.size} className="h-full w-full" probe />
       );
     case "image":
       return entry.size > PREVIEW_IMAGE_MAX_BYTES ? (

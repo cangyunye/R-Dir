@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
 import { XmlView } from "./XmlView";
@@ -78,6 +79,8 @@ beforeEach(() => {
     encoding: "UTF-8",
   });
 });
+
+afterEach(() => clearTextPreviewCache());
 
 describe("XmlView 树形预览（v0.57）", () => {
   it("加载后渲染元素/属性；默认全展开（二级 activity 的属性行也直接可见）", async () => {

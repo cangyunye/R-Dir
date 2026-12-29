@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PreviewBody } from "./PreviewBody";
 import { probeLocalFile, readTextFile, xmlOutline, zipList } from "@/lib/api";
@@ -47,6 +48,8 @@ function entry(path: string, over: Partial<FileEntry> = {}): FileEntry {
     ...over,
   };
 }
+
+afterEach(() => clearTextPreviewCache());
 
 describe("PreviewBody 信息卡：远程文件（v0.31.1）", () => {
   it("SFTP 文件：提示可下载到本地（双击），并给「下载到本地并打开」按钮走同一链路", () => {

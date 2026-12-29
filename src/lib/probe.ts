@@ -10,19 +10,26 @@ import { probeLocalFile } from "@/lib/api";
 import type { FileEntry, ProbeResult } from "@/lib/types";
 
 const cache = new Map<string, ProbeResult>();
+const pending = new Map<string, Promise<ProbeResult>>();
 
 const keyOf = (e: Pick<FileEntry, "path" | "modified" | "size">) =>
   `${e.path}|${e.modified}|${e.size}`;
 
-/** 探测（带缓存；同 path|mtime|size 只发一次 IPC） */
+/** 探测（带缓存；同 path|mtime|size 只发一次 IPC，并发调用共享在途请求） */
 export function probeFile(entry: FileEntry): Promise<ProbeResult> {
   const key = keyOf(entry);
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
-  return probeLocalFile(entry.path).then((r) => {
-    cache.set(key, r);
-    return r;
-  });
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const task = probeLocalFile(entry.path)
+    .then((r) => {
+      cache.set(key, r);
+      return r;
+    })
+    .finally(() => pending.delete(key));
+  pending.set(key, task);
+  return task;
 }
 
 /** 同步查询缓存（未探测过返回 undefined，不发 IPC） */

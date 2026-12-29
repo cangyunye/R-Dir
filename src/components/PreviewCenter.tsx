@@ -67,8 +67,12 @@ export function PreviewCenter({
   const [box, setBox] = useState({ w: 0, h: 0 });
   /** 头+底 chrome 高度（首帧量测前用估算值，避免尺寸跳变过大） */
   const [chromeH, setChromeH] = useState(84);
+  /** 收起态不再跟随选中触发新预览；保留最近一次展开时的内容，再次展开才切到当前选中。 */
+  const lastEntryRef = useRef<FileEntry | null>(expanded ? entry : null);
+  if (expanded && entry) lastEntryRef.current = entry;
+  const shownEntry = expanded ? entry : lastEntryRef.current;
   /** 表格（Excel/ODS）用 16:9 宽屏；XML/JSON/YAML/TOML 用 4:3；文本/文档仍 A4 */
-  const previewKind = entry !== null ? previewKindOf(entry) : null;
+  const previewKind = shownEntry !== null ? previewKindOf(shownEntry) : null;
   const isSheet = previewKind === "sheet";
   const isConfig = previewKind === "yaml" || previewKind === "toml";
   const defaultAspect = isSheet
@@ -114,7 +118,7 @@ export function PreviewCenter({
 
   // 换文件回落类型默认比例（表格 16:9 / 文本 A4）；图片分支经 PreviewBody/TextProbe
   // 上报自然宽高比覆盖。isSheet 时忽略迟到的图片上报，避免把表格窗口改回竖向比例。
-  const entryPath = entry?.path;
+  const entryPath = shownEntry?.path;
   useEffect(() => {
     setAspect(defaultAspect);
   }, [entryPath, defaultAspect]);
@@ -154,11 +158,11 @@ export function PreviewCenter({
         >
           {/* 头部 */}
           <header ref={headerRef} className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-            {entry ? (
+            {shownEntry ? (
               <>
-                <NativeFileIcon entry={entry} size={16} />
-                <span className="min-w-0 flex-1 truncate text-xs font-medium" title={entry.path}>
-                  {entry.name}
+                <NativeFileIcon entry={shownEntry} size={16} />
+                <span className="min-w-0 flex-1 truncate text-xs font-medium" title={shownEntry.path}>
+                  {shownEntry.name}
                 </span>
               </>
             ) : (
@@ -185,7 +189,7 @@ export function PreviewCenter({
           {/* 内容 */}
           <div className="min-h-0 flex-1 overflow-hidden">
             <PreviewBody
-              entry={entry}
+              entry={shownEntry}
               onOpenExternal={onOpenExternal}
               onImageNaturalSize={handleNaturalSize}
               archiveUi={archiveUi}
@@ -199,11 +203,11 @@ export function PreviewCenter({
           <footer ref={footerRef} className="flex shrink-0 items-center gap-2 border-t px-3 py-2">
             <button
               className="flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={!entry || entry.is_dir}
-              onClick={() => entry && onOpenExternal(entry.path)}
+              disabled={!shownEntry || shownEntry.is_dir}
+              onClick={() => shownEntry && onOpenExternal(shownEntry.path)}
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              {entry?.path.startsWith("sftp://") ? t("下载并打开") : t("外部打开")}
+              {shownEntry?.path.startsWith("sftp://") ? t("下载并打开") : t("外部打开")}
             </button>
             <button
               data-testid="preview-center-browse-btn"

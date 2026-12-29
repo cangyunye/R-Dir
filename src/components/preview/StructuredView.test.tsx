@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 import { TomlView, YamlView } from "./StructuredView";
@@ -75,6 +76,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 });
+
+afterEach(() => clearTextPreviewCache());
 
 describe("YAML 树形预览（v0.61）", () => {
   it("解析 YAML 后默认全展开：users 数组里的元素不再折叠", async () => {

@@ -22,8 +22,8 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { readTextFile } from "@/lib/api";
 import { highlightCode, languageForPath } from "@/lib/highlight";
+import { readTextPreviewCached, type TextPreview } from "@/lib/preview-cache";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
 
@@ -31,10 +31,14 @@ const RENDER_CAP = 256 * 1024;
 
 export function TextView({
   path,
+  mtime,
+  size,
   className,
   probe = false,
 }: {
   path: string;
+  mtime?: number | null;
+  size?: number | null;
   className?: string;
   /** v0.42 试探模式（未知类型由 TextProbe 路由到文本结果）：顶部标注「按纯文本预览」 */
   probe?: boolean;
@@ -85,36 +89,36 @@ export function TextView({
     setState(null);
     setFailed(false);
     let cancelled = false;
-    readTextFile(path)
-      .then((r) => {
-        if (!cancelled) {
-          const truncated = r.text.length > RENDER_CAP;
-          const displayed = truncated ? r.text.slice(0, RENDER_CAP) : r.text;
-          setState({
-            text: displayed,
-            lossy: r.lossy,
-            truncated,
-            encoding: r.encoding ?? "UTF-8",
-            html: null,
-          });
-          // 高亮只作用于截断后的显示文本；动态 import 本身异步，纯文本先落地首屏。
-          // stale 双保险：cancelled 拦跨文件，text 比对拦同文件重入
-          if (lang) {
-            highlightCode(displayed, lang).then((html) => {
-              if (!cancelled) {
-                setState((s) => (s && s.text === displayed ? { ...s, html } : s));
-              }
-            });
+    const apply = (r: TextPreview) => {
+      if (cancelled) return;
+      const truncated = r.text.length > RENDER_CAP;
+      const displayed = truncated ? r.text.slice(0, RENDER_CAP) : r.text;
+      setState({
+        text: displayed,
+        lossy: r.lossy,
+        truncated,
+        encoding: r.encoding ?? "UTF-8",
+        html: null,
+      });
+      // 高亮只作用于截断后的显示文本；动态 import 本身异步，纯文本先落地首屏。
+      // stale 双保险：cancelled 拦跨文件，text 比对拦同文件重入
+      if (lang) {
+        highlightCode(displayed, lang).then((html) => {
+          if (!cancelled) {
+            setState((s) => (s && s.text === displayed ? { ...s, html } : s));
           }
-        }
-      })
+        });
+      }
+    };
+    readTextPreviewCached(path, mtime, size)
+      .then(apply)
       .catch(() => {
         if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [path, lang]);
+  }, [path, mtime, size, lang]);
 
   if (failed) {
     return (

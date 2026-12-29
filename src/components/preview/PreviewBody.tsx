@@ -102,7 +102,7 @@ export function PreviewBody({
       return entry.size > PREVIEW_TEXT_MAX_BYTES ? (
         <InfoCard entry={entry} onOpenExternal={onOpenExternal} />
       ) : (
-        <TextView path={entry.path} className="h-full w-full" />
+        <TextView path={entry.path} mtime={entry.modified} size={entry.size} className="h-full w-full" />
       );
     case "text-probe":
       // v0.42 未知类型：内容探测路由（图片/文本/二进制/超大），门槛判定在 TextProbe 内

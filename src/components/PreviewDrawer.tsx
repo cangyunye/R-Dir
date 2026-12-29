@@ -56,6 +56,11 @@ export function PreviewDrawer({
 }) {
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const t = useT();
+  /** 收起态不再跟随选中触发新预览；保留最近一次展开时的内容（JSON 展开/搜索/滚动状态不丢），
+   *  再次展开才切到当前选中。 */
+  const lastEntryRef = useRef<FileEntry | null>(expanded ? entry : null);
+  if (expanded && entry) lastEntryRef.current = entry;
+  const shownEntry = expanded ? entry : lastEntryRef.current;
 
   if (!enabled) return null;
 
@@ -117,11 +122,11 @@ export function PreviewDrawer({
 
         {/* 头部 */}
         <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-          {entry ? (
+          {shownEntry ? (
             <>
-              <NativeFileIcon entry={entry} size={16} />
-              <span className="min-w-0 flex-1 truncate text-xs font-medium" title={entry.path}>
-                {entry.name}
+              <NativeFileIcon entry={shownEntry} size={16} />
+              <span className="min-w-0 flex-1 truncate text-xs font-medium" title={shownEntry.path}>
+                {shownEntry.name}
               </span>
             </>
           ) : (
@@ -149,7 +154,7 @@ export function PreviewDrawer({
         {/* 内容 */}
         <div className="min-h-0 flex-1 overflow-hidden">
           <PreviewBody
-            entry={entry}
+            entry={shownEntry}
             onOpenExternal={onOpenExternal}
             archiveUi={archiveUi}
             onToast={onToast}
@@ -162,11 +167,11 @@ export function PreviewDrawer({
         <footer className="flex shrink-0 items-center gap-2 border-t px-3 py-2">
           <button
             className="flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!entry || entry.is_dir}
-            onClick={() => entry && onOpenExternal(entry.path)}
+            disabled={!shownEntry || shownEntry.is_dir}
+            onClick={() => shownEntry && onOpenExternal(shownEntry.path)}
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            {entry?.path.startsWith("sftp://") ? t("下载并打开") : t("外部打开")}
+            {shownEntry?.path.startsWith("sftp://") ? t("下载并打开") : t("外部打开")}
           </button>
           <button
             data-testid="preview-browse-btn"

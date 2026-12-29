@@ -676,4 +676,20 @@ describe("FileList 行单击意图（双击自实现，不依赖 dblclick 事件
       vi.useRealTimers();
     }
   });
+
+  it("mousedown 已选中后 click 不重复 onSelect；已单选行单击同样跳过，修饰键仍触发", () => {
+    const onSelect = vi.fn();
+    const props = makeProps({ onSelect });
+    const { container, rerender } = render(<FileList {...props} />);
+    const row = rowOf(container, "main.rs");
+    fireEvent.mouseDown(row, { button: 0, clientX: 10, clientY: 10 });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    // 模拟父组件落盘选中后重渲染（真实链路 mousedown 提交先于 click）
+    rerender(<FileList {...props} selection={["/mock/dir/main.rs"]} onSelect={onSelect} />);
+    fireEvent.click(row, { detail: 1 });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    fireEvent.click(row, { detail: 1, ctrlKey: true });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith(ENTRIES[1], true);
+  });
 });

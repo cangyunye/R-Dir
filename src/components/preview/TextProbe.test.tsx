@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { clearTextPreviewCache } from "@/lib/preview-cache";
 import { render, screen, waitFor } from "@testing-library/react";
 import { TextProbe } from "./TextProbe";
 import { probeLocalFile } from "@/lib/api";
@@ -33,6 +34,8 @@ function entry(over: Partial<FileEntry> = {}): FileEntry {
     ...over,
   };
 }
+
+afterEach(() => clearTextPreviewCache());
 
 describe("TextProbe 未知类型探测路由（v0.42）", () => {
   beforeEach(() => {

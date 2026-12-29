@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { JsonTreePanel, type JsonPanelBanner, type StructuredFormat } from './json/json-tree';
-import { readTextFile } from '@/lib/api';
+import { readTextPreviewCached } from '@/lib/preview-cache';
 import { buildConfigTree, parseTomlDocument, parseYamlDocument, type ConfigParseResult } from '@/lib/config-tree';
 import {
   buildJsonTree,
@@ -74,7 +74,7 @@ export function StructuredView({
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading' });
-    readTextFile(entry.path)
+    readTextPreviewCached(entry.path, entry.modified, entry.size)
       .then((result) => {
         if (cancelled) return;
         const source = result.text.charCodeAt(0) === 0xfeff ? result.text.slice(1) : result.text;
