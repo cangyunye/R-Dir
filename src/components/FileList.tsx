@@ -147,13 +147,14 @@ const FileRow = memo(function FileRow({
   const isRenaming = renamingName !== null;
   const label = showExtensions ? entry.name : hideExtension(entry.name, entry.is_dir);
   const tipHandlers = apiRef.current?.nameTipHandlers(label) ?? {};
-  // 菜单按需挂载：打开瞬间本行重渲染，FileRowMenu 现读 apiRef（最新选区/快捷工具/插件状态），
-  // 不再沿用首次挂载时捕获的旧 props；关闭即卸载，也省掉所有可见行的菜单 JSX 开销。
-  const [menuOpen, setMenuOpen] = useState(false);
+  // 菜单内容保持常挂（Radix 打开首帧即可响应 Esc，不等按需挂载）；打开瞬间递增 tick
+  // 触发本行与 FileRowMenu 重渲染，现读 apiRef（最新选区/快捷工具/插件状态），
+  // 不再沿用首次挂载时捕获的旧 props。
+  const [, setMenuTick] = useState(0);
   return (
     <ContextMenu
       onOpenChange={(o) => {
-        setMenuOpen(o);
+        if (o) setMenuTick((n) => n + 1);
         apiRef.current?.onMenuOpenChange(o);
       }}
     >
@@ -249,7 +250,7 @@ const FileRow = memo(function FileRow({
           </div>
         </div>
       </ContextMenuTrigger>
-      {menuOpen && <FileRowMenu entry={entry} apiRef={apiRef} menuRevision={menuRevision} />}
+      <FileRowMenu entry={entry} apiRef={apiRef} menuRevision={menuRevision} />
     </ContextMenu>
   );
 });
