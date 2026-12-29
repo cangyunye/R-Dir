@@ -633,6 +633,7 @@ const PaneView = memo(function PaneView({
           {pane.sftpPrompt ? (
             <SftpConnectPromptView
               prompt={pane.sftpPrompt}
+              path={pane.path}
               loading={pane.loading}
               onConnect={() => h.onSftpConnect(pane.id)}
               onDismiss={() => h.onSftpDismiss(pane.id)}

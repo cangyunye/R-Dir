@@ -3,21 +3,26 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { SftpConnectPromptView } from "./SftpConnectPrompt";
 
 describe("SftpConnectPromptView", () => {
-  it("初始状态询问是否连接：连接 / 取消并关闭分别回调", () => {
+  it("初始状态询问是否连接：连接 / 关闭分别回调", () => {
     const onConnect = vi.fn();
     const onDismiss = vi.fn();
     render(
       <SftpConnectPromptView
         prompt={{ serverId: "kube@172.20.214.44:2222" }}
+        path="sftp://kube@172.20.214.44:2222/home/kube"
         loading={false}
         onConnect={onConnect}
         onDismiss={onDismiss}
       />,
     );
-    expect(screen.getByText("连接 SFTP 服务器")).toBeTruthy();
-    expect(screen.getByText("kube@172.20.214.44:2222", { exact: false })).toBeTruthy();
+    expect(screen.getByText("会话已恢复")).toBeTruthy();
+    expect(
+      screen.getByText("此标签仅在本地恢复，尚未建立任何网络连接。"),
+    ).toBeTruthy();
+    expect(screen.getByText("kube@172.20.214.44:2222")).toBeTruthy();
+    expect(screen.getByText("/home/kube")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "连接" }));
-    fireEvent.click(screen.getByRole("button", { name: "取消并关闭" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(onConnect).toHaveBeenCalledTimes(1);
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
@@ -27,12 +32,13 @@ describe("SftpConnectPromptView", () => {
     render(
       <SftpConnectPromptView
         prompt={{ serverId: "u@h:22", error: "连接失败：connection refused" }}
+        path="sftp://u@h:22/remote"
         loading={false}
         onConnect={onConnect}
         onDismiss={vi.fn()}
       />,
     );
-    expect(screen.getByText("SFTP 连接失败")).toBeTruthy();
+    expect(screen.getByText("连接失败")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("connection refused");
     const retry = screen.getByRole("button", { name: "重新连接" });
     fireEvent.click(retry);
@@ -43,12 +49,14 @@ describe("SftpConnectPromptView", () => {
     render(
       <SftpConnectPromptView
         prompt={{ serverId: "u@h:22" }}
+        path="sftp://u@h:22/remote"
         loading
         onConnect={vi.fn()}
         onDismiss={vi.fn()}
       />,
     );
-    expect(screen.getByText("正在连接…", { exact: false })).toBeTruthy();
+    expect(screen.getAllByText("正在连接…", { exact: false }).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "连接" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "关闭" })).toBeEnabled();
   });
 });
