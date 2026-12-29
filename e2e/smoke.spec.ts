@@ -1131,11 +1131,11 @@ test.describe("28A. 大图标自动排列（v0.27.1）", () => {
 
 test.describe("28B. 拖放目标：目录条目一级投放 + 图标视图可拖出（v0.31.2）", () => {
   const switchBtn = (mode: string) => `[data-view-switch] button[data-view-mode="${mode}"]`;
-  const copyPlans = (page: import("@playwright/test").Page) =>
+  const movePlans = (page: import("@playwright/test").Page) =>
     page.evaluate(
       () =>
-        (window as unknown as { __RDIR_E2E_MOCK__: { copyPlans: { paths: string[]; dest: string }[] } })
-          .__RDIR_E2E_MOCK__.copyPlans,
+        (window as unknown as { __RDIR_E2E_MOCK__: { movePlans: { paths: string[]; dest: string }[] } })
+          .__RDIR_E2E_MOCK__.movePlans,
     );
   /** 合成事件驱动应用的 dragstart → window dragover → drop → dragend 链（与 R18 / S1 同套路） */
   const synthDrag = (
@@ -1168,7 +1168,7 @@ test.describe("28B. 拖放目标：目录条目一级投放 + 图标视图可拖
       { srcSel, dstSel, drop: opts.drop },
     );
 
-  test("T1 大图标：拖动条目发起原生拖拽（dragstart 携带 file:// uri-list，可拖到浏览器上传区），松手到文件夹图标 = 复制进该目录", async ({ page }) => {
+  test("T1 大图标：拖动条目发起原生拖拽（dragstart 携带 file:// uri-list，可拖到浏览器上传区），松手到文件夹图标 = 本地默认剪切移动进该目录", async ({ page }) => {
     await page.locator(switchBtn("icons")).click();
     await expect(page.locator("[data-grid-item]")).toHaveCount(6);
     // 捕获真实 dragstart 的 dataTransfer：图标视图此前不启用 draggable，拖出去只会变成图标重摆
@@ -1197,13 +1197,13 @@ test.describe("28B. 拖放目标：目录条目一级投放 + 图标视图可拖
     expect(captured!.uri).toContain(`file://${HOME}/Notes.txt`);
     expect(captured!.plain).toBe(`${HOME}/Notes.txt`);
     expect(captured!.dnd).not.toBe("");
-    // 落在文件夹图标上 = 复制进该目录（默认 copy；App 的 window drop 解析 data-drop-dir）
+    // 落在文件夹图标上 = 本地默认移动进该目录（App 的 window drop 解析 data-drop-dir）
     await expect
-      .poll(async () => (await copyPlans(page)).at(-1), { timeout: 5000 })
+      .poll(async () => (await movePlans(page)).at(-1), { timeout: 5000 })
       .toMatchObject({ paths: [`${HOME}/Notes.txt`], dest: `${HOME}/Documents` });
   });
 
-  test("T2 详情列表：多选两文件拖到目录行 → 悬停目录行高亮，松手一起复制进该目录", async ({ page }) => {
+  test("T2 详情列表：多选两文件拖到目录行 → 悬停目录行高亮，松手一起移动进该目录", async ({ page }) => {
     const notes = `[data-path="${HOME}/Notes.txt"]`;
     const photo = `[data-path="${HOME}/photo.png"]`;
     const docs = `[data-path="${HOME}/Documents"]`;
@@ -1218,10 +1218,10 @@ test.describe("28B. 拖放目标：目录条目一级投放 + 图标视图可拖
     // 悬停阶段：目录行高亮为投放目标（dragDir）
     await synthDrag(page, notes, docs, { drop: false });
     await expect(page.locator(docs)).toHaveClass(/\bring-2\b/);
-    // 松手：两项一起复制进 Documents
+    // 松手：两项一起移动进 Documents
     await synthDrag(page, notes, docs);
     await expect
-      .poll(async () => (await copyPlans(page)).at(-1), { timeout: 5000 })
+      .poll(async () => (await movePlans(page)).at(-1), { timeout: 5000 })
       .toMatchObject({ paths: [`${HOME}/Notes.txt`, `${HOME}/photo.png`], dest: `${HOME}/Documents` });
     // 高亮随 drop/dragend 收口
     await expect(page.locator(docs)).not.toHaveClass(/\bring-2\b/);
@@ -1233,13 +1233,13 @@ test.describe("28B. 拖放目标：目录条目一级投放 + 图标视图可拖
 
   test("T3 详情列表：拖文件夹到它自己的行上不动作（被拖路径不作为目标）", async ({ page }) => {
     const docs = `[data-path="${HOME}/Documents"]`;
-    const before = (await copyPlans(page)).length;
+    const before = (await movePlans(page)).length;
     await synthDrag(page, docs, docs, { drop: false });
     await expect(page.locator(docs)).not.toHaveClass(/\bring-2\b/);
     await synthDrag(page, docs, docs);
-    // 同窗格窗格级投放 = no-op：既不复制，也不报错
+    // 同窗格窗格级投放 = no-op：既不移动，也不报错
     await page.waitForTimeout(300);
-    expect((await copyPlans(page)).length).toBe(before);
+    expect((await movePlans(page)).length).toBe(before);
     await expect(page.locator(docs)).toBeVisible();
   });
 

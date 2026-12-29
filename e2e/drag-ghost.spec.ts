@@ -47,7 +47,7 @@ test.describe("拖拽拖影与落点确认（v0.49 特性4）", () => {
     const dir = page.locator(`[data-grid-item][data-path="${HOME}/Documents"]`);
     const db = await dir.boundingBox();
     await page.mouse.move(db.x + db.width / 2, db.y + db.height / 2, { steps: 4 });
-    await expect(ghost).toContainText("复制到「Documents」");
+    await expect(ghost).toContainText("移动到「Documents」");
 
     await page.mouse.up();
     await expect
@@ -73,7 +73,7 @@ test.describe("拖拽拖影与落点确认（v0.49 特性4）", () => {
     await page.mouse.move(box.x + box.width / 2 + 20, box.y + box.height / 2 + 8, { steps: 4 });
     const ghost = page.locator("[data-drag-ghost]");
     await expect(ghost).toContainText("2");
-    await expect(ghost).toContainText("复制");
+    await expect(ghost).toContainText("移动");
     await page.mouse.up();
   });
 
@@ -110,7 +110,7 @@ test.describe("拖拽拖影与落点确认（v0.49 特性4）", () => {
     );
     const ghost = page.locator("[data-native-ghost]");
     await expect(ghost).toContainText("Notes.txt"); // 拖影主卡=被拖文件
-    await expect(ghost).toContainText("复制到「Documents」"); // 目录落点行
+    await expect(ghost).toContainText("移动到「Documents」"); // 目录落点行
     // 跟手位置：拖影容器左上角 ≈ dragover 坐标 + (16,20) 视觉像素
     const dirBox = (await page.locator(dirSel).boundingBox())!;
     const gb2 = (await ghost.boundingBox())!;
@@ -123,7 +123,7 @@ test.describe("拖拽拖影与落点确认（v0.49 特性4）", () => {
       },
       { fileSel },
     );
-    await expect(ghost).not.toContainText("复制到「Documents」"); // 落点行随目标消失
+    await expect(ghost).not.toContainText("移动到「Documents」"); // 落点行随目标消失
     await expect(ghost).toContainText("Notes.txt"); // 拖影本体仍在
     await page.evaluate(() => window.dispatchEvent(new DragEvent("dragend", { bubbles: true })));
     await expect

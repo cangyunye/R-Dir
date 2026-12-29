@@ -561,7 +561,11 @@ export function FileTreeList({
     resolveTarget: (x, y) => {
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
       const paneEl = el?.closest?.("[data-pane-id]") as HTMLElement | null;
-      return { paneId: paneEl ? Number(paneEl.dataset.paneId) : null, dirPath: null };
+      return {
+        paneId: paneEl ? Number(paneEl.dataset.paneId) : null,
+        dirPath: null,
+        destPath: paneEl?.dataset.panePath ?? currentDir,
+      };
     },
     onSelectRange,
     onClearSelection,
@@ -676,6 +680,7 @@ export function FileTreeList({
     <div
       ref={containerRef}
       data-pane-id={paneId}
+      data-pane-path={currentDir}
       style={{ zoom }}
       onWheel={(e) => {
         if (!e.ctrlKey) return;
@@ -794,9 +799,9 @@ export function FileTreeList({
           >
             {dragTarget && (
               <div className="pointer-events-none -mb-6 sticky top-0 z-10 flex h-6 items-center justify-center bg-primary/10 text-[11px] font-medium text-primary">
-                {dragOp === "copy"
-                  ? t("复制到此处（按住 {key} 切换移动）", { key: isMac ? "Option" : "Alt" })
-                  : t("移动到此处")}
+                {dragOp === "move"
+                  ? t("移动到此处（按住 {key} 复制）", { key: isMac ? "Option" : "Alt" })
+                  : t("复制到此处")}
               </div>
             )}
             {(() => {

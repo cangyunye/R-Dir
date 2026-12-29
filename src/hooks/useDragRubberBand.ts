@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { resolveDragOp } from "@/lib/drag-op";
 import { tagDropAt } from "@/lib/tag-drop";
 import { measureZoomRatio } from "@/lib/zoom";
 import type { MouseEvent as ReactMouseEvent, RefObject } from "react";
@@ -28,6 +29,8 @@ export interface DragTargetHit {
   paneId: number | null;
   /** 命中的文件夹路径（仅 IconGrid 文件夹图标）；无则 null */
   dirPath: string | null;
+  /** 掷放目标目录路径（目录条目本身或目标窗格当前目录），用于解析本地移动/远程复制语义 */
+  destPath?: string | null;
 }
 
 /** 有效缩放比量测（根 zoom × 窗格 zoom）：把视觉像素偏移折回布局空间。
@@ -176,7 +179,10 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
           if (ghostRef.current) ghostRef.current.style.opacity = "1";
         }
         e.preventDefault();
-        const op: "copy" | "move" = e.altKey ? "move" : "copy";
+        // 先解析落点：本地→本地默认剪切/移动，本地↔SFTP 为上传/下载（copy 语义）
+        const tagId = tagDropAt(e.clientX, e.clientY);
+        const hit = tagId ? null : opts.resolveTarget(e.clientX, e.clientY, cand.paths);
+        const op = resolveDragOp(cand.paths, hit?.destPath ?? null, e.altKey);
         if (ghostRef.current) {
           // ghost 是 zoomed 子树内的 fixed 元素：translate 的 px 渲染时被
           // (根 zoom × 窗格 zoom) 放大——不折算时拖影偏离鼠标，偏离量随光标
@@ -197,7 +203,6 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
           opts.onDragActiveChange?.(dragStateRef.current);
         }
         // 目标检测（仅变化时通知，避免高频重渲染）：左侧标签优先于窗格/文件夹
-        const tagId = tagDropAt(e.clientX, e.clientY);
         reportTagHover(tagId);
         if (tagId) {
           if (lastTargetRef.current !== null) {
@@ -208,8 +213,7 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
             hoverRef.current = null;
             opts.onHoverChange?.(null);
           }
-        } else {
-          const hit = opts.resolveTarget(e.clientX, e.clientY, cand.paths);
+        } else if (hit) {
           const folder = hit.dirPath;
           if (folder !== hoverRef.current) {
             hoverRef.current = folder;
@@ -255,10 +259,10 @@ export function useDragRubberBand(options: DragRubberBandOptions): DragRubberBan
       dragCandRef.current = null;
       if (dragActiveRef.current) {
         const tagId = tagDropAt(e.clientX, e.clientY);
-        const hit = tagId
+        const hit: DragTargetHit = tagId
           ? { paneId: null, dirPath: null }
           : opts.resolveTarget(e.clientX, e.clientY, cand.paths);
-        const op = lastOpRef.current;
+        const op = resolveDragOp(cand.paths, hit.destPath ?? hit.dirPath ?? null, e.altKey);
         const folder = hoverRef.current;
         cleanupDrag();
         if (tagId) {

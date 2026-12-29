@@ -69,6 +69,7 @@ import type {
 } from "@/lib/types";
 import { dedupeName } from "@/lib/favorites";
 import { normalizeScpLikeSftp, parseSftpAuthority, isSftpPath, isHttpPath, isNfsPath } from "@/lib/sftp-path";
+import { resolveDragOp } from "@/lib/drag-op";
 import { backendCaps, backendKind, maxDiffLevelFor, pathScheme } from "@/lib/backends";
 import { resolvePasteSource, samePathList, systemClipboardKey } from "@/lib/clipboard-source";
 import {
@@ -5576,6 +5577,16 @@ useEffect(() => {
     [transferPaths],
   );
 
+  /** 拖拽目标对应目录路径（文件夹条目本身或目标窗格当前目录），用于解析本地移动/远程上传下载语义 */
+  const dropDestPath = useCallback((t: DropTarget | null): string | null => {
+    if (!t) return null;
+    if (t.dirPath) return t.dirPath;
+    return (
+      tabsRef.current.flatMap((tb) => Object.values(tb.panes)).find((p) => p.id === t.paneId)?.path ??
+      null
+    );
+  }, []);
+
   // ─── 搜索结果拖拽（feat/search-drag）回调 ───
   /** 拖拽删除：移入回收站，不弹确认（手势直删，Ctrl+Z 可撤销）；刷新正显示被删
    *  条目父目录的窗格（同 handleSearchRenamed 的刷新逻辑，当前层结果经窗格刷新派生） */
@@ -5785,7 +5796,8 @@ useEffect(() => {
                   .then((m) => {
                     clear();
                     if (at.target) {
-                      void searchDropRef.current(at.target, native.paths, m.alt ? "move" : "copy");
+                      const op = resolveDragOp(native.paths, dropDestPath(at.target), m.alt);
+                      void searchDropRef.current(at.target, native.paths, op);
                     }
                     // promise 兜底已按 effect 收尾（copied/cancelled）；此处仅剩收口
                     finishSearchDrag(at.target ? "copied" : "cancelled");
@@ -5795,15 +5807,11 @@ useEffect(() => {
               }
               const at = resolveSearchDropAt(c.x, c.y, native.paths);
               emitSearchDragHover(at.kind);
-              const op = lastAlt ? "move" : "copy";
+              const target = at.kind ? null : searchTargetValidRef.current(at.target, native.paths);
+              const op = resolveDragOp(native.paths, dropDestPath(target), lastAlt);
               // zone 悬停时窗格高亮让位（取消区/垃圾箱与窗格提示条不同亮）；
               // 自复制（目标目录==被拖文件父目录）已滤成 null，同窗格窗格级要亮提示条
-              highlight(
-                native.sourcePaneId,
-                at.kind ? null : searchTargetValidRef.current(at.target, native.paths),
-                op,
-                true,
-              );
+              highlight(native.sourcePaneId, target, op, true);
               showNativeGhost(
                 native.sourcePaneId,
                 native.paths,
@@ -5821,7 +5829,9 @@ useEffect(() => {
                 .catch(() => ({ alt: lastAlt }))
                 .then((m) => {
                   clear();
-                  drop(native.sourcePaneId, native.paths, m.alt ? "move" : "copy", c.x, c.y);
+                  const t = dropTargetAt(c.x, c.y, native.paths);
+                  const op = resolveDragOp(native.paths, dropDestPath(t), m.alt);
+                  drop(native.sourcePaneId, native.paths, op, c.x, c.y);
                   setNativeDragOut(null);
                 });
               return;
@@ -5836,8 +5846,8 @@ useEffect(() => {
                 })
                 .catch(() => {});
             }
-            const op = lastAlt ? "move" : "copy";
             const t = dropTargetAt(c.x, c.y, native.paths);
+            const op = resolveDragOp(native.paths, dropDestPath(t), lastAlt);
             highlight(native.sourcePaneId, t, op);
             // 应用发起的原生拖拽：跟手拖影（Windows 原生拖拽时 WebView2 区域内
             // 系统拖拽影像不可见，应用自绘），位置随 over 更新
@@ -5905,7 +5915,6 @@ useEffect(() => {
     let seenInternal = false;
     let leftWindow = false;
     let lastKey = "";
-    let lastOp: "copy" | "move" = "copy";
     let lastPos = { x: 0, y: 0 };
     let lastTagId: string | null = null;
     let lastSwapTarget: number | null = null;
@@ -5942,7 +5951,6 @@ useEffect(() => {
       alwaysPaneHighlight = false,
     ) => {
       setTagDropTarget(null);
-      lastOp = op; // dragend 兜底投放用最近一次 dragover 的操作类型
       const key = `${t?.paneId ?? ""}|${t?.dirPath ?? ""}|${op}|${alwaysPaneHighlight}`;
       if (key === lastKey) return;
       lastKey = key;
@@ -6000,17 +6008,12 @@ useEffect(() => {
       if (native) {
         if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault(); // 投放光标从 🚫 变为 copy/move；非窗格区域松手也不至于让 WebView2 打开文件
-        const op: "copy" | "move" = e.altKey ? "move" : "copy";
-        e.dataTransfer.dropEffect = op === "move" ? "move" : "copy";
         lastPos = { x: e.clientX, y: e.clientY };
         // nativeDragOut 会话带 paths：悬停在被拖文件夹自身上不高亮
-        highlight(
-          native.sourcePaneId,
-          dropTargetAt(e.clientX, e.clientY, native.paths),
-          op,
-          e.clientX,
-          e.clientY,
-        );
+        const t = dropTargetAt(e.clientX, e.clientY, native.paths);
+        const op = resolveDragOp(native.paths, dropDestPath(t), e.altKey);
+        e.dataTransfer.dropEffect = op === "move" ? "move" : "copy";
+        highlight(native.sourcePaneId, t, op, e.clientX, e.clientY);
         return;
       }
       if (!isInternal(e)) {
@@ -6032,8 +6035,6 @@ useEffect(() => {
       }
       seenInternal = true;
       e.preventDefault(); // 投放光标从 🚫 变为 copy/move
-      const op: "copy" | "move" = e.altKey ? "move" : "copy";
-      if (e.dataTransfer) e.dataTransfer.dropEffect = op === "move" ? "move" : "copy";
       lastPos = { x: e.clientX, y: e.clientY };
       // dragover 阶段 dataTransfer 值不可读，被拖路径从 HTML5 会话取（dragstart 记录）
       const html5 = getHtml5Drag();
@@ -6046,7 +6047,10 @@ useEffect(() => {
           ? raw
           : { kind: null, target: searchTargetValidRef.current(raw.target, html5?.paths ?? []) };
         emitSearchDragHover(at.kind);
-        highlight(html5?.sourcePaneId ?? null, at.kind ? null : at.target, op, e.clientX, e.clientY, true);
+        const target = at.kind ? null : at.target;
+        const op = resolveDragOp(html5?.paths ?? [], dropDestPath(target), e.altKey);
+        if (e.dataTransfer) e.dataTransfer.dropEffect = op === "move" ? "move" : "copy";
+        highlight(html5?.sourcePaneId ?? null, target, op, e.clientX, e.clientY, true);
         showNativeGhost(
           html5?.sourcePaneId ?? null,
           html5?.paths ?? [],
@@ -6060,6 +6064,8 @@ useEffect(() => {
         return;
       }
       const t = dropTargetAt(e.clientX, e.clientY, html5?.paths ?? []);
+      const op = resolveDragOp(html5?.paths ?? [], dropDestPath(t), e.altKey);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = op === "move" ? "move" : "copy";
       highlight(html5?.sourcePaneId ?? null, t, op, e.clientX, e.clientY);
       // 应用发起的 HTML5 会话：跟手拖影（同 Tauri 原生链路）
       showNativeGhost(
@@ -6093,13 +6099,14 @@ useEffect(() => {
     const fileDrop = (
       source: number,
       paths: string[],
-      op: "copy" | "move",
+      altKey: boolean,
       x: number,
       y: number,
     ) => {
       if (Number.isNaN(source) || paths.length === 0) return;
       const t = dropTargetAt(x, y, paths);
       if (!t) return;
+      const op = resolveDragOp(paths, dropDestPath(t), altKey);
       if (t.dirPath) void doDropIntoDir(source, paths, op, t.dirPath, t.paneId);
       else if (t.paneId !== source) void doDropPaths(source, paths, op, t.paneId);
     };
@@ -6140,7 +6147,7 @@ useEffect(() => {
         fileDrop(
           native.sourcePaneId,
           native.paths,
-          e.altKey ? "move" : "copy",
+          e.altKey,
           e.clientX,
           e.clientY,
         );
@@ -6173,14 +6180,15 @@ useEffect(() => {
         } else if (at.kind === "cancel") {
           finishSearchDrag("cancelled");
         } else if (at.target) {
-          void searchDropRef.current(at.target, html5.paths, e.altKey ? "move" : "copy");
+          const op = resolveDragOp(html5.paths, dropDestPath(at.target), e.altKey);
+          void searchDropRef.current(at.target, html5.paths, op);
           finishSearchDrag("copied");
         } else {
           finishSearchDrag("cancelled");
         }
         return;
       }
-      fileDrop(source, paths, e.altKey ? "move" : "copy", e.clientX, e.clientY);
+      fileDrop(source, paths, e.altKey, e.clientX, e.clientY);
     };
     const onDragEnd = (e: DragEvent) => {
       // 窗格交换拖拽收尾（松手 / Esc 取消 / 拖出窗口释放都会触发 dragend）
@@ -6226,7 +6234,7 @@ useEffect(() => {
         (e.target as HTMLElement | null)?.closest?.("[data-path]")?.getAttribute("data-path") ?? null;
       const paths =
         pane && rowPath && pane.selection.includes(rowPath) ? pane.selection : rowPath ? [rowPath] : [];
-      fileDrop(source, paths, lastOp, lastPos.x, lastPos.y);
+      fileDrop(source, paths, e.altKey, lastPos.x, lastPos.y);
     };
     window.addEventListener("dragstart", onDragStart);
     window.addEventListener("dragenter", onDragEnter);

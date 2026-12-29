@@ -569,7 +569,11 @@ export function FileList({
     resolveTarget: (x, y) => {
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
       const paneEl = el?.closest?.("[data-pane-id]") as HTMLElement | null;
-      return { paneId: paneEl ? Number(paneEl.dataset.paneId) : null, dirPath: null };
+      return {
+        paneId: paneEl ? Number(paneEl.dataset.paneId) : null,
+        dirPath: null,
+        destPath: paneEl?.dataset.panePath ?? currentDir,
+      };
     },
     onSelectRange,
     onClearSelection,
@@ -1139,6 +1143,7 @@ export function FileList({
       <div
         ref={containerRef}
         data-pane-id={paneId}
+        data-pane-path={currentDir}
         style={{ zoom }}
         onWheel={(e) => {
           // v0.8 Ctrl+滚轮：窗口级缩放（与浏览器一致），阻止默认滚动
@@ -1330,9 +1335,9 @@ export function FileList({
           // pointer-events-none + -mb-6：纯展示浮层，不占流式高度、不参与命中测试——进入窗格时内容不在光标下整体下移，
           // 目录行成为投放目标后，提示条若推挤内容会把瞄准的落点顶到相邻行上误投
           <div className="pointer-events-none -mb-6 sticky top-0 z-10 flex h-6 items-center justify-center bg-primary/10 text-[11px] font-medium text-primary">
-            {dragOp === "copy"
-              ? t("复制到此处（按住 {key} 切换移动）", { key: isMac ? "Option" : "Alt" })
-              : t("移动到此处")}
+            {dragOp === "move"
+              ? t("移动到此处（按住 {key} 复制）", { key: isMac ? "Option" : "Alt" })
+              : t("复制到此处")}
           </div>
         )}
         {/* v0.8.3 虚拟滚动：只渲染可视区 +/- buffer 行 */}

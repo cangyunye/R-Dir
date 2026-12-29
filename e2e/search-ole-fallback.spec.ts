@@ -29,7 +29,7 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('[class*="z-[9999]"]')).toHaveCount(0);
 });
 
-test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常收尾", async ({ page }) => {
+test("OLE 失败回落指针链：本地拖到目录行默认移动成功、会话正常收尾", async ({ page }) => {
   await page.keyboard.press(`${MOD}+KeyF`);
   const input = page.getByPlaceholder("搜索当前层文件名…");
   await expect(input).toBeVisible();
@@ -38,7 +38,7 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
   await expect(src).toBeVisible();
 
   // 投放目标 = Documents 目录行（一级投放目标；自复制已由 searchTargetValid 过滤：
-  // 目标目录 ≠ 被拖文件父目录 /mock/home，是真复制）
+  // 目标目录 ≠ 被拖文件父目录 /mock/home，本地左键拖拽默认为移动）
   const target = page.locator(`[data-drop-dir][data-path="${HOME}/Documents"]`).first();
   const tb = (await target.boundingBox())!;
 
@@ -59,7 +59,7 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
   // 面板处于拖拽会话态（取消区/垃圾箱 portal 出现）
   await expect(page.locator('[data-search-drop="cancel"]')).toBeVisible();
 
-  // 指针链：window mousemove 拖到目录行中心 → mouseup 投放（默认 copy）。
+  // 指针链：window mousemove 拖到目录行中心 → mouseup 投放（本地默认 move）。
   // CI 慢机加固（v0.53.0 tag 首轮两次必现）：会话建立期的重渲染可能让预量坐标
   // 失准/最后一次 mousemove 撞上合成时序——分三拍各带 settle，每拍重新量取行中心，
   // 保证 mouseup 前指针稳定停在 Documents 行上。
@@ -77,7 +77,7 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
   await page.mouse.move(pt.x, pt.y);
   await page.mouse.up();
 
-  // 复制落地：mock FS 的 Documents 目录出现 Notes.txt（复制经 invoke 异步链，
+  // 移动落地：mock FS 的 Documents 目录出现 Notes.txt（移动经 invoke 异步链，
   // 慢机上不能读完立即断言——poll 等落地；耗尽时把页面现场打进错误信息定位环境差）
   let lastNames: string[] = [];
   await expect
@@ -117,6 +117,15 @@ test("OLE 失败回落指针链：拖到目录行仍复制成功、会话正常�
     });
 
   // 会话收尾：面板恢复显示，取消区卸载（finishSearchDrag("copied")）
-  await expect(src).toBeVisible();
+  await expect(page.getByPlaceholder("搜索当前层文件名…")).toBeVisible();
   await expect(page.locator('[data-search-drop="cancel"]')).toHaveCount(0);
+  // 本地默认移动：源目录不再保留 Notes.txt
+  const homeNames = await page.evaluate(
+    () =>
+      (
+        (window as unknown as { __RDIR_E2E_MOCK__: { FS: Record<string, { name: string }[]> } })
+          .__RDIR_E2E_MOCK__.FS["/mock/home"] ?? []
+      ).map((f) => f.name),
+  );
+  expect(homeNames).not.toContain("Notes.txt");
 });

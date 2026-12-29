@@ -164,8 +164,8 @@ test.describe("Z. 压缩为 zip", () => {
   });
 });
 
-test.describe("M. Alt=移动 跨窗格拖放", () => {
-  test("M1 按住 Alt 拖到另一窗格的目录行 → move_entries_plan，源消失、目标目录出现；默认复制链路未触发", async ({
+test.describe("M. 本地拖放默认移动（Alt=复制）跨窗格", () => {
+  test("M1 不按 Alt 拖到另一窗格的目录行 → 默认剪切移动（move_entries_plan），源消失、目标目录出现", async ({
     page,
   }) => {
     await page.keyboard.press(`${MOD}+Backslash`);
@@ -173,7 +173,7 @@ test.describe("M. Alt=移动 跨窗格拖放", () => {
     const docsSel = `[data-path="${HOME}/Documents"]`;
     const copyBefore = (await mock(page)).copyPlans.length;
 
-    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel }, { altKey: true });
+    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel });
 
     await expect
       .poll(async () => (await mock(page)).movePlans.at(-1), { timeout: 5000 })
@@ -194,7 +194,7 @@ test.describe("M. Alt=移动 跨窗格拖放", () => {
     await page.keyboard.press(`${MOD}+Backslash`);
     await expect(page.locator("[data-pane-id]")).toHaveCount(2);
     const docsSel = `[data-path="${HOME}/Documents"]`;
-    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel }, { altKey: true });
+    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel });
     // 激活窗格 1 重读陈旧列表后再断言（keep-alive 语义，见 M1 注释）
     await page.locator("[data-pane-id]").first().locator(docsSel).click();
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toHaveCount(0);
@@ -203,13 +203,13 @@ test.describe("M. Alt=移动 跨窗格拖放", () => {
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`).first()).toBeVisible();
   });
 
-  test("M3 不按 Alt 拖到另一窗格目录行 = 复制：源保留、走 copy_entries_plan", async ({ page }) => {
+  test("M3 按住 Alt 拖到另一窗格目录行 = 复制：源保留、走 copy_entries_plan", async ({ page }) => {
     await page.keyboard.press(`${MOD}+Backslash`);
     await expect(page.locator("[data-pane-id]")).toHaveCount(2);
     const docsSel = `[data-path="${HOME}/Documents"]`;
     const moveBefore = (await mock(page)).movePlans.length;
 
-    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel });
+    await synthDrag(page, `[data-path="${HOME}/Notes.txt"]`, { paneIndex: 1, sel: docsSel }, { altKey: true });
 
     await expect
       .poll(async () => (await mock(page)).copyPlans.at(-1), { timeout: 5000 })

@@ -63,6 +63,7 @@ import { findFiles, indexSearch, indexStatus, renameEntry, searchContent, dragOu
 import { matchesSearchType, searchTypeParams, type SearchType } from "@/lib/filekind";
 import { isSftpPath, isNfsPath, isHttpPath } from "@/lib/sftp-path";
 import { tagDropAt } from "@/lib/tag-drop";
+import { resolveDragOp } from "@/lib/drag-op";
 import { canNativeDragOut, fileUriList, setHtml5Drag, setNativeDragOut } from "@/lib/native-drag";
 import {
   emitSearchDragHover,
@@ -1143,7 +1144,7 @@ export function SearchPanel({
    *  落点解析与 OLE/HTML5 链路同一套 resolveSearchDropAt；Alt=移动。 */
   const beginPointerDrag = useCallback(
     (paths: string[]) => {
-      let lastOp: "copy" | "move" = "copy";
+      let lastOp: "copy" | "move" = resolveDragOp(paths, null, false);
       const stop = () => {
         window.removeEventListener("mousemove", move);
         window.removeEventListener("mouseup", up);
@@ -1178,7 +1179,7 @@ export function SearchPanel({
         }, 0);
       };
       const move = (e: MouseEvent) => {
-        lastOp = e.altKey ? "move" : "copy";
+        lastOp = resolveDragOp(paths, null, e.altKey);
         const g = dragGhostRef.current;
         if (g) {
           // portal 在 body：documentElement.zoom 放大此子树，translate 前 ÷ 根 zoom
@@ -1193,6 +1194,7 @@ export function SearchPanel({
       };
       const up = (e: MouseEvent) => {
         if (e.button !== 0) return; // 右键松开交给 contextmenu 取消
+        lastOp = resolveDragOp(paths, null, e.altKey);
         finishWith(
           resolveSearchDropAt(e.clientX, e.clientY, paths),
           tagDropAt(e.clientX, e.clientY),

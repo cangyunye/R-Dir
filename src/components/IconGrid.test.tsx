@@ -296,7 +296,7 @@ describe("IconGrid（v0.27 大图标/画廊视图）", () => {
     expect(container.querySelector("input")!.style.width).toBe("72px");
   });
 
-  it("多选拖到文件夹图标：onDropIntoDir 携带全部选中路径（自研回落路径）", () => {
+  it("多选拖到文件夹图标：本地默认剪切移动，携带全部选中路径", () => {
     const onDropIntoDir = vi.fn();
     const { container } = render(
       <IconGrid
@@ -318,7 +318,7 @@ describe("IconGrid（v0.27 大图标/画廊视图）", () => {
     doc.elementFromPoint = origFromPoint;
     expect(onDropIntoDir).toHaveBeenCalledWith(
       ["/mock/dir/main.rs", "/mock/dir/photo.png"],
-      "copy",
+      "move",
       "/mock/dir/Documents",
     );
   });

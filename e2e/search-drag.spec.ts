@@ -83,7 +83,7 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
       .toBe(false);
   });
 
-  test("拖到目录行 = 复制进该目录（transferPaths 管线），面板恢复", async ({ page }) => {
+  test("拖到目录行 = 本地默认剪切移动进该目录（transferPaths 管线），面板恢复", async ({ page }) => {
     await openSearch(page, "Notes");
     const src = row(page, `${HOME}/Notes.txt`);
     await expect(src).toBeVisible();
@@ -97,13 +97,13 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
     await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 8 });
     await page.mouse.up();
 
-    // 面板恢复 + 复制落地（copy_entries_plan 写入虚拟 FS）
+    // 面板恢复 + 移动落地（move_entries_plan 写入虚拟 FS）
     await expect(page.getByPlaceholder("搜索当前层文件名…")).toBeVisible();
     await expect
       .poll(async () => ((await mockFs(page))[`${HOME}/Documents`] ?? []).some((f) => f.name === "Notes.txt"))
       .toBe(true);
-    // 源文件仍在（复制语义）
-    expect(((await mockFs(page))[HOME] ?? []).some((f) => f.name === "Notes.txt")).toBe(true);
+    // 源文件已从原目录移走（剪切语义）
+    expect(((await mockFs(page))[HOME] ?? []).some((f) => f.name === "Notes.txt")).toBe(false);
   });
 
   test("拖动中 Esc = 取消：面板恢复、FS 不变、Esc 不关搜索面板", async ({ page }) => {
@@ -170,7 +170,7 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
     expect(((await mockFs(page))[HOME] ?? []).some((f) => f.name === "Notes.txt")).toBe(true);
   });
 
-  test("拖到窗格空白（子目录结果）= 复制进窗格当前目录；自复制抑制", async ({ page }) => {
+  test("拖到窗格空白（子目录结果）= 本地默认剪切移动进窗格当前目录；自移动抑制", async ({ page }) => {
     // 窗格级语义：搜索结果父目录 ≠ 冻结窗格目录（fd 递归结果的子目录条目）时，
     // 同窗格投放同样是跨目录复制——普通拖拽的「同窗格=无操作」不适用；
     // 目标目录 == 被拖文件父目录（自复制）则视为无目标（不投、面板恢复）
@@ -181,7 +181,7 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
     const src = page.locator(`[data-search-path="${HOME}/Documents/readme.md"]`);
     await expect(src).toBeVisible();
 
-    // ① 子目录结果拖到窗格空白 → 复制进 /mock/home
+    // ① 子目录结果拖到窗格空白 → 移动进 /mock/home
     const body = page.locator("[data-filelist-body]");
     const bb = (await body.boundingBox())!;
     const sb = (await src.boundingBox())!;
@@ -193,6 +193,7 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
     await expect
       .poll(async () => ((await mockFs(page))[HOME] ?? []).some((f) => f.name === "readme.md"))
       .toBe(true);
+    expect(((await mockFs(page))[`${HOME}/Documents`] ?? []).some((f) => f.name === "readme.md")).toBe(false);
 
     // ② 自复制抑制：当前层结果（父目录==窗格目录）拖到空白窗格 → 不投放
     await page.getByPlaceholder(/检索/).fill("Notes");

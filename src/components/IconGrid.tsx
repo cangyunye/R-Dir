@@ -611,7 +611,7 @@ export function IconGrid({
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
       if (!el) {
         setSlotPreview((prev) => (prev.key === "" ? prev : { key: "", map: null }));
-        return { paneId: null, dirPath: null };
+        return { paneId: null, dirPath: null, destPath: currentDir };
       }
       const dirEl = el.closest("[data-grid-item][data-drop-dir]") as HTMLElement | null;
       if (dirEl) {
@@ -619,7 +619,7 @@ export function IconGrid({
         if (p && !draggedPaths.includes(p)) {
           // 文件夹落点 = 投放语义,不做槽位挤开预览（与 folderHover 高亮同源）
           setSlotPreview((prev) => (prev.key === "" ? prev : { key: "", map: null }));
-          return { paneId: null, dirPath: p };
+          return { paneId: null, dirPath: p, destPath: p };
         }
       }
       const paneEl = el.closest("[data-pane-id]") as HTMLElement | null;
@@ -627,12 +627,12 @@ export function IconGrid({
         const id = Number(paneEl.dataset.paneId);
         if (id !== paneId) {
           setSlotPreview((prev) => (prev.key === "" ? prev : { key: "", map: null }));
-          return { paneId: id, dirPath: null };
+          return { paneId: id, dirPath: null, destPath: paneEl.dataset.panePath ?? null };
         }
       }
       // 本窗格空白 → 雅·挤开预览：插入推移映射（素/autoArrange/多选 → 清空）
       updateSlotPreview(x, y, draggedPaths);
-      return { paneId: null, dirPath: null };
+      return { paneId: null, dirPath: null, destPath: currentDir };
     },
     onSelectRange,
     onClearSelection,
@@ -794,6 +794,7 @@ export function IconGrid({
     <div
       ref={containerRef}
       data-pane-id={paneId}
+      data-pane-path={currentDir}
       style={{ zoom }}
       onWheel={(e) => {
         // Ctrl+滚轮：图标档位循环（与详情列表的窗口缩放区分开）
@@ -864,9 +865,9 @@ export function IconGrid({
               {dragTarget && (
                 // pointer-events-none + -mb-6：纯展示浮层，不占流式高度、不抢首行命中，跨窗格拖入时网格内容不在光标下移动
                 <div className="pointer-events-none -mb-6 sticky top-0 z-10 flex h-6 items-center justify-center bg-primary/10 text-[11px] font-medium text-primary">
-                  {dragOp === "copy"
-                    ? t("复制到此处（按住 {key} 切换移动）", { key: isMac ? "Option" : "Alt" })
-                    : t("移动到此处")}
+                  {dragOp === "move"
+                    ? t("移动到此处（按住 {key} 复制）", { key: isMac ? "Option" : "Alt" })
+                    : t("复制到此处")}
                 </div>
               )}
               <div className="relative" style={{ height: totalH }}>
