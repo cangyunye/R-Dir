@@ -67,8 +67,8 @@ test.describe("Git 集成面板", () => {
     await page.goto("/");
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
 
-    // 非仓库：详情行无 git 角标（回归）；行首状态列同样不渲染（v0.54 方案A）
-    await expect(page.locator('[data-git-badge]').first()).toHaveCount(0);
+    // 详情行无行首 git 状态列/角标（v0.71 起整个移除，非仓库与仓库布局一致）
+    await expect(page.locator('[data-git-badge]')).toHaveCount(0);
     await expect(page.locator('[data-git-col]')).toHaveCount(0);
 
     const menu = page.locator('[data-slot="context-menu-content"]');
@@ -96,26 +96,32 @@ test.describe("Git 集成面板", () => {
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
   });
 
-  test("详情列表：git 状态角标（文件 M + 子目录聚合 ?）", async ({ page }) => {
+  test("详情列表：仓库内同样不渲染行首 git 状态列/角标；顶栏 Git 按钮与 mod+shift+g 直达 Git 视图更改页", async ({
+    page,
+  }) => {
     await installTauriMock(page);
     await withGitRepo(page);
     await page.goto("/");
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
 
-    // 直接子项：Notes.txt 未暂存修改 → M 角标（title 含提示文案），位于行首状态列内
-    const badge = page.locator(`[data-path="${HOME}/Notes.txt"] [data-git-badge="M"]`);
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveAttribute("title", /未暂存的修改/);
-    await expect(badge.locator('xpath=ancestor::*[@data-git-col][1]')).toHaveCount(1);
-    // 状态列每行一个格子（无状态条目格子空但存在）
-    const colCount = await page.locator('[data-git-col]').count();
-    expect(colCount).toBeGreaterThan(0);
-    // 子目录聚合：Documents/pending.txt 未跟踪 → Documents 行 ? 角标
-    await expect(
-      page.locator(`[data-path="${HOME}/Documents"] [data-git-badge="?"]`),
-    ).toBeVisible();
-    // 无状态条目（Projects 不在状态夹具里）无角标
-    await expect(page.locator(`[data-path="${HOME}/Projects"] [data-git-badge]`)).toHaveCount(0);
+    // v0.71：行首状态列整体移除（仓库内也不插列、不出角标），进出仓库不再回流
+    await expect(page.locator("[data-git-col]")).toHaveCount(0);
+    await expect(page.locator("[data-git-badge]")).toHaveCount(0);
+
+    // 顶栏 Git 图标按钮 → 当前目录 Git 视图（更改页）
+    const gitBtn = page.getByTestId("git-app-toggle");
+    await expect(gitBtn).toBeVisible();
+    await gitBtn.click();
+    const view = page.locator("[data-git-view]");
+    await expect(view).toBeVisible();
+    await expect(view.locator('[data-git-status-row="docs.md"]')).toBeVisible();
+
+    // 重新载入回到文件列表，再用快捷键 mod+shift+g 打开（等价入口）
+    await page.goto("/");
+    await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+    await page.keyboard.press(`${MOD}+Shift+G`);
+    await expect(page.locator("[data-git-view]")).toBeVisible();
+    await expect(page.locator('[data-git-status-row="docs.md"]')).toBeVisible();
   });
 
   test("仓库：空白右键 Git 组 → Git 日志 → Git 视图历史页；地址栏 git://；返回文件列表", async ({

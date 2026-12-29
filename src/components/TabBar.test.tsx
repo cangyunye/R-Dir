@@ -24,8 +24,8 @@ function setup(overrides: Partial<Parameters<typeof TabBar>[0]> = {}) {
     onOpenFavorites: vi.fn(),
     ...overrides,
   };
-  const { container } = render(<TabBar {...props} />);
-  return { props, container };
+  const { container, rerender } = render(<TabBar {...props} />);
+  return { props, container, rerender };
 }
 
 describe("TabBar", () => {
@@ -225,6 +225,70 @@ describe("TabBar", () => {
     fireEvent.contextMenu(container.firstChild as HTMLElement);
     fireEvent.click(screen.getByText("全部标签页…"));
     expect(container.querySelector("[data-tabs-list-panel]")).toBeTruthy();
+  });
+});
+
+describe("TabBar 全部标签快捷切换（v0.71）", () => {
+  const many = [
+    { id: 1, title: "alpha" },
+    { id: 2, title: "beta" },
+    { id: 3, title: "gamma" },
+  ];
+
+  it("openListTick 递增时打开面板并聚焦筛选框；初始 tick 不自动打开", () => {
+    const { props, container, rerender } = setup({ tabs: many, activeId: 2, openListTick: 0 });
+    expect(container.querySelector("[data-tabs-list-panel]")).toBeNull();
+    rerender(<TabBar {...props} openListTick={1} />);
+    expect(container.querySelector("[data-tabs-list-panel]")).toBeTruthy();
+    const input = container.querySelector("[data-tabs-list-filter]") as HTMLInputElement;
+    expect(input).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("方向键移动高亮（初始落在当前标签），Enter 切换并关闭面板", () => {
+    const { props, container } = setup({ tabs: many, activeId: 1 });
+    fireEvent.click(container.querySelector("[data-tabs-list]")!);
+    const input = container.querySelector("[data-tabs-list-filter]") as HTMLInputElement;
+    // 初始高亮当前标签 alpha；Down → beta；Down → gamma；Up → beta
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onSelect).toHaveBeenCalledWith(2);
+    expect(container.querySelector("[data-tabs-list-panel]")).toBeNull();
+  });
+
+  it("筛选词过滤标签（按标题/序号），Enter 选中过滤后的高亮项", () => {
+    const { props, container } = setup({ tabs: many, activeId: 1 });
+    fireEvent.click(container.querySelector("[data-tabs-list]")!);
+    const input = container.querySelector("[data-tabs-list-filter]") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "gam" } });
+    expect(container.querySelectorAll("[data-tabs-list-item]").length).toBe(1);
+    expect(screen.getByText("3. gamma")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onSelect).toHaveBeenCalledWith(3);
+    expect(container.querySelector("[data-tabs-list-panel]")).toBeNull();
+  });
+
+  it("按序号筛选 + 无匹配提示；无匹配时 Enter 不切换", () => {
+    const { props, container } = setup({ tabs: many, activeId: 1 });
+    fireEvent.click(container.querySelector("[data-tabs-list]")!);
+    const input = container.querySelector("[data-tabs-list-filter]") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+    expect(container.querySelectorAll("[data-tabs-list-item]").length).toBe(1);
+    expect(screen.getByText("2. beta")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "zzz-no-such" } });
+    expect(screen.getByText("无匹配项")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it("Esc 关闭面板（不触发切换）", () => {
+    const { container } = setup({ tabs: many, activeId: 1 });
+    fireEvent.click(container.querySelector("[data-tabs-list]")!);
+    const input = container.querySelector("[data-tabs-list-filter]") as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(container.querySelector("[data-tabs-list-panel]")).toBeNull();
   });
 });
 

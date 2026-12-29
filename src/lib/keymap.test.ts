@@ -272,6 +272,9 @@ describe("findAction 全量快捷键（Windows）", () => {
     ["mod+shift+t", "reopenTab"],
     ["mod+1", "jumpTab1"],
     ["mod+9", "jumpTab9"],
+    ["mod+shift+l", "listTabs"],
+    // 工具
+    ["mod+shift+g", "openGitView"],
     // 分屏
     ["mod+\\", "splitRow"],
     ["mod+j", "splitCol"],
@@ -322,6 +325,33 @@ describe("自定义键位", () => {
   it("findConflicts 排除自身", () => {
     const conflicts = findConflicts("mod+shift+n", "newFolder");
     expect(conflicts.find((a) => a.id === "newFolder")).toBeUndefined();
+  });
+});
+
+// ---- v0.71 顶栏入口快捷键（listTabs / openGitView）----
+describe("listTabs / openGitView 快捷键", () => {
+  it("listTabs 默认 mod+shift+l，与现有动作无冲突", () => {
+    const a = ACTIONS.find((x) => x.id === "listTabs");
+    expect(a).toBeTruthy();
+    expect(a!.win).toBe("mod+shift+l");
+    expect(a!.mac).toBe("mod+shift+l");
+    expect(a!.group).toBe("标签页");
+    expect(findConflicts("mod+shift+l", "listTabs")).toEqual([]);
+  });
+
+  it("openGitView 默认 mod+shift+g，与现有动作无冲突", () => {
+    const a = ACTIONS.find((x) => x.id === "openGitView");
+    expect(a).toBeTruthy();
+    expect(a!.win).toBe("mod+shift+g");
+    expect(a!.mac).toBe("mod+shift+g");
+    expect(findConflicts("mod+shift+g", "openGitView")).toEqual([]);
+  });
+
+  it("Ctrl+Shift+L / Ctrl+Shift+G 事件可解析到对应动作", () => {
+    const l = { key: "L", ctrlKey: true, altKey: false, shiftKey: true, metaKey: false } as KeyboardEvent;
+    expect(findAction(keyEventString(l))?.id).toBe("listTabs");
+    const g = { key: "G", ctrlKey: true, altKey: false, shiftKey: true, metaKey: false } as KeyboardEvent;
+    expect(findAction(keyEventString(g))?.id).toBe("openGitView");
   });
 });
 
