@@ -280,6 +280,26 @@ test.describe("i18n 英文冒烟", () => {
     await expect(page.locator("[data-toast]")).toContainText("Added 1 item(s) to “Red”");
   });
 
+  test("顶栏 Git 按钮与全部标签筛选器为英文（v0.71）", async ({ page }) => {
+    // 顶栏 Git 入口：title/aria-label 均走新 key，含快捷键提示
+    const gitBtn = page.getByTestId("git-app-toggle");
+    await expect(gitBtn).toBeVisible();
+    await expect(gitBtn).toHaveAttribute("title", /^Open Git window/);
+    await expect(gitBtn).toHaveAttribute("aria-label", "Open Git window");
+
+    // 全部标签面板：标题带快捷键；筛选框 placeholder / aria-label 与空态均为英文
+    await expect(page.locator("[data-tabs-list]")).toHaveAttribute("title", "All tabs (Ctrl+Shift+L)");
+    await page.keyboard.press(`${MOD}+KeyT`);
+    await page.keyboard.press(`${MOD}+Shift+L`);
+    const panel = page.locator("[data-tabs-list-panel]");
+    await expect(panel).toBeVisible();
+    const filter = panel.locator("[data-tabs-list-filter]");
+    await expect(filter).toHaveAttribute("placeholder", "Filter tabs…");
+    await expect(filter).toHaveAttribute("aria-label", "Filter tabs");
+    await filter.fill("zzz-no-such-tab");
+    await expect(panel).toContainText("No matches");
+  });
+
   // 这几条依赖主仓把 @rdir/l10n bump 到含 v0.64 批次的 tag；bump 之前会显示中文原文而失败——
   // 这正是它该拦的：新文案写了 t() 却没把语言包带出来。
   test("硬编码中文补译（v0.64）：表格状态栏行列数、空目录提示、快速跳转无匹配为英文", async ({ page }) => {

@@ -7,6 +7,18 @@ GitHub Release 说明（release notes），因此每次发版前请先在这里�
 
 
 
+## v0.71.0 (2026-12-29)
+
+> 去掉详情列表行首 Git 状态列（不再逐目录探测、不再回流），改用顶栏 Git 按钮与 Ctrl/Cmd+Shift+G 直达 Git 窗口；新增 Ctrl/Cmd+Shift+L 呼出全部标签筛选切换器。
+
+- **移除 Git 状态列**：详情列表不再渲染行首状态列与行角标，仓库目录与非仓库目录的网格/表头完全一致；删除 `useGitDirStatus` 防抖探测、`GitStatusBadge`、`buildGitStatusMap` 及前端未使用的 `gitStatusDir` 封装，进出仓库不再整体右移或等待子进程。
+- **顶栏 Git 入口**：右上角图标组在设置齿轮左侧新增 `GitBranch` 按钮，点击打开活动窗格目录的 Git 视图「更改」页；仓库有未提交修改时按钮右上角显示琥珀色脏点（复用状态栏 `gitBrief`，不新增探测）；Git 插件停用时隐藏按钮，非本地/非仓库路径给出提示。
+- **快捷键 `openGitView`（mod+shift+g）**：与顶栏按钮同入口，注册进 keymap 注册表，自动出现在设置改键、F1 快捷键一览与命令面板。
+- **快捷键 `listTabs`（mod+shift+l）**：打开右上角「全部标签」面板并聚焦筛选框；面板支持按标题或序号筛选、`↑/↓` 移动高亮、`Enter` 切换、`Esc` 关闭，行内仍可关闭标签；列表按钮 title 显示快捷键。
+- **语言包**：`@rdir/l10n` bump 到 v0.6.33；新增 6 条 × 6 语言（打开 Git 窗口 / 全部标签快捷切换 / 筛选标签页），清理 8 条随状态列下线的旧 key（Git 状态 / 子目录有改动 / 暂存与未暂存提示）。
+- **版本**：0.71.0（package.json / tauri.conf.json / Cargo.toml / rdir-nfs / Cargo.lock 同步）。
+- **验证**：`tsc --noEmit` 通过；Vitest 相关用例（keymap / AppMenu / TabBar / FileList / git-status）全绿；e2e `git-panel.spec.ts` 14 例与 `smoke.spec.ts` R19/R19b/R20 全绿；`version.test.ts` 待打 `v0.71.0` tag 后通过。
+
 ## v0.70.0 (2026-12-29)
 
 > SFTP 会话恢复改为用户确认连接、主按钮换墨黑中性配色、本地左键拖拽默认剪切移动，并修复 Esc 退出预览残留空白面板；并入左侧标签拖拽添加。
