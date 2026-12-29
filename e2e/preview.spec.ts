@@ -181,6 +181,46 @@ test.describe("预览栏（右侧拉门）", () => {
     await expect(page.getByTestId("preview-placeholder")).toBeVisible();
   });
 
+  test("P3c Esc 退出图片 / YAML / 表格预览：收起预览面板，不残留空白预览窗", async ({
+    page,
+  }) => {
+    const drawer = page.getByTestId("preview-drawer");
+    // 图片
+    await openPreview(page);
+    const photo = page.locator(`[data-path="${HOME}/photo.png"]`);
+    await photo.click();
+    await expect(page.getByTestId("preview-image")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/translate-x-full/);
+    await expect(photo).not.toHaveClass(/bg-selected/);
+
+    // YAML
+    await page.getByTestId("preview-handle").click();
+    await expect(drawer).toHaveClass(/translate-x-0/);
+    await page.locator("[data-pathbar-edit]").first().click();
+    const addr = page.locator("#rdir-addr-input");
+    await addr.fill("/mock/config");
+    await addr.press("Enter");
+    await page.locator('[data-path="/mock/config/app.yaml"]').click();
+    await expect(page.getByTestId("preview-yaml")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/translate-x-full/);
+    await expect(page.locator('[data-path="/mock/config/app.yaml"]')).not.toHaveClass(/bg-selected/);
+
+    // 表格
+    await page.getByTestId("preview-handle").click();
+    await expect(drawer).toHaveClass(/translate-x-0/);
+    await page.locator("[data-pathbar-edit]").first().click();
+    await addr.fill("/mock/sheets");
+    await addr.press("Enter");
+    const xlsx = page.locator('[data-path="/mock/sheets/销售数据.xlsx"]');
+    await xlsx.click();
+    await expect(page.getByTestId("preview-sheet")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveClass(/translate-x-full/);
+    await expect(xlsx).not.toHaveClass(/bg-selected/);
+  });
+
   test("P3b 预览文本可选中复制：右键应用内菜单（复制/全选），复制选区写入剪贴板", async ({ page }) => {
     // 授权剪贴板读取，断言右键「复制」落盘的是选区文本
     await openPreview(page);

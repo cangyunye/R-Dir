@@ -7067,6 +7067,8 @@ useEffect(() => {
     selectAll: () => activePane && selectAllIn(activePane.id),
     invertSelection: () => activePane && invertSelectionIn(activePane.id),
     clearSelection: () => {
+      // 预览面板展开时按 Esc = 退出预览：同时收起面板，避免清空选中后留下空白预览窗
+      if (previewPrefs.expanded) updatePreviewPrefs({ expanded: false });
       if (activePane) clearSelection(activePane.id);
       if (renaming) setRenaming(null);
     },
