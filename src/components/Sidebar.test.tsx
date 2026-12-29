@@ -277,3 +277,34 @@ describe("卷用量条（v0.50.2）", () => {
     expect(collapsed.container.textContent).not.toContain("%");
   });
 });
+
+describe("标签拖拽投放目标（data-tag-drop-id）", () => {
+  it("每个标签行都带投放 id；高亮只落在目标标签（展开态）", () => {
+    const { container } = render(<Sidebar {...base} tagDropTargetId="red" />);
+    const rows = container.querySelectorAll("[data-tag-drop-id]");
+    expect(rows).toHaveLength(TAG_DEFS.length);
+    const red = container.querySelector('[data-tag-drop-id="red"]') as HTMLElement;
+    const blue = container.querySelector('[data-tag-drop-id="blue"]') as HTMLElement;
+    expect(red).toBeTruthy();
+    expect(red.hasAttribute("data-tag-drop-active")).toBe(true);
+    expect(blue.hasAttribute("data-tag-drop-active")).toBe(false);
+    expect(red.className).toContain("ring-2");
+  });
+
+  it("收起为图标栏时彩色标签圆点仍是投放目标并显示高亮", () => {
+    const { container, rerender } = render(
+      <Sidebar {...base} collapsed tagDropTargetId={null} />,
+    );
+    const red = container.querySelector('[data-tag-drop-id="red"]') as HTMLElement;
+    expect(red).toBeTruthy();
+    expect(red.hasAttribute("data-tag-drop-active")).toBe(false);
+
+    rerender(<Sidebar {...base} collapsed tagDropTargetId="red" />);
+    const highlighted = container.querySelector('[data-tag-drop-id="red"]') as HTMLElement;
+    expect(highlighted.hasAttribute("data-tag-drop-active")).toBe(true);
+    expect(highlighted.className).toContain("ring-2");
+    expect(
+      container.querySelector('[data-tag-drop-id="blue"]')?.hasAttribute("data-tag-drop-active"),
+    ).toBe(false);
+  });
+});
