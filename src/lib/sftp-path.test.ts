@@ -6,6 +6,7 @@ import {
   normalizeScpLikeSftp,
   parseSftpAuthority,
   joinRemote,
+  savedSftpConnectConfig,
   sftpUrl,
 } from "./sftp-path";
 
@@ -167,5 +168,22 @@ describe("normalizeScpLikeSftp（v0.51.1 host:/abs 归一）", () => {
     expect(normalizeScpLikeSftp("#红色")).toBe("#红色");
     expect(normalizeScpLikeSftp("~/Documents")).toBe("~/Documents");
     expect(normalizeScpLikeSftp("/mock/home")).toBe("/mock/home");
+  });
+});
+
+describe("savedSftpConnectConfig", () => {
+  it("补齐 serde 反序列化所需的认证字段，host 留空让后端回退已保存配置", () => {
+    expect(savedSftpConnectConfig("kube@172.20.214.44:2222")).toEqual({
+      id: "kube@172.20.214.44:2222",
+      name: "",
+      host: "",
+      port: 22,
+      user: "",
+      root: null,
+      group: "",
+      auth: "password",
+      password: "",
+      savePassword: false,
+    });
   });
 });

@@ -114,7 +114,6 @@ import {
   remoteTempInfo,
   renameEntry,
   resolvePath,
-  sftpConnect,
   sftpCreateFile,
   sftpDelete,
   sftpDownload,
@@ -353,21 +352,28 @@ function stripClosedTab(tab: TabState): TabState {
   const panes: Record<number, PaneState> = {};
   for (const p of Object.values(tab.panes)) {
     const virtual = !!p.tagId || VIRTUAL_TAG_RE.test(p.path);
-    panes[p.id] = { ...p, entries: [], loading: !virtual };
+    if (p.path.startsWith("sftp://")) {
+      // 重开时同样不自动连接：恢复成居中的「连接 / 取消并关闭」提示
+      panes[p.id] = {
+        ...p,
+        entries: [],
+        loading: false,
+        error: null,
+        sftpPrompt: { serverId: sftpAuthorityId(p.path) ?? "" },
+      };
+      continue;
+    }
+    panes[p.id] = { ...p, entries: [], loading: virtual ? false : true };
   }
   return { ...tab, panes };
 }
 
-/** SessionTab 快照 → 新 TabState（重新分配 tab/pane id，分屏树重映射；
- *  同时收集需要重连的 SFTP 窗格。会话恢复与「打开收藏」共用。） */
-function buildTabFromSnapshot(st: SessionTab): {
-  tab: TabState;
-  sftpPanes: { paneId: number; serverId: string; path: string }[];
-} {
+/** SessionTab 快照 → 新 TabState（重新分配 tab/pane id，分屏树重映射）。
+ *  会话恢复与「打开收藏」共用；SFTP 窗格不自动连接，只挂 sftpPrompt 等用户确认。 */
+function buildTabFromSnapshot(st: SessionTab): { tab: TabState } {
   const remap = new Map<number, number>();
   const panes: Record<number, PaneState> = {};
   const tabId = nextTabId++;
-  const sftpPanes: { paneId: number; serverId: string; path: string }[] = [];
   for (const sp of st.panes) {
     const p = makePane(sp.path);
     if (typeof sp.zoom === "number" && sp.zoom >= 0.5 && sp.zoom <= 2) p.zoom = sp.zoom;
@@ -388,8 +394,11 @@ function buildTabFromSnapshot(st: SessionTab): {
       p.gitView = { path: p.path, view: sp.gitView };
       p.title = gitTabTitle(p.path);
     }
-    if (sp.kind === "sftp" && sp.serverId) {
-      sftpPanes.push({ paneId: p.id, serverId: sp.serverId, path: sp.path });
+    if (sp.kind === "sftp" || sp.path.startsWith("sftp://")) {
+      const serverId = sp.serverId ?? sftpAuthorityId(sp.path) ?? "";
+      p.loading = false;
+      p.error = null;
+      p.sftpPrompt = { serverId };
     }
     panes[p.id] = p;
   }
@@ -404,7 +413,6 @@ function buildTabFromSnapshot(st: SessionTab): {
       activePane,
       panes,
     },
-    sftpPanes,
   };
 }
 
@@ -431,7 +439,7 @@ function patchForHistoryEntry(target: string): Partial<PaneState> {
       selection: [],
     };
   }
-  return { path: target, title: basename(target), tagId: undefined, gitView: undefined, selection: [] };
+  return { path: target, title: basename(target), tagId: undefined, gitView: undefined, selection: [], sftpPrompt: undefined };
 }
 
 /** 窗格当前生效的 Git 视图态：绑定目录与窗格当前目录不一致 = 已失效（绕过 patchPane
@@ -2756,6 +2764,8 @@ useEffect(() => {
   };
   useEffect(() => {
     if (!activePane) return;
+    // 会话恢复/重开标签的 SFTP 窗格先显示居中连接提示，用户确认前不请求远程目录
+    if (activePane.sftpPrompt) return;
     const paneKey = `${activePane.path}:${activePane.refreshKey}`;
     const wanted = {
       key: paneKey,
@@ -2998,8 +3008,11 @@ useEffect(() => {
       if (path.startsWith("sftp://")) {
         const au = parseSftpAuthority(path);
         if (au && sftp.connectedRef.current.has(au.id)) {
-          // 已连接：同路径刷新，否则继续导航
+          // 已连接：同路径刷新，否则继续导航；同时撤掉尚未确认的连接提示
           if (activePane.path === path) {
+            if (activePane.sftpPrompt) {
+              patchPane(activePane.id, { sftpPrompt: undefined, error: null });
+            }
             refreshPane(activePane.id);
             return;
           }
@@ -3041,6 +3054,7 @@ useEffect(() => {
         selection: [],
         entries: m ? [] : activePane.entries,
         error: null,
+        sftpPrompt: undefined,
       });
     },
     [activePane, patchPane, parseSftpAuthority, sftp, openGitView, exitGitViewForPane],
@@ -3066,48 +3080,63 @@ useEffect(() => {
     [patchPane],
   );
 
-  /** 恢复单个 SFTP 快照窗格：重连（后端回退已存配置 + master-key 解密）并加载目录；
+  /** 用户点击窗格中央「连接 / 重新连接」：按已保存服务器 id 建连并加载原远程目录；
    *  NEED_MASTER_KEY 时挂起 pendingRestore，主密钥验证后统一续跑。
-   *  会话恢复与「打开收藏」共用。 */
-  const restoreSftpPane = useCallback(
-    async (sp: { paneId: number; serverId: string; path: string }) => {
+   *  会话恢复/收藏/重开标签都不再自动调用本函数，必须先由用户确认。 */
+  const connectSftpPane = useCallback(
+    async (paneId: number) => {
+      const pane = tabsRef.current.flatMap((t) => Object.values(t.panes)).find((p) => p.id === paneId);
+      const prompt = pane?.sftpPrompt;
+      if (!pane || !prompt) return;
+      const { serverId } = prompt;
+      const path = pane.path;
+      patchPane(paneId, {
+        loading: true,
+        error: null,
+        sftpPrompt: { serverId, error: null },
+      });
       try {
-        await sftpConnect({
-          id: sp.serverId,
-          name: "",
-          host: "",
-          port: 22,
-          user: "",
-          root: null,
-          group: "",
-          auth: "password",
+        await sftp.connectSaved(serverId);
+        // 建连期间用户可能已「取消并关闭」此窗格：不再回写/加载目录
+        if (!tabsRef.current.some((t) => t.panes[paneId]?.sftpPrompt)) return;
+        const entries = await listDir(path);
+        patchPane(paneId, {
+          entries,
+          loading: false,
+          error: null,
+          sftpPrompt: undefined,
         });
-        sftp.connectedRef.current.add(sp.serverId);
-        await loadPaneNow(sp.paneId, sp.path);
-        void sftp.syncConnected(
-          sftp.servers.map((s) => (s.id === sp.serverId ? { ...s, connected: true } : s)),
-        );
       } catch (e) {
         const msg = String(e);
         if (msg.includes("NEED_MASTER_KEY")) {
-          sftp.pendingRestoreRef.current.push(sp);
+          if (!tabsRef.current.some((t) => t.panes[paneId]?.sftpPrompt)) return;
+          if (!sftp.pendingRestoreRef.current.some((sp) => sp.paneId === paneId)) {
+            sftp.pendingRestoreRef.current.push({ paneId, serverId, path });
+          }
+          patchPane(paneId, {
+            loading: false,
+            error: null,
+            sftpPrompt: { serverId, error: null },
+          });
           sftp.setMasterKeyOpen(true);
-        } else {
-          patchPane(sp.paneId, { error: t("会话未恢复：SFTP 需要验证（{msg}）", { msg }) });
+          return;
         }
+        const text = t("连接失败：{msg}", { msg });
+        patchPane(paneId, {
+          loading: false,
+          error: text,
+          sftpPrompt: { serverId, error: text },
+        });
       }
     },
-    [loadPaneNow, patchPane, sftp],
+    [listDir, patchPane, sftp, t],
   );
 
   const restoreSession = useCallback(
     async (layout: SessionLayout) => {
       const restored: TabState[] = [];
-      const sftpPanes: { paneId: number; serverId: string; path: string }[] = [];
       for (const st of layout.tabs) {
-        const built = buildTabFromSnapshot(st);
-        restored.push(built.tab);
-        sftpPanes.push(...built.sftpPanes);
+        restored.push(buildTabFromSnapshot(st).tab);
       }
       if (restored.length === 0) return;
       setTabs(restored);
@@ -3133,10 +3162,9 @@ useEffect(() => {
           }
         }
       })();
-      // SFTP 并发恢复（后端回退已存配置 + master-key 解密）
-      await Promise.all(sftpPanes.map((sp) => restoreSftpPane(sp)));
+      // SFTP 窗格不自动连接：仅由 pane.sftpPrompt 在窗格中央等待用户确认
     },
-    [loadPaneNow, restoreSftpPane],
+    [loadPaneNow],
   );
 
   // 首次启动
@@ -3571,12 +3599,12 @@ useEffect(() => {
   );
 
   /** 打开收藏：按快照重建一个新标签页并激活（不动现有标签）。
-   *  活动窗格由 listDir effect 加载；其余本地窗格并发手动加载；SFTP 走重连/主密钥链路。 */
+   *  活动窗格由 listDir effect 加载；其余本地窗格并发手动加载；SFTP 窗格只显示连接提示。 */
   const openFavorite = useCallback(
     (id: string) => {
       const fav = favorites.find((f) => f.id === id);
       if (!fav) return;
-      const { tab, sftpPanes } = buildTabFromSnapshot(fav.tab);
+      const { tab } = buildTabFromSnapshot(fav.tab);
       setTabs((ts) => [...ts, tab]);
       setActiveId(tab.id);
       for (const p of Object.values(tab.panes)) {
@@ -3584,9 +3612,8 @@ useEffect(() => {
         if (p.id === tab.activePane) continue; // 活动窗格由 listDir effect 加载
         void loadPaneNow(p.id, p.path);
       }
-      sftpPanes.forEach((sp) => void restoreSftpPane(sp));
     },
-    [favorites, loadPaneNow, restoreSftpPane],
+    [favorites, loadPaneNow],
   );
 
   const cycleTab = useCallback(
@@ -3616,18 +3643,15 @@ useEffect(() => {
       return next;
     });
     setActiveId(rec.tab.id);
-    // 入栈时 entries 已清空：活动窗格由 listDir effect 自动重载，其余窗格在此补加载
+    // 入栈时 entries 已清空：活动窗格由 listDir effect 自动重载，其余窗格在此补加载。
+    // SFTP 窗格已由 stripClosedTab 重置为 sftpPrompt，不自动连接。
     for (const p of Object.values(rec.tab.panes)) {
-      if (p.path.startsWith("sftp://")) {
-        const serverId = sftpAuthorityId(p.path);
-        if (serverId) void restoreSftpPane({ paneId: p.id, serverId, path: p.path });
-        continue;
-      }
+      if (p.path.startsWith("sftp://")) continue;
       if (p.id === rec.tab.activePane) continue;
       if (p.tagId || VIRTUAL_TAG_RE.test(p.path)) continue;
       void loadPaneNow(p.id, p.path);
     }
-  }, [loadPaneNow, restoreSftpPane]);
+  }, [loadPaneNow]);
 
   /** 关闭被分享的标签时停止其目录分享（closeTab 与批量关闭共用） */
   const stopTabShares = useCallback((target: TabState) => {
@@ -6546,6 +6570,7 @@ useEffect(() => {
               histIndex: history.length - 1,
               selection: [],
               error: null,
+              sftpPrompt: undefined,
             },
           },
         };
@@ -6568,6 +6593,44 @@ useEffect(() => {
       );
     });
   }, []);
+
+  /** SFTP 连接提示点「取消并关闭」：直接关掉这个 SFTP 窗格。
+   *  分屏时只移除该窗格；标签仅此一格时关闭标签（唯一标签则回落到主目录新标签）。 */
+  const dismissSftpPane = useCallback(
+    (paneId: number) => {
+      const cur = tabsRef.current;
+      const target = cur.find((t) => t.panes[paneId]);
+      if (!target) return;
+      sftp.pendingRestoreRef.current = sftp.pendingRestoreRef.current.filter(
+        (sp) => sp.paneId !== paneId,
+      );
+      const root = removePane(target.root, paneId);
+      if (root) {
+        const first = firstPaneId(root);
+        setTabs((ts) =>
+          ts.map((t) => {
+            if (t.id !== target.id) return t;
+            const wasActive = t.activePane === paneId;
+            return {
+              ...t,
+              root,
+              activePane: wasActive ? first : t.activePane,
+              title: wasActive ? (t.panes[first]?.title ?? t.title) : t.title,
+            };
+          }),
+        );
+        return;
+      }
+      if (cur.length > 1) {
+        closeTab(target.id);
+        return;
+      }
+      const tab = makeTab(homePath || "/");
+      setTabs([tab]);
+      setActiveId(tab.id);
+    },
+    [closeTab, homePath, sftp.pendingRestoreRef],
+  );
 
   const focusNextPane = useCallback(() => {
     if (!activeTab) return;
@@ -7308,6 +7371,8 @@ useEffect(() => {
     onSyncDiff: toggleSyncDiff,
     onNavigatePane: navigatePane,
     onClosePane: closePaneById,
+    onSftpConnect: (paneId) => void connectSftpPane(paneId),
+    onSftpDismiss: dismissSftpPane,
     onSetCompareBase: handleSetCompareBase,
     onCompareWithBase: handleCompareWithBase,
     onComparePick: (entry) => setComparePickFor(entry),
@@ -7347,6 +7412,8 @@ useEffect(() => {
     revealPath,
     navigatePane,
     closePaneById,
+    connectSftpPane,
+    dismissSftpPane,
     newTab,
     handleOpenWith,
     handleRunAsAdmin,

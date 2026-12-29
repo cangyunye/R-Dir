@@ -1,5 +1,7 @@
 /** SFTP/HTTP 路径判定与解析纯函数。抽出以便单测。 */
 
+import type { SftpServerConfig } from "@/lib/types";
+
 export function isSftpPath(p: string): boolean {
   return p.startsWith("sftp://");
 }
@@ -67,4 +69,24 @@ export function sftpUrl(
 ): string {
   const p = remotePath && remotePath.startsWith("/") ? remotePath : `/${remotePath || ""}`;
   return `sftp://${user}@${host}:${port}${p}`;
+}
+
+/**
+ * 按已保存服务器 id 重连时的请求骨架：后端在 host 为空时整条回退 servers.json 配置。
+ * AuthConfig 是带 tag 的枚举，反序列化仍要求对应认证字段存在，因此这里补齐
+ * password/savePassword（即使实际保存的是私钥认证，后端也会用存盘配置整体替换）。
+ */
+export function savedSftpConnectConfig(serverId: string): SftpServerConfig {
+  return {
+    id: serverId,
+    name: "",
+    host: "",
+    port: 22,
+    user: "",
+    root: null,
+    group: "",
+    auth: "password",
+    password: "",
+    savePassword: false,
+  };
 }

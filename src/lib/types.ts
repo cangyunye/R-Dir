@@ -68,6 +68,16 @@ export interface PaneState {
    *  与 tagId 不同——path 仍是真实仓库目录（刷新 / 终端 / 新建等文件系统命令照常可用），
    *  git:// 只是地址栏与导航历史里的写法 */
   gitView?: GitPaneView;
+  /** 会话恢复的 SFTP 窗格：不自动连接，窗格中央询问「连接/重新连接」或关闭本窗口。
+   *  error 非空表示上次连接失败，按钮切为「重新连接」。 */
+  sftpPrompt?: SftpConnectPrompt;
+}
+
+/** SFTP 恢复窗格的居中连接提示（瞬时状态，不写入会话） */
+export interface SftpConnectPrompt {
+  serverId: string;
+  /** 上次连接失败原因；null/缺省 = 尚未尝试连接 */
+  error?: string | null;
 }
 
 /** Git 视图窗格状态 */

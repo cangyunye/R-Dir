@@ -20,7 +20,7 @@ import type {
   SftpServerView,
 } from "@/lib/types";
 import type { SftpConnectInitial } from "@/components/ConnectDialog";
-import { parseSftpAuthority, sftpUrl } from "@/lib/sftp-path";
+import { parseSftpAuthority, savedSftpConnectConfig, sftpUrl } from "@/lib/sftp-path";
 import { formatSize } from "@/lib/format";
 import { useT } from "@/lib/LanguageProvider";
 import {
@@ -78,16 +78,31 @@ export function useSftp({ navigate, patchPane, listDir, showError, showInfo }: U
     connectedRef.current = new Set(list.filter((s) => s.connected).map((s) => s.id));
   }, []);
 
+  const refreshServers = useCallback(async () => {
+    try {
+      const list = await sftpListServers();
+      syncConnected(list);
+      setServers(list);
+    } catch {
+      /* 列表刷新失败不影响已建立连接 */
+    }
+  }, [syncConnected]);
+
   /** 启动时拉取服务器清单 + master-key 状态 */
   const refresh = useCallback(() => {
-    sftpListServers()
-      .then((list) => {
-        syncConnected(list);
-        setServers(list);
-      })
-      .catch(() => {});
+    void refreshServers();
     sftpMasterKeyStatus().then(setMasterKeyStatus).catch(() => {});
-  }, [syncConnected]);
+  }, [refreshServers]);
+
+  /** 按已保存配置重连（恢复窗格/主密钥续连共用）：补齐认证字段，连上后从后端刷新连接状态 */
+  const connectSaved = useCallback(
+    async (serverId: string) => {
+      await sftpConnect(savedSftpConnectConfig(serverId));
+      await refreshServers();
+      connectedRef.current.add(serverId);
+    },
+    [refreshServers],
+  );
 
   const openConnect = useCallback((initial?: SftpConnectInitial | null) => {
     setConnectInitial(initial ?? null);
@@ -146,7 +161,12 @@ export function useSftp({ navigate, patchPane, listDir, showError, showInfo }: U
         const pending = pendingRestoreRef.current;
         pendingRestoreRef.current = [];
         for (const sp of pending) {
-          patchPane(sp.paneId, { loading: false, error: t("SFTP 未连接（需要主密钥验证）") });
+          const msg = t("SFTP 未连接（需要主密钥验证）");
+          patchPane(sp.paneId, {
+            loading: false,
+            error: msg,
+            sftpPrompt: { serverId: sp.serverId, error: msg },
+          });
         }
         return;
       }
@@ -181,26 +201,26 @@ export function useSftp({ navigate, patchPane, listDir, showError, showInfo }: U
         pendingRestoreRef.current = [];
         for (const sp of pending) {
           try {
-            await sftpConnect({
-              id: sp.serverId,
-              name: "",
-              host: "",
-              port: 22,
-              user: "",
-              root: null,
-              group: "",
-              auth: "password",
-            });
-            connectedRef.current.add(sp.serverId);
+            await connectSaved(sp.serverId);
             const entries = await listDir(sp.path);
-            patchPane(sp.paneId, { entries, loading: false, error: null });
+            patchPane(sp.paneId, {
+              entries,
+              loading: false,
+              error: null,
+              sftpPrompt: undefined,
+            });
           } catch (e) {
-            patchPane(sp.paneId, { error: t("会话未恢复：SFTP 需要验证（{msg}）", { msg: String(e) }) });
+            const msg = t("连接失败：{msg}", { msg: String(e) });
+            patchPane(sp.paneId, {
+              loading: false,
+              error: msg,
+              sftpPrompt: { serverId: sp.serverId, error: msg },
+            });
           }
         }
       }
     },
-    [handleConnected, showError, patchPane, listDir],
+    [handleConnected, showError, patchPane, listDir, connectSaved, t],
   );
 
   /** 主密钥框关闭：丢弃挂起的连接与保存（会话恢复槽位保留给下次验证） */
@@ -560,6 +580,7 @@ export function useSftp({ navigate, patchPane, listDir, showError, showInfo }: U
     connectedRef,
     syncConnected,
     refresh,
+    connectSaved,
     connectOpen,
     connectInitial,
     openConnect,

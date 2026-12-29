@@ -25,6 +25,7 @@ import { FileTreeList } from "@/components/FileTreeList";
 import { useT } from "@/lib/LanguageProvider";
 import { IconGrid } from "@/components/IconGrid";
 import { PropertiesBar } from "@/components/PropertiesBar";
+import { SftpConnectPromptView } from "@/components/SftpConnectPrompt";
 import { TagView } from "@/components/TagView";
 import { GitView } from "@/components/git/GitView";
 import type { GitViewHost } from "@/hooks/useGitRepo";
@@ -165,6 +166,10 @@ export interface PaneHandlers {
   onNavigatePane: (paneId: number, path: string) => void;
   /** v0.25 窗格头关闭钮：关闭指定窗格 */
   onClosePane: (paneId: number) => void;
+  /** 会话恢复的 SFTP 窗格：中央提示点「连接 / 重新连接」 */
+  onSftpConnect: (paneId: number) => void;
+  /** 会话恢复的 SFTP 窗格：中央提示点「取消并关闭」→ 关闭该窗格/标签 */
+  onSftpDismiss: (paneId: number) => void;
   /** v0.27 视图模式切换（每窗格独立，随会话保存） */
   onViewModeChange: (paneId: number, mode: ViewMode) => void;
   /** v0.27 大图标/画廊图标档位 */
@@ -568,7 +573,7 @@ const PaneView = memo(function PaneView({
           </div>
         </div>
       )}
-      {pane.loading && !gitPane && (
+      {pane.loading && !gitPane && !pane.sftpPrompt && (
         <div className="absolute inset-x-0 top-0 z-10 flex h-6 items-center justify-center gap-2 bg-background/80 text-xs text-muted-foreground backdrop-blur-sm">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("正在加载…")}
         </div>
@@ -621,7 +626,14 @@ const PaneView = memo(function PaneView({
             handlers={h}
             paneId={pane.id}
           />
-          {pane.viewMode === "details" ? (
+          {pane.sftpPrompt ? (
+            <SftpConnectPromptView
+              prompt={pane.sftpPrompt}
+              loading={pane.loading}
+              onConnect={() => h.onSftpConnect(pane.id)}
+              onDismiss={() => h.onSftpDismiss(pane.id)}
+            />
+          ) : pane.viewMode === "details" ? (
           <FileList
         paneId={pane.id}
         entries={pane.entries}
@@ -909,7 +921,7 @@ const PaneView = memo(function PaneView({
           )}
         </>
       )}
-      {showProperties && <PropertiesBar entries={pane.entries} selection={pane.selection} />}
+      {showProperties && !pane.sftpPrompt && <PropertiesBar entries={pane.entries} selection={pane.selection} />}
     </div>
   );
 });

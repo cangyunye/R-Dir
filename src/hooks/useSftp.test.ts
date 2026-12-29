@@ -70,6 +70,18 @@ describe("useSftp master-key 挂起会话恢复（v0.34.1 补充：此前 586 �
     });
 
     expect(sftpConnect).toHaveBeenCalledTimes(1);
+    expect(sftpConnect).toHaveBeenCalledWith({
+      id: "srv-1",
+      name: "",
+      host: "",
+      port: 22,
+      user: "",
+      root: null,
+      group: "",
+      auth: "password",
+      password: "",
+      savePassword: false,
+    });
     expect(deps.listDir).toHaveBeenCalledWith(pending.path);
     expect(deps.patchPane).toHaveBeenCalledWith(2, { entries, loading: false, error: null });
     expect(result.current.pendingRestoreRef.current).toEqual([]);
@@ -90,7 +102,9 @@ describe("useSftp master-key 挂起会话恢复（v0.34.1 补充：此前 586 �
 
     expect(deps.listDir).not.toHaveBeenCalled();
     expect(deps.patchPane).toHaveBeenCalledWith(2, {
-      error: "会话未恢复：SFTP 需要验证（connection refused）",
+      loading: false,
+      error: "连接失败：connection refused",
+      sftpPrompt: { serverId: "srv-1", error: "连接失败：connection refused" },
     });
     expect(result.current.pendingRestoreRef.current).toEqual([]);
   });
@@ -111,10 +125,18 @@ describe("useSftp master-key 挂起会话恢复（v0.34.1 补充：此前 586 �
     expect(deps.patchPane).toHaveBeenCalledWith(2, {
       loading: false,
       error: "SFTP 未连接（需要主密钥验证）",
+      sftpPrompt: {
+        serverId: "srv-1",
+        error: "SFTP 未连接（需要主密钥验证）",
+      },
     });
     expect(deps.patchPane).toHaveBeenCalledWith(3, {
       loading: false,
       error: "SFTP 未连接（需要主密钥验证）",
+      sftpPrompt: {
+        serverId: "srv-1",
+        error: "SFTP 未连接（需要主密钥验证）",
+      },
     });
     expect(result.current.pendingRestoreRef.current).toEqual([]);
   });
