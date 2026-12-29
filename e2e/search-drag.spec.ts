@@ -224,6 +224,33 @@ test.describe("搜索结果拖拽（feat/search-drag）", () => {
     expect(((await mockFs(page))[HOME] ?? []).some((f) => f.name === "Notes.txt")).toBe(true);
   });
 
+  test("搜索结果拖到左侧标签：添加标签、面板恢复、结果行保留、源文件仍在", async ({ page }) => {
+    await openSearch(page, "Notes");
+    const src = row(page, `${HOME}/Notes.txt`);
+    await expect(src).toBeVisible();
+    const tag = page.locator('[data-tag-drop-id="red"]');
+    const sb = (await src.boundingBox())!;
+    const tb = (await tag.boundingBox())!;
+
+    await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 8 });
+    await expect(tag).toHaveAttribute("data-tag-drop-active", "");
+    await page.mouse.up();
+
+    await expect(page.getByPlaceholder("搜索当前层文件名…")).toBeVisible();
+    await expect(row(page, `${HOME}/Notes.txt`)).toBeVisible();
+    await expect(tag).toContainText("1");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => JSON.parse(localStorage.getItem("rfm.tags") ?? "{}") as Record<string, string[]>,
+        ),
+      )
+      .toEqual({ [`${HOME}/Notes.txt`]: ["red"] });
+    expect(((await mockFs(page))[HOME] ?? []).some((f) => f.name === "Notes.txt")).toBe(true);
+  });
+
   test("回归：单击选中 / 双击打开 / 右键菜单不受拖拽改造影响", async ({ page }) => {
     await openSearch(page, "Notes");
     const src = row(page, `${HOME}/Notes.txt`);

@@ -75,6 +75,8 @@ export function FileTreeList({
   onRefresh,
   onDropPaths,
   onDragOverChange,
+  onDropTag,
+  onTagHover,
   onNewFolder,
   onNewFile,
   onShareDir,
@@ -174,6 +176,8 @@ export function FileTreeList({
     targetPaneId: number,
   ) => void;
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  onDropTag?: (tagId: string, paths: string[]) => void;
+  onTagHover?: (tagId: string | null) => void;
   onNewFolder: () => void;
   onNewFile: () => void;
   onShareDir: (dir: string) => void;
@@ -563,6 +567,8 @@ export function FileTreeList({
     onClearSelection,
     onDropPaths,
     onDragOverChange,
+    onDropTag,
+    onTagHover,
   });
 
   /** 行拖拽的目标集合：已选中项按下时携带全部选中项 */

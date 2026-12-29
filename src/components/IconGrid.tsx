@@ -146,6 +146,8 @@ export function IconGrid({
   onDropPaths,
   onDropIntoDir,
   onDragOverChange,
+  onDropTag,
+  onTagHover,
   onNewFolder,
   onNewFile,
   onPaste,
@@ -250,6 +252,8 @@ export function IconGrid({
   /** v0.27 拖到文件夹图标上：移入/复制（Alt）该目录 */
   onDropIntoDir: (paths: string[], op: "copy" | "move", destDir: string) => void;
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  onDropTag?: (tagId: string, paths: string[]) => void;
+  onTagHover?: (tagId: string | null) => void;
   onNewFolder: () => void;
   onNewFile: () => void;
   onPaste: () => void;
@@ -637,6 +641,8 @@ export function IconGrid({
     onSlotDrop: (paths, clientX, clientY) => slotDropRef.current(paths, clientX, clientY),
     onHoverChange: setFolderHover,
     onDragOverChange,
+    onDropTag,
+    onTagHover,
   });
 
   /** 雅·挤开预览更新（引擎 A 拖拽悬停本窗格空白时逐 move 调用）：计算插入推移
