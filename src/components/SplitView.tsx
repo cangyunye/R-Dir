@@ -118,6 +118,10 @@ export interface PaneHandlers {
   ) => void;
   /** 拖拽悬停目标变化 */
   onDragOverChange: (target: { targetPaneId: number; op: "copy" | "move" } | null) => void;
+  /** 拖到左侧标签：只追加标签，不复制/移动文件 */
+  onDropTag: (tagId: string, paths: string[]) => void;
+  /** 拖拽悬停左侧标签高亮（null = 清除） */
+  onTagHover: (tagId: string | null) => void;
   onActivate: (paneId: number) => void;
   onRatioChange: (splitId: number, ratio: number) => void;
   /** 空白右键菜单（作用于指定窗格） */
