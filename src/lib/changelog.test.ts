@@ -85,7 +85,7 @@ describe("parseChangelog", () => {
     const md = readFileSync(resolve(process.cwd(), "CHANGELOG.md"), "utf8");
     const vs = parseChangelog(md);
     expect(vs.length).toBeGreaterThan(50);
-    expect(vs[0].version).toBe("0.72.0");
+    expect(vs[0].version).toBe("0.73.0");
     expect(vs[0].date).toBeTruthy();
     expect(vs[0].summary).toBeTruthy();
     expect(vs[0].sections.length).toBeGreaterThan(0);
