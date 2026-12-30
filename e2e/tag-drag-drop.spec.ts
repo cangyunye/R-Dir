@@ -85,6 +85,11 @@ test.describe("左侧标签拖拽添加", () => {
     await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "red");
     await expect(page.locator("[data-toast]")).toContainText("已添加 1 项到「红色」");
     await page.getByTestId("sidebar-collapse-toggle").click();
+    await expect(page.locator('[data-sidebar]')).toHaveAttribute("data-collapsed", "");
+    // 等宽度过渡（200ms）动画真正结束再取圆点坐标投放，避免过渡中段坐标漂移导致 CI 偶发
+    await page.locator('[data-sidebar]').evaluate((el) =>
+      Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {}))),
+    );
     const highlighted = await dragToTag(page, `[data-path="${HOME}/Notes.txt"]`, "blue");
     expect(highlighted).toBe(true);
     await expect(page.locator("[data-toast]")).toContainText("已添加 1 项到「蓝色」");

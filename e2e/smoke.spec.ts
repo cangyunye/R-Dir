@@ -249,6 +249,12 @@ test.describe("8. 快捷键不崩溃（全量冒烟）", () => {
     test(`${combo} 后列表仍可用`, async ({ page }) => {
       await page.locator(`[data-path="${HOME}/Notes.txt"]`).click();
       await page.keyboard.press(combo);
+      // v0.72 设置改为全屏标签页：mod+, 打开设置后文件工作区整体隐藏，
+      // 先确认设置视图可用并关掉，再回到列表断言语义（其余组合不应改变列表可用性）
+      if (combo === `${MOD}+Comma`) {
+        await expect(page.locator("[data-settings-view]")).toBeVisible();
+        await page.locator("[data-utility-tab-close]").click();
+      }
       // 断言不是"页面还活着"，而是数据仍在、可继续操作
       await expect(page.locator("[data-path]").first()).toBeVisible();
     });
