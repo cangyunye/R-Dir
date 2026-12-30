@@ -108,6 +108,9 @@ export interface SplitNode {
 
 export type PaneNode = { type: "pane"; paneId: number } | SplitNode;
 
+/** 窗格拖拽停靠边：把源窗格停靠到目标窗格的左 / 右 / 上 / 下侧（中心交换区由 UI 判定） */
+export type PaneDockEdge = "left" | "right" | "top" | "bottom";
+
 /** 标签页：一棵 pane 树 + 全部 pane 状态 */
 export interface TabState {
   id: number;

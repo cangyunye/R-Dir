@@ -10,6 +10,7 @@ import {
   makeSplit,
   resetRatios,
   swapPanes,
+  movePaneToEdge,
 } from "./paneTree";
 import type { PaneNode } from "./types";
 
@@ -145,5 +146,68 @@ describe("swapPanes", () => {
   it("树中不存在的 id 不改动", () => {
     const tree = makeTree();
     expect(swapPanes(tree, 1, 99)).toEqual(tree);
+  });
+});
+
+describe("movePaneToEdge", () => {
+  // makeTree: split1(row) -> pane1 | split2(col) -> pane2 / pane3
+  const shape = (n: PaneNode): unknown =>
+    n.type === "pane" ? n.paneId : { [n.dir]: [shape(n.a), shape(n.b)] };
+  const row2: PaneNode = makeSplit(1, "row", { type: "pane", paneId: 1 }, { type: "pane", paneId: 2 });
+  const col2: PaneNode = makeSplit(1, "col", { type: "pane", paneId: 1 }, { type: "pane", paneId: 2 });
+
+  it("停靠到目标窗格左边：摘除源窗格后在目标位置插入 row 分屏（源作 a）", () => {
+    const result = movePaneToEdge(makeTree(), 3, 1, "left", 9);
+    expect(shape(result)).toEqual({ row: [{ row: [3, 1] }, 2] });
+    expect(collectPaneIds(result)).toEqual([3, 1, 2]);
+  });
+
+  it("停靠到目标窗格右边：源作 b，新 split ratio=0.5 且用传入的 id", () => {
+    const result = movePaneToEdge(makeTree(), 1, 2, "right", 9);
+    expect(shape(result)).toEqual({ col: [{ row: [2, 1] }, 3] });
+    expect(result.type === "split" && result.a.type === "split" ? result.a.id : 0).toBe(9);
+    expect(result.type === "split" && result.a.type === "split" ? result.a.ratio : 0).toBe(0.5);
+  });
+
+  it("停靠到目标窗格上边：竖直 col 分屏，源作 a", () => {
+    const result = movePaneToEdge(makeTree(), 3, 2, "top", 9);
+    expect(shape(result)).toEqual({ row: [1, { col: [3, 2] }] });
+    expect(result.type === "split" && result.b.type === "split" ? result.b.id : 0).toBe(9);
+    expect(result.type === "split" && result.b.type === "split" ? result.b.ratio : 0).toBe(0.5);
+  });
+
+  it("停靠到目标窗格下边：竖直 col 分屏，源作 b", () => {
+    const result = movePaneToEdge(makeTree(), 1, 2, "bottom", 9);
+    expect(shape(result)).toEqual({ col: [{ col: [2, 1] }, 3] });
+  });
+
+  it("保留其余既有 split 的比例", () => {
+    const tree = setSplitRatio(makeTree(), 1, 0.3);
+    const result = movePaneToEdge(tree, 2, 1, "left", 9);
+    expect(result.type === "split" ? result.ratio : 0).toBe(0.3);
+  });
+
+  it("源窗格已经紧贴目标该边（原位）时原样返回，不重置比例", () => {
+    const row = setSplitRatio(row2, 1, 0.3);
+    expect(movePaneToEdge(row, 1, 2, "left", 9)).toBe(row);
+    expect(movePaneToEdge(row, 2, 1, "right", 9)).toBe(row);
+    expect(movePaneToEdge(col2, 1, 2, "top", 9)).toBe(col2);
+    expect(movePaneToEdge(col2, 2, 1, "bottom", 9)).toBe(col2);
+    // 嵌套树里的兄弟原位：2 在 3 上方（split2 a/b）
+    const tree = makeTree();
+    expect(movePaneToEdge(tree, 2, 3, "top", 9)).toBe(tree);
+    expect(movePaneToEdge(tree, 3, 2, "bottom", 9)).toBe(tree);
+  });
+
+  it("拖回自身 / 不存在的 id 原样返回", () => {
+    const tree = makeTree();
+    expect(movePaneToEdge(tree, 1, 1, "left", 9)).toBe(tree);
+    expect(movePaneToEdge(tree, 1, 99, "left", 9)).toBe(tree);
+    expect(movePaneToEdge(tree, 99, 1, "left", 9)).toBe(tree);
+  });
+
+  it("两个窗格时拖到对侧边等于左右换位", () => {
+    const result = movePaneToEdge(row2, 1, 2, "right", 9);
+    expect(shape(result)).toEqual({ row: [2, 1] });
   });
 });

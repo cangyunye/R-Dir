@@ -15,6 +15,7 @@ import {
 import { cn } from "@/lib/utils";
 import { hasScheme } from "@/lib/cmdline";
 import { canNativeDragOut } from "@/lib/native-drag";
+import type { PaneDropZone } from "@/lib/pane-dock";
 import { splitPathSegments } from "@/lib/path-segments";
 import type { IconSize, PaneNode, PaneState, SplitDir, ViewMode } from "@/lib/types";
 import type { IconPositionMap } from "@/lib/api";
@@ -47,10 +48,12 @@ import type { OpenerItem, ShellItem, GitToolItem, QuickToolItem } from "@/lib/op
  *  与文件拖拽的 application/x-rdir-dnd 区分：App 的 window 级监听据此分流。 */
 export const PANE_SWAP_DND_TYPE = "application/x-rdir-pane-swap";
 
-/** 一次窗格交换拖拽会话：source=拖动中的窗格（null=未在拖），target=悬停目标 */
+/** 一次窗格拖拽会话：source=拖动中的窗格（null=未在拖），target=悬停目标，
+ *  zone=v0.73 目标窗格内的落点分区（四边=停靠半边，center=交换） */
 export interface PaneSwapDrag {
   source: number | null;
   target: number | null;
+  zone: PaneDropZone | null;
 }
 
 export interface PaneHandlers {
@@ -557,8 +560,15 @@ const PaneView = memo(function PaneView({
   const gitPane =
     pane.gitView && sameRepoPath(pane.gitView.path, pane.path) ? pane.gitView : null;
   const swapActive = paneSwap?.source === pane.id;
-  const swapOver =
+  const swapTargeted =
     paneSwap !== null && paneSwap.target === pane.id && paneSwap.source !== pane.id;
+  const dropZone = swapTargeted && paneSwap ? paneSwap.zone : null;
+  // v0.73：中心区域保留整窗格描边+「交换到此处」徽标；四边显示白色半透明半窗格虚拟框
+  const swapOver = dropZone === "center";
+  const dockEdge =
+    dropZone === "left" || dropZone === "right" || dropZone === "top" || dropZone === "bottom"
+      ? dropZone
+      : null;
   return (
     <div
       // 独立属性而非复用 data-pane-id：后者在 FileList/IconGrid 根上挂有侧键等
@@ -576,6 +586,20 @@ const PaneView = memo(function PaneView({
             <ArrowLeftRight className="h-3 w-3" /> {t("交换到此处")}
           </div>
         </div>
+      )}
+      {dockEdge && (
+        <div
+          data-pane-dock-preview={dockEdge}
+          aria-hidden="true"
+          className={cn(
+            // 白色半透明虚拟框：预示松手后源窗格将占据目标窗格的这半边
+            "pointer-events-none absolute z-20 rounded-lg border-2 border-white/80 bg-white/20 shadow-[0_0_0_1px_rgba(0,0,0,0.18),0_6px_18px_rgba(0,0,0,0.16)]",
+            dockEdge === "left" && "inset-y-1 left-1 w-[calc(50%-6px)]",
+            dockEdge === "right" && "inset-y-1 right-1 w-[calc(50%-6px)]",
+            dockEdge === "top" && "inset-x-1 top-1 h-[calc(50%-6px)]",
+            dockEdge === "bottom" && "inset-x-1 bottom-1 h-[calc(50%-6px)]",
+          )}
+        />
       )}
       {pane.loading && !gitPane && !pane.sftpPrompt && (
         <div className="absolute inset-x-0 top-0 z-10 flex h-6 items-center justify-center gap-2 bg-background/80 text-xs text-muted-foreground backdrop-blur-sm">

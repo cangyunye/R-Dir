@@ -1,4 +1,4 @@
-import type { PaneNode, SplitNode } from "./types";
+import type { PaneDockEdge, PaneNode, SplitNode } from "./types";
 
 /** 收集树中所有 pane id（先序遍历） */
 export function collectPaneIds(node: PaneNode): number[] {
@@ -48,6 +48,54 @@ export function swapPanes(node: PaneNode, a: number, b: number): PaneNode {
     return { ...n, a: walk(n.a), b: walk(n.b) };
   };
   return walk(node);
+}
+
+/** 源窗格是否已经紧贴在目标窗格的指定边缘（同一父 split 且方位一致）。
+ *  拖到原位时返回 true，movePaneToEdge 据此原样返回（不重置父 split 比例、不换 split id）。 */
+function isAtEdgeOf(
+  node: PaneNode,
+  sourceId: number,
+  targetId: number,
+  edge: PaneDockEdge,
+): boolean {
+  if (node.type === "pane") return false;
+  const { a, b } = node;
+  if (a.type === "pane" && b.type === "pane") {
+    if (edge === "left" && node.dir === "row" && a.paneId === sourceId && b.paneId === targetId) return true;
+    if (edge === "right" && node.dir === "row" && a.paneId === targetId && b.paneId === sourceId) return true;
+    if (edge === "top" && node.dir === "col" && a.paneId === sourceId && b.paneId === targetId) return true;
+    if (edge === "bottom" && node.dir === "col" && a.paneId === targetId && b.paneId === sourceId) return true;
+  }
+  return isAtEdgeOf(a, sourceId, targetId, edge) || isAtEdgeOf(b, sourceId, targetId, edge);
+}
+
+/** 把源窗格从布局树摘除并停靠到目标窗格的指定边缘（v0.73 窗格边缘吸附）。
+ *  - 左右边 → dir "row"，上下边 → dir "col"；源在左/上时作 a，在右/下时作 b；
+ *  - 新分割节点使用 newSplitId，ratio 固定 0.5（makeSplit 默认）；其余既有 split 比例保留；
+ *  - 任一 id 不存在、source===target、或源已紧贴目标该边（原位）时原样返回。 */
+export function movePaneToEdge(
+  node: PaneNode,
+  sourceId: number,
+  targetId: number,
+  edge: PaneDockEdge,
+  newSplitId: number,
+): PaneNode {
+  if (sourceId === targetId) return node;
+  if (!hasPaneId(node, sourceId) || !hasPaneId(node, targetId)) return node;
+  if (isAtEdgeOf(node, sourceId, targetId, edge)) return node;
+  const withoutSource = removePane(node, sourceId);
+  if (!withoutSource) return node;
+  const horizontal = edge === "left" || edge === "right";
+  const sourceFirst = edge === "left" || edge === "top";
+  const sourceLeaf: PaneNode = { type: "pane", paneId: sourceId };
+  const targetLeaf: PaneNode = { type: "pane", paneId: targetId };
+  const split = makeSplit(
+    newSplitId,
+    horizontal ? "row" : "col",
+    sourceFirst ? sourceLeaf : targetLeaf,
+    sourceFirst ? targetLeaf : sourceLeaf,
+  );
+  return replacePane(withoutSource, targetId, split);
 }
 
 /** 按 split id 更新分割比例，返回新根 */

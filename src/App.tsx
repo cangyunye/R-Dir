@@ -59,6 +59,7 @@ import type {
   SortDir,
   SortKey,
   SplitDir,
+  PaneDockEdge,
   SftpServerView,
   TabFavorite,
   TabState,
@@ -194,7 +195,9 @@ import {
   resetRatios,
   setSplitRatio,
   swapPanes,
+  movePaneToEdge,
 } from "@/lib/paneTree";
+import { paneDropZoneAt, type PaneDropZone } from "@/lib/pane-dock";
 import { ACTIONS, bindingOf, findAction, formatBinding, isMac, keyEventString } from "@/lib/keymap";
 import { pickComparePaths } from "@/lib/compare-pick";
 import { loadLanguage, type Language } from "@/lib/i18n";
@@ -5967,30 +5970,64 @@ useEffect(() => {
     );
   }, []);
 
+  /** v0.73 拖窗格头到目标窗格内容区四边：摘除源窗格并停靠到目标对应半边，
+   *  生成新的 50/50 分屏；窗格状态跟随各自 paneId 不动，布局树以外不变。 */
+  const dockPaneAtEdge = useCallback((sourceId: number, targetId: number, edge: PaneDockEdge) => {
+    if (sourceId === targetId) return;
+    const splitId = nextSplitId++;
+    setTabs((ts) =>
+      ts.map((t) => {
+        if (!t.panes[sourceId] || !t.panes[targetId]) return t;
+        const root = movePaneToEdge(t.root, sourceId, targetId, edge, splitId);
+        return root === t.root ? t : { ...t, root };
+      }),
+    );
+  }, []);
+
   const droppedAtRef = useRef(0);
   useEffect(() => {
     const DND_TYPE = "application/x-rdir-dnd";
     const isInternal = (e: DragEvent) => !!e.dataTransfer?.types.includes(DND_TYPE);
     // v0.30 窗格交换拖拽（拖窗格头到另一窗格）：独立标记类型，与文件拖拽分流
     const isPaneSwap = (e: DragEvent) => !!e.dataTransfer?.types.includes(PANE_SWAP_DND_TYPE);
-    const paneAt = (x: number, y: number) => {
+    const paneDropAt = (
+      x: number,
+      y: number,
+    ): { paneId: number; zone: PaneDropZone } | null => {
       const el = document.elementFromPoint(x, y) as HTMLElement | null;
-      // 内容区命中 FileList/IconGrid 根（data-pane-id），窗格头区域命中
-      // PaneView 根（data-pane-swap-root）——两者都按窗格 id 归一
-      const paneEl = el?.closest?.("[data-pane-id],[data-pane-swap-root]") as HTMLElement | null;
+      // PaneView 根（data-pane-swap-root）覆盖窗格头+内容，是命中归一的基准
+      const paneEl = el?.closest?.("[data-pane-swap-root]") as HTMLElement | null;
       if (!paneEl) return null;
-      const id = Number(paneEl.dataset.paneId ?? paneEl.dataset.paneSwapRoot);
-      return Number.isNaN(id) ? null : id;
+      const id = Number(paneEl.dataset.paneSwapRoot);
+      if (Number.isNaN(id)) return null;
+      // 窗格头整体仍属交换区（拖窗格头到另一窗格头 = 交换）；
+      // 只在内容区（FileList/IconGrid 的 data-pane-id 根）按四边 25% 判定停靠，
+      // 避免头对头交换被误判成目标上边停靠。
+      const contentEl = el?.closest?.("[data-pane-id]") as HTMLElement | null;
+      if (contentEl) {
+        const r = contentEl.getBoundingClientRect();
+        return {
+          paneId: id,
+          zone: paneDropZoneAt({ left: r.left, top: r.top, width: r.width, height: r.height }, x, y),
+        };
+      }
+      if (el?.closest?.("[data-pane-head]")) return { paneId: id, zone: "center" };
+      // Git / 标签视图没有 data-pane-id 内容根：以整窗格矩形判定
+      const r = paneEl.getBoundingClientRect();
+      return {
+        paneId: id,
+        zone: paneDropZoneAt({ left: r.left, top: r.top, width: r.width, height: r.height }, x, y),
+      };
     };
     let seenInternal = false;
     let leftWindow = false;
     let lastKey = "";
     let lastPos = { x: 0, y: 0 };
     let lastTagId: string | null = null;
-    let lastSwapTarget: number | null = null;
+    let lastSwapHit = "";
     const finishSwap = () => {
       setPaneSwap(null);
-      lastSwapTarget = null;
+      lastSwapHit = "";
     };
     // 拖动起点在窗格头上 → 开启交换会话（视图切换/关闭钮已在组件内 preventDefault，
     // 那些拖拽不会真正发起，defaultPrevented 直接跳过）
@@ -6001,7 +6038,7 @@ useEffect(() => {
       ) as HTMLElement | null;
       if (!head) return;
       const paneId = Number(head.dataset.paneHead);
-      if (!Number.isNaN(paneId)) setPaneSwap({ source: paneId, target: null });
+      if (!Number.isNaN(paneId)) setPaneSwap({ source: paneId, target: null, zone: null });
     };
     const onDragEnter = () => {
       leftWindow = false;
@@ -6035,10 +6072,15 @@ useEffect(() => {
       if (isPaneSwap(e)) {
         e.preventDefault(); // 投放光标从 🚫 变为 move
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-        const target = paneAt(e.clientX, e.clientY);
-        if (target !== lastSwapTarget) {
-          lastSwapTarget = target;
-          setPaneSwap((prev) => (prev ? { ...prev, target } : prev));
+        const hit = paneDropAt(e.clientX, e.clientY);
+        const key = hit ? `${hit.paneId}|${hit.zone}` : "";
+        if (key !== lastSwapHit) {
+          lastSwapHit = key;
+          setPaneSwap((prev) =>
+            prev
+              ? { ...prev, target: hit?.paneId ?? null, zone: hit?.zone ?? null }
+              : prev,
+          );
         }
         return;
       }
@@ -6184,10 +6226,11 @@ useEffect(() => {
       if (isPaneSwap(e)) {
         e.preventDefault();
         const source = Number(e.dataTransfer?.getData(PANE_SWAP_DND_TYPE));
-        const target = paneAt(e.clientX, e.clientY);
+        const hit = paneDropAt(e.clientX, e.clientY);
         finishSwap();
-        if (!Number.isNaN(source) && target !== null && target !== source) {
-          swapPanePositions(source, target);
+        if (!Number.isNaN(source) && hit && hit.paneId !== source) {
+          if (hit.zone === "center") swapPanePositions(source, hit.paneId);
+          else dockPaneAtEdge(source, hit.paneId, hit.zone);
         }
         return;
       }
@@ -6320,7 +6363,7 @@ useEffect(() => {
       window.removeEventListener("drop", onDrop);
       window.removeEventListener("dragend", onDragEnd);
     };
-  }, [doDropPaths, doDropIntoDir, swapPanePositions]);
+  }, [doDropPaths, doDropIntoDir, swapPanePositions, dockPaneAtEdge]);
 
   // 右键兜底：桌面应用里 WebView2 默认菜单只允许出现在文本编辑上下文。
   // 组件自己的右键菜单（Radix / 手写）已 preventDefault → defaultPrevented 放行；

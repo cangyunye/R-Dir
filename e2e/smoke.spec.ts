@@ -249,6 +249,12 @@ test.describe("8. 快捷键不崩溃（全量冒烟）", () => {
     test(`${combo} 后列表仍可用`, async ({ page }) => {
       await page.locator(`[data-path="${HOME}/Notes.txt"]`).click();
       await page.keyboard.press(combo);
+      // v0.72 设置改为全屏标签页：mod+, 打开设置后文件工作区整体隐藏，
+      // 先确认设置视图可用并关掉，再回到列表断言语义（其余组合不应改变列表可用性）
+      if (combo === `${MOD}+Comma`) {
+        await expect(page.locator("[data-settings-view]")).toBeVisible();
+        await page.locator("[data-utility-tab-close]").click();
+      }
       // 断言不是"页面还活着"，而是数据仍在、可继续操作
       await expect(page.locator("[data-path]").first()).toBeVisible();
     });
@@ -1367,6 +1373,37 @@ test.describe("31. 窗格位置交换（v0.30 拖窗格头）", () => {
       { fromIdx, toIdx },
     );
 
+  /** 拖某窗格头到视口坐标 (x,y)：drop=false 只悬停（看预览），drop=true 松手 */
+  const dragHeadToPoint = (
+    page: import("@playwright/test").Page,
+    fromIdx: number,
+    x: number,
+    y: number,
+    drop = true,
+  ) =>
+    page.evaluate(
+      ({ fromIdx, x, y, drop }) => {
+        const src = document.querySelectorAll("[data-pane-head]")[fromIdx]!;
+        const dt = new DataTransfer();
+        src.dispatchEvent(
+          new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }),
+        );
+        const opts = {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+          clientX: x,
+          clientY: y,
+        };
+        window.dispatchEvent(new DragEvent("dragover", opts));
+        if (drop) {
+          window.dispatchEvent(new DragEvent("drop", opts));
+          src.dispatchEvent(new DragEvent("dragend", opts));
+        }
+      },
+      { fromIdx, x, y, drop },
+    );
+
   test("S1 拖左窗格头到右窗格：悬停显示交换徽标，松手两窗格布局对调", async ({ page }) => {
     await page.locator(DOC_ROW).click();
     await page.keyboard.press(`${MOD}+Backslash`);
@@ -1417,5 +1454,80 @@ test.describe("31. 窗格位置交换（v0.30 拖窗格头）", () => {
     await dragHeadTo(page, 0, 0);
     await expect(page.locator(DOC_ROW)).toHaveCount(2);
     await expect(page.getByText("交换到此处")).toHaveCount(0);
+  });
+
+  /** 左右分屏并把左窗格切进 Documents，返回右窗格内容区（[data-pane-id]）的视口矩形 */
+  async function splitAndGotoDocuments(page: import("@playwright/test").Page) {
+    await page.locator(DOC_ROW).click();
+    await page.keyboard.press(`${MOD}+Backslash`);
+    await expect(page.locator(DOC_ROW)).toHaveCount(2);
+    await page.locator("[data-pane-id]").first().locator(DOC_ROW).dblclick();
+    await expect(
+      page.locator("[data-pane-head]").nth(0).locator("button", { hasText: "Documents" }),
+    ).toBeVisible();
+    const box = await page.locator("[data-pane-id]").nth(1).boundingBox();
+    expect(box).not.toBeNull();
+    return box!;
+  }
+
+  test("S3 拖窗格头到目标内容区下边：白色半窗预览，松手变为上下分屏", async ({ page }) => {
+    const box = await splitAndGotoDocuments(page);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height - 4; // 下边 25% 内
+
+    // 悬停阶段：目标窗格下半边出现白色虚拟框，不出现交换徽标/整窗格描边
+    await dragHeadToPoint(page, 0, x, y, false);
+    const preview = page.locator('[data-pane-dock-preview="bottom"]');
+    await expect(preview).toBeVisible();
+    await expect(page.getByText("交换到此处")).toHaveCount(0);
+    const pv = (await preview.boundingBox())!;
+    const pane = (await page.locator("[data-pane-swap-root]").nth(1).boundingBox())!;
+    expect(pv.y).toBeGreaterThan(pane.y + pane.height / 2 - 2);
+    expect(pv.width).toBeGreaterThan(pane.width / 2 - 4);
+    expect(pv.height).toBeLessThanOrEqual(pane.height / 2);
+
+    // 松手：左窗格( Documents )摘除并停靠到右窗格( HOME )下边 → 上 HOME / 下 Documents
+    await dragHeadToPoint(page, 0, x, y);
+    await expect(page.locator("[data-pane-dock-preview]")).toHaveCount(0);
+    const panes = page.locator("[data-pane-swap-root]");
+    const boxes = await panes.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width };
+      }),
+    );
+    // 上下堆叠：左右对齐、第二个在上一个下方
+    expect(Math.abs(boxes[0].left - boxes[1].left)).toBeLessThan(4);
+    expect(boxes[1].top).toBeGreaterThanOrEqual(boxes[0].bottom - 2);
+    await expect(page.locator("[data-pane-id]").nth(0).locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+    await expect(page.locator("[data-pane-id]").nth(1).locator(`[data-path="${HOME}/Documents/readme.md"]`)).toBeVisible();
+  });
+
+  test("S4 拖窗格头到目标内容区右边：右侧半窗预览，松手变为左右分屏", async ({ page }) => {
+    const box = await splitAndGotoDocuments(page);
+    const x = box.x + box.width - 4; // 右边 25% 内
+    const y = box.y + box.height / 2;
+
+    await dragHeadToPoint(page, 0, x, y, false);
+    const preview = page.locator('[data-pane-dock-preview="right"]');
+    await expect(preview).toBeVisible();
+    await expect(page.getByText("交换到此处")).toHaveCount(0);
+    const pv = (await preview.boundingBox())!;
+    const pane = (await page.locator("[data-pane-swap-root]").nth(1).boundingBox())!;
+    expect(pv.x).toBeGreaterThan(pane.x + pane.width / 2 - 2);
+    expect(pv.height).toBeGreaterThan(pane.height / 2 - 4);
+
+    await dragHeadToPoint(page, 0, x, y);
+    await expect(page.locator("[data-pane-dock-preview]")).toHaveCount(0);
+    const boxes = await page.locator("[data-pane-swap-root]").evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, height: r.height };
+      }),
+    );
+    expect(Math.abs(boxes[0].top - boxes[1].top)).toBeLessThan(4);
+    expect(boxes[1].left).toBeGreaterThanOrEqual(boxes[0].right - 2);
+    await expect(page.locator("[data-pane-id]").nth(0).locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
+    await expect(page.locator("[data-pane-id]").nth(1).locator(`[data-path="${HOME}/Documents/readme.md"]`)).toBeVisible();
   });
 });
