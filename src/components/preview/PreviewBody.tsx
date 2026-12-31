@@ -25,7 +25,7 @@ import {
 import { browsableArchiveOf } from "@/lib/filekind";
 import type { FileEntry } from "@/lib/types";
 import { useT } from "@/lib/LanguageProvider";
-import { ImageView } from "./ImageView";
+import { ImageView, type ImageWheelMode } from "./ImageView";
 import { SheetView } from "./SheetView";
 import { TextView } from "./TextView";
 import { XmlView } from "./XmlView";
@@ -55,6 +55,7 @@ export function PreviewBody({
   imageFitMode = "contain",
   imageZoomScale,
   onImageZoomScaleChange,
+  imageWheelMode,
   onToast,
   structuredFullscreen,
   onToggleStructuredFullscreen,
@@ -73,6 +74,8 @@ export function PreviewBody({
   /** v0.54.1 浏览模式：受控缩放倍率（键盘 −/+ 下发）与回调 */
   imageZoomScale?: number;
   onImageZoomScaleChange?: (z: number) => void;
+  /** v0.73.1 浏览模式滚轮分工（Ctrl+滚轮才缩放）；缺省 = ImageView 默认普通滚轮缩放 */
+  imageWheelMode?: ImageWheelMode;
   /** v0.55 操作反馈（表格复制成功等；App.flashClipboardTip 下发） */
   onToast?: (text: string) => void;
   /** v0.63 JSON/YAML/TOML 全屏态与切换（仅结构化预览分支透传；缺省 = 不出全屏按钮） */
@@ -96,6 +99,7 @@ export function PreviewBody({
           fitMode={imageFitMode}
           zoomScale={imageZoomScale}
           onZoomScaleChange={onImageZoomScaleChange}
+          wheelMode={imageWheelMode}
         />
       );
     case "text":
@@ -106,7 +110,14 @@ export function PreviewBody({
       );
     case "text-probe":
       // v0.42 未知类型：内容探测路由（图片/文本/二进制/超大），门槛判定在 TextProbe 内
-      return <TextProbe entry={entry} onOpenExternal={onOpenExternal} onImageNaturalSize={onImageNaturalSize} />;
+      return (
+        <TextProbe
+          entry={entry}
+          onOpenExternal={onOpenExternal}
+          onImageNaturalSize={onImageNaturalSize}
+          imageWheelMode={imageWheelMode}
+        />
+      );
     case "xml":
       // v0.57 XML 树形预览：后端 xml_outline 只读解析；8MB 前守卫回信息卡（后端同上限）
       return entry.size > PREVIEW_XML_MAX_BYTES ? (

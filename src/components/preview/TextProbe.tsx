@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import { InfoCard, OversizedImage } from "./InfoCard";
-import { ImageView } from "./ImageView";
+import { ImageView, type ImageWheelMode } from "./ImageView";
 import { TextView } from "./TextView";
 import { PREVIEW_IMAGE_MAX_BYTES, PREVIEW_TEXT_MAX_BYTES } from "@/lib/preview";
 import { probeFile } from "@/lib/probe";
@@ -19,11 +19,14 @@ export function TextProbe({
   entry,
   onOpenExternal,
   onImageNaturalSize,
+  imageWheelMode,
 }: {
   entry: FileEntry;
   onOpenExternal?: (path: string) => void;
   /** v0.54 居中大窗图片自适应：探测路由到原图时透传自然尺寸上报（未传 = 不上报） */
   onImageNaturalSize?: (size: { w: number; h: number } | null) => void;
+  /** v0.73.1 浏览模式滚轮分工透传给嗅探命中的图片 */
+  imageWheelMode?: ImageWheelMode;
 }) {
   const [result, setResult] = useState<ProbeResult | null>(null);
   const [failed, setFailed] = useState(false);
@@ -74,6 +77,7 @@ export function TextProbe({
           className="h-full w-full"
           fallback={<InfoCard entry={entry} onOpenExternal={onOpenExternal} binary />}
           onNaturalSize={onImageNaturalSize}
+          wheelMode={imageWheelMode}
         />
       );
     case "binary":

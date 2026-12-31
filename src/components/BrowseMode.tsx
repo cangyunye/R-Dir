@@ -10,7 +10,7 @@
  * - 键盘（capture 捕获，先于 App 全局分发）：←/→/↑/↓ 切换、Home/End、G 相册面板、
  *   Enter 外部打开、ESC 退出；导航即选中（onNavigate → 窗格 selection），三方同步
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Expand,
   ExternalLink,
@@ -32,6 +32,7 @@ import { browseKindOf, isImageEntry, previewKindOf, IDENTITY_TRANSFORM, ZOOM_STE
 import { isSniffedImage } from "@/lib/probe";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/LanguageProvider";
+import { WHEEL_NAV_INITIAL, stepWheelNav, type WheelNavState } from "@/lib/wheel-nav";
 import type { FileEntry } from "@/lib/types";
 import { useModalLayer } from "@/hooks/useModalLayer";
 import { isTopModalLayer } from "@/lib/modal-stack";
@@ -76,7 +77,9 @@ export function BrowseMode({
     : "other";
   const isImage = browseKind === "image";
   const stripRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const pagerRef = useRef<WheelNavState>(WHEEL_NAV_INITIAL);
   const t = useT();
 
   // ---- v0.54.1 显示变换 / 适配模式 / 相册面板 / 全屏 / 缩放 ----
@@ -85,10 +88,21 @@ export function BrowseMode({
   const [zoomScale, setZoomScale] = useState(1);
   const [stripVisible, setStripVisible] = useState(true);
 
-  // 切换图片：显示变换与缩放重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）
+  const stepBy = useCallback(
+    (d: number) => {
+      if (list.length === 0) return;
+      const next = Math.min(list.length - 1, Math.max(0, index + d));
+      if (next !== index) onNavigate(list[next].path);
+    },
+    [list, index, onNavigate],
+  );
+
+  // 切换图片：显示变换与缩放重置（适配模式保留，符合「浏览一批图用同一参照」的直觉）；
+  // 滚轮分页器只清累计量、保留锁定态，避免滚轮翻页后的惯性事件因 index 重置而连翻
   useEffect(() => {
     setTransform(IDENTITY_TRANSFORM);
     setZoomScale(1);
+    pagerRef.current = { ...pagerRef.current, acc: 0 };
   }, [index]);
 
   // v0.67 预取前后相邻图片原图：方向键连续翻图更顺（LRU 上限仍由 ImageView 256MB 把关）
@@ -122,11 +136,7 @@ export function BrowseMode({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isTopModalLayer("browse")) return;
-      const step = (d: number) => {
-        if (list.length === 0) return;
-        const next = Math.min(list.length - 1, Math.max(0, index + d));
-        if (next !== index) onNavigate(list[next].path);
-      };
+      const step = stepBy;
       switch (e.key) {
         // v0.54.1 Ctrl+←/→ = 左转/右转 90°（显示态变换）；普通方向键 = 切换
         case "ArrowRight":
@@ -249,7 +259,35 @@ export function BrowseMode({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [list, index, current, isImage, onNavigate, onOpenExternal, onClose]);
+  }, [list, index, current, isImage, onNavigate, onOpenExternal, onClose, stepBy]);
+
+  // v0.73.1 中央展示区滚轮翻页：普通滚轮 = 上一项/下一项（所有条目类型），
+  // Ctrl+滚轮让位给 ImageView 缩放（非图片时仅阻止默认缩放）。
+  // React 合成 wheel 是 passive，capture + passive:false 先于 ImageView 的滚轮监听
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!isTopModalLayer("browse")) return;
+      if (e.ctrlKey) {
+        // 不 stopPropagation：图片查看器需要收到 Ctrl+滚轮以执行缩放
+        e.preventDefault();
+        return;
+      }
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = stepWheelNav(pagerRef.current, {
+        deltaY: e.deltaY,
+        deltaMode: e.deltaMode,
+        ts: performance.now(),
+      });
+      pagerRef.current = r.state;
+      if (r.dir !== 0) stepBy(r.dir);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => stage.removeEventListener("wheel", onWheel, { capture: true });
+  }, [stepBy]);
 
   // 缩略图条纵向滚轮 → 横向滚动（React 合成 wheel 是 passive，需原生监听）
   useEffect(() => {
@@ -346,7 +384,7 @@ export function BrowseMode({
       </header>
 
       {/* 中央内容（文本/表格包主题卡保证任何主题下可读；表格卡不限 A4 宽度，横向铺开数据） */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div ref={stageRef} data-testid="browse-stage" className="min-h-0 flex-1 overflow-hidden">
         {current &&
         (previewKindOf(current) === "text" ||
           previewKindOf(current) === "xml" ||
@@ -383,6 +421,7 @@ export function BrowseMode({
             imageFitMode={fitMode}
             imageZoomScale={zoomScale}
             onImageZoomScaleChange={setZoomScale}
+            imageWheelMode="ctrl-zoom"
           />
         )}
       </div>
@@ -436,7 +475,7 @@ export function BrowseMode({
             })}
           </div>
           <div className="pt-1 text-center text-[10px] text-zinc-500">
-            {t("← → 切换 · Home/End 首尾 · G 相册面板 · Enter 外部打开 · Esc 退出（滚轮/拖拽横移缩略图条）")}
+            {t("← → 切换 · 滚轮翻页 · Ctrl+滚轮缩放 · Home/End 首尾 · G 相册面板 · Enter 外部打开 · Esc 退出（缩略图条滚轮/拖拽横移）")}
           </div>
         </footer>
       )}

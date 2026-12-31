@@ -37,7 +37,8 @@
 - 非 `Ctrl` 滚轮：`preventDefault()` 后交给分页器；结果为 `prev` / `next` 时走已有 `step(±1)`
   （内部调用 `onNavigate`，选中同步、相邻图片预取、变换/缩放重置等现有逻辑不变）。
 - `Ctrl+滚轮`：不拦截，交给 `ImageView` 处理缩放；当前非图片时 `preventDefault()` 阻止默认缩放。
-- 切换到新条目时重置分页器累计与锁定状态。
+- 切换到新条目时清空未触发的累计量、保留锁定态：既防止键盘切换后残留累计量误触发，
+  也避免滚轮翻页后的惯性事件因 `index` 变化解锁而连续翻页。
 
 ### 3. `ImageView.tsx` / `PreviewBody.tsx` 缩放模式透传
 
@@ -47,6 +48,12 @@
 - `PreviewBody` 透传 `imageWheelMode`；`BrowseMode` 传 `"ctrl-zoom"`。
 - 悬停提示与浏览模式底部提示补充「滚轮翻页 · Ctrl+滚轮缩放」说明；新增中文 key 同步到语言包
   （`@rdir/l10n` 流程）。
+
+### 4. 顺带修复：相同 data URL 切图丢自然尺寸
+
+`ImageView` 切换图片时若新旧 `data URL` 字符串相同（相同内容图片或测试桩），浏览器不会重发
+`load`，原逻辑把 `natSize` 清零后百分比工具栏和显式布局失效。现在检测到 `img` 已完成且 `src`
+即为目标 URL 时沿用已加载自然尺寸；不同图片仍重置并等待新 `load`。
 
 ## 错误与边界
 

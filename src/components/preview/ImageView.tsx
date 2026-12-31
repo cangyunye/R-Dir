@@ -1,6 +1,7 @@
 /**
  * 预览原图查看器（v0.28.0）：preview_data 原字节 data URL。
- * - 滚轮缩放（以光标为中心，基准 1–10 倍，1 = 当前适配模式）
+ * - 滚轮缩放（以光标为中心，基准 1–10 倍，1 = 当前适配模式）；v0.73.1 支持 ctrl-zoom
+ *   模式（浏览模式普通滚轮归相册翻页，仅 Ctrl+滚轮缩放）
  * - 拖拽平移；双击切换 适配 ⇄ 100%
  * - v0.54.1 浏览模式工具条计划：外部可下发显示变换（旋转/镜像）与适配模式
  *   （contain/cover/fitH/fitW），图片按布局计算显式渲染（不再依赖 max 约束隐式适配）；
@@ -56,6 +57,9 @@ function cacheSet(key: string, url: string) {
   }
 }
 
+/** v0.73.1 滚轮分工：默认 zoom = 普通滚轮也缩放；ctrl-zoom = 浏览模式下仅 Ctrl+滚轮缩放 */
+export type ImageWheelMode = "zoom" | "ctrl-zoom";
+
 /** v0.67 相邻图片预取：浏览/查看器切图前先把前后一张原图拉进同一份 LRU 缓存。
  *  v0.67 perf：同 key 在途请求共享；即使调用方已取消/切走，响应仍回填缓存，
  *  快速 A→B→A 不再重新读整张图。 */
@@ -93,6 +97,8 @@ export function ImageView({
   /** 受控缩放倍率（≥1，相对当前适配模式基准；缺省 = 组件内部自管，浏览模式键盘 −/+ 经此下发） */
   zoomScale,
   onZoomScaleChange,
+  /** v0.73.1 滚轮模式：浏览模式传 ctrl-zoom（普通滚轮归 BrowseMode 翻页）；缺省 zoom 保持原行为 */
+  wheelMode = "zoom",
 }: {
   path: string;
   mtime: number | null;
@@ -106,6 +112,7 @@ export function ImageView({
   showToolbar?: boolean;
   zoomScale?: number;
   onZoomScaleChange?: (z: number) => void;
+  wheelMode?: ImageWheelMode;
 }) {
   const t = useT();
   const key = `${path}|${mtime ?? 0}`;
@@ -131,12 +138,29 @@ export function ImageView({
 
   // 路径/_mtime 变化：重置视图与加载态
   useEffect(() => {
-    setUrl(cacheGet(`${path}|${mtime ?? 0}`) ?? null);
+    const cached = cacheGet(`${path}|${mtime ?? 0}`);
+    setUrl(cached ?? null);
     setFailed(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setNatSize({ w: 0, h: 0 });
-    onNaturalSizeRef.current?.(null);
+    const img = imgRef.current;
+    // 切到相同 data URL（同内容图片/相同桩）时浏览器不会重发 load：沿用已加载自然尺寸，
+    // 否则 natSize 被清零后布局/百分比工具栏消失
+    const keepLoaded =
+      cached !== undefined &&
+      !!img &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      img.naturalHeight > 0 &&
+      img.src === cached;
+    if (keepLoaded) {
+      const size = { w: img.naturalWidth, h: img.naturalHeight };
+      setNatSize(size);
+      onNaturalSizeRef.current?.(size);
+    } else {
+      setNatSize({ w: 0, h: 0 });
+      onNaturalSizeRef.current?.(null);
+    }
   }, [path, mtime]);
 
   useEffect(() => {
@@ -219,12 +243,14 @@ export function ImageView({
     const box = boxRef.current;
     if (!box || !url) return;
     const onWheel = (e: WheelEvent) => {
+      // v0.73.1 浏览模式：普通滚轮让给 BrowseMode 翻页，只有 Ctrl+滚轮缩放
+      if (wheelMode === "ctrl-zoom" && !e.ctrlKey) return;
       e.preventDefault();
       applyZoom(zoom * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP), e.clientX, e.clientY);
     };
     box.addEventListener("wheel", onWheel, { passive: false });
     return () => box.removeEventListener("wheel", onWheel);
-  }, [url, zoom, applyZoom]);
+  }, [url, zoom, applyZoom, wheelMode]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -280,7 +306,11 @@ export function ImageView({
         onPointerCancel={onPointerUp}
         onDoubleClick={fitView}
         style={{ cursor: dragRef.current ? "grabbing" : "grab" }}
-        title={t("滚轮缩放 · 拖拽平移 · 双击适配")}
+        title={
+          wheelMode === "ctrl-zoom"
+            ? t("Ctrl+滚轮缩放 · 拖拽平移 · 双击适配")
+            : t("滚轮缩放 · 拖拽平移 · 双击适配")
+        }
       >
         {url ? (
           <img

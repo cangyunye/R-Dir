@@ -1104,6 +1104,46 @@ test.describe("图文浏览模式", () => {
     await expect(page.locator(`[data-path="${PICTURES}/doc.pdf"]`)).toHaveClass(/bg-selected/);
   });
 
+  test("P6b 中央展示区普通滚轮翻页（图片→文档）；Ctrl+滚轮只缩放不切图", async ({
+    page,
+  }) => {
+    await openPreview(page);
+    await page.locator(`[data-path="${HOME}/Pictures"]`).dblclick();
+    await expect(page.locator(`[data-path="${PICTURES}/a.png"]`)).toBeVisible();
+    await page.locator(`[data-path="${PICTURES}/a.png"]`).click();
+    await page.getByTestId("preview-browse-btn").click();
+    await expect(page.getByTestId("browse-mode")).toBeVisible();
+    await expect(page.getByTestId("browse-counter")).toHaveText("1 / 4");
+
+    const stage = page.getByTestId("browse-stage");
+    const box = (await stage.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+    // 普通滚轮向下 = 下一项
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByTestId("browse-counter")).toHaveText("2 / 4");
+    await expect(page.getByTestId("browse-mode")).toContainText("b.png");
+
+    // Ctrl+滚轮：不切图，只缩放当前图片
+    const pct = stage.getByTestId("iv-percent");
+    await expect(pct).toBeVisible();
+    const before = await pct.textContent();
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -120);
+    await page.keyboard.up("Control");
+    await expect(page.getByTestId("browse-counter")).toHaveText("2 / 4");
+    await expect.poll(() => pct.textContent()).not.toBe(before);
+
+    // 静止后可继续滚轮，直至文档条目（所有条目类型统一翻页）
+    await page.waitForTimeout(150);
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByTestId("browse-counter")).toHaveText("3 / 4");
+    await page.waitForTimeout(150);
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByTestId("browse-counter")).toHaveText("4 / 4");
+    await expect(page.getByTestId("browse-mode").getByTestId("preview-doc")).toBeVisible();
+  });
+
   test("P7 快捷键 mod+shift+e 进入；再次按下退出", async ({ page }) => {
     await openPreview(page);
     await page.locator(`[data-path="${HOME}/Pictures"]`).dblclick();

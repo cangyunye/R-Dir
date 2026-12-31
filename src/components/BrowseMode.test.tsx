@@ -36,10 +36,10 @@ const base = {
 /** list 即调用方（App useSniffPreviewList）算好的收录清单：排序/过滤语义归 hook 测试 */
 function setup(list: FileEntry[], primaryPath: string | null = null) {
   const onNavigate = vi.fn();
-  render(
+  const view = render(
     <BrowseMode list={list} primaryPath={primaryPath} onNavigate={onNavigate} {...base} />,
   );
-  return { onNavigate };
+  return { onNavigate, unmount: view.unmount };
 }
 
 describe("BrowseMode 图文浏览模式", () => {
@@ -273,5 +273,84 @@ describe("BrowseMode 顶栏工具条与专属快捷键（v0.54.1）", () => {
       fireEvent.keyDown(window, { key: "-" });
       fireEvent.keyDown(window, { key: "+" });
     }).not.toThrow();
+  });
+});
+
+describe("BrowseMode 滚轮翻页（v0.73.1）", () => {
+  beforeEach(() => {
+    mockProbe.mockReset();
+  });
+
+  it("中央展示区普通滚轮：图片/文本/文档均翻页，向下下一项、向上上一项", () => {
+    const cases: [string, string][] = [
+      ["a.png", "b.png"],
+      ["a.md", "b.md"],
+      ["a.pdf", "b.pdf"],
+    ];
+    for (const [first, second] of cases) {
+      const list = [entry(first), entry(second)];
+      const down = setup(list, `/mock/home/${first}`);
+      fireEvent.wheel(screen.getByTestId("browse-stage"), { deltaY: 100 });
+      expect(down.onNavigate, first).toHaveBeenCalledWith(`/mock/home/${second}`);
+      down.unmount();
+    }
+  });
+
+  it("向上滚轮切上一项；首尾不循环不调用 onNavigate", () => {
+    const up = setup([entry("a.png"), entry("b.png")], "/mock/home/b.png");
+    fireEvent.wheel(screen.getByTestId("browse-stage"), { deltaY: -100 });
+    expect(up.onNavigate).toHaveBeenCalledWith("/mock/home/a.png");
+  });
+
+  it("首项向上 / 末项向下不越界", () => {
+    const first = setup([entry("a.png"), entry("b.png")], "/mock/home/a.png");
+    fireEvent.wheel(screen.getByTestId("browse-stage"), { deltaY: -100 });
+    expect(first.onNavigate).not.toHaveBeenCalled();
+    first.unmount();
+
+    const last = setup([entry("a.png"), entry("b.png")], "/mock/home/b.png");
+    fireEvent.wheel(screen.getByTestId("browse-stage"), { deltaY: 100 });
+    expect(last.onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+滚轮不翻页；顶栏与缩略图条上的滚轮不翻页", () => {
+    const { onNavigate } = setup([entry("a.png"), entry("b.png")], "/mock/home/a.png");
+    const stage = screen.getByTestId("browse-stage");
+    fireEvent.wheel(stage, { deltaY: 100, ctrlKey: true });
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    const header = screen.getByTestId("browse-mode").querySelector("header")!;
+    fireEvent.wheel(header, { deltaY: 100 });
+    fireEvent.wheel(screen.getByTitle("b.png"), { deltaY: 100 });
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("一次手势只翻一页（惯性连续滚轮在静止前不再触发）", () => {
+    const { onNavigate } = setup(
+      [entry("a.png"), entry("b.png"), entry("c.png")],
+      "/mock/home/a.png",
+    );
+    const stage = screen.getByTestId("browse-stage");
+    fireEvent.wheel(stage, { deltaY: 100 });
+    fireEvent.wheel(stage, { deltaY: 100 });
+    fireEvent.wheel(stage, { deltaY: 100 });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith("/mock/home/b.png");
+  });
+
+  it("index 变化清空未触发累计量，避免键盘切换后残留导致误翻页", () => {
+    const onNavigate = vi.fn();
+    const list = [entry("a.png"), entry("b.png"), entry("c.png")];
+    const { rerender } = render(
+      <BrowseMode list={list} primaryPath="/mock/home/a.png" onNavigate={onNavigate} {...base} />,
+    );
+    const stage = screen.getByTestId("browse-stage");
+    fireEvent.wheel(stage, { deltaY: 30 });
+    // 未到阈值不翻页；切到 b.png 后累计量清零
+    expect(onNavigate).not.toHaveBeenCalled();
+    rerender(<BrowseMode list={list} primaryPath="/mock/home/b.png" onNavigate={onNavigate} {...base} />);
+    const stageAfter = screen.getByTestId("browse-stage");
+    fireEvent.wheel(stageAfter, { deltaY: 30 });
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 });
