@@ -11,7 +11,7 @@ const SETTINGS_TAB = '[data-utility-tab="settings"]';
 const SETTINGS_VIEW = "[data-settings-view]";
 
 /** 让 web 版应用版本与实际发版一致（mock 默认 0.11.0 会把 0.72 版本当「未来版本」过滤掉） */
-async function mockAppVersion(page: Page, version = "0.73.0") {
+async function mockAppVersion(page: Page, version = "0.73.1") {
   await page.addInitScript((ver) => {
     const w = window as unknown as {
       __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => unknown };
@@ -136,12 +136,12 @@ test.describe("v0.72 关于 → 更新日志", () => {
     await page.getByRole("button", { name: "关于", exact: true }).click();
     const view = page.locator(SETTINGS_VIEW);
     await expect(view.getByText("更新日志", { exact: true })).toBeVisible();
-    for (const v of ["0.73.0", "0.72.0", "0.71.0", "0.70.0", "0.69.0"]) {
+    for (const v of ["0.73.1", "0.73.0", "0.72.0", "0.71.0", "0.70.0"]) {
       await expect(view.locator(`[data-changelog-version="${v}"]`)).toBeVisible();
     }
-    await expect(view.locator('[data-changelog-version="0.68.0"]')).toHaveCount(0);
+    await expect(view.locator('[data-changelog-version="0.69.0"]')).toHaveCount(0);
     // 最新版本默认展开，可见摘要/分类
-    await expect(view.locator('[data-changelog-version="0.73.0"]')).toContainText("窗格边缘吸附");
+    await expect(view.locator('[data-changelog-version="0.73.1"]')).toContainText("滚轮翻页");
 
     await view.getByRole("button", { name: /加载更多/ }).click();
     await expect(view.locator('[data-changelog-version="0.67.0"]')).toBeVisible();
@@ -175,18 +175,19 @@ test.describe("v0.72 关于 → 更新日志", () => {
     const view = page.locator(SETTINGS_VIEW);
     const badge = (v: string) =>
       view.locator(`[data-changelog-version="${v}"] [data-changelog-new="true"]`);
+    await expect(badge("0.73.1")).toHaveCount(1);
     await expect(badge("0.73.0")).toHaveCount(1);
     await expect(badge("0.72.0")).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("rfm.changelog-seen-version")))
-      .toBe("0.73.0");
+      .toBe("0.73.1");
 
-    // 重新加载后：0.73.0 不再标 NEW
+    // 重新加载后：0.73.1 不再标 NEW
     await page.reload();
     await expect(page.locator(`[data-path="${HOME}/Notes.txt"]`)).toBeVisible();
     await expect(page.locator('div[class*="z-[9999]"]')).toHaveCount(0, { timeout: 5000 });
     await page.getByTitle("设置（快捷键录制）").click();
     await page.getByRole("button", { name: "关于", exact: true }).click();
-    await expect(badge("0.73.0")).toHaveCount(0);
+    await expect(badge("0.73.1")).toHaveCount(0);
   });
 });

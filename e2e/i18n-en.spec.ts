@@ -340,4 +340,21 @@ test.describe("i18n 英文冒烟", () => {
     await expect(qj).toBeVisible();
     await expect(qj).toContainText("No matches");
   });
+
+  test("浏览模式滚轮提示（v0.73.1）为英文", async ({ page }) => {
+    await page.getByTestId("preview-app-toggle").click();
+    await expect(page.getByTestId("preview-drawer")).toHaveClass(/translate-x-0/);
+    await page.locator(`[data-path="${HOME}/Pictures"]`).dblclick();
+    await expect(page.locator(`[data-path="${HOME}/Pictures/a.png"]`)).toBeVisible();
+    await page.locator(`[data-path="${HOME}/Pictures/a.png"]`).click();
+    await page.getByTestId("preview-browse-btn").click();
+    const browse = page.getByTestId("browse-mode");
+    await expect(browse).toBeVisible();
+    await expect(browse).toContainText("wheel turns pages");
+    await expect(browse).toContainText("Ctrl+wheel zooms");
+    await expect(browse.getByTestId("preview-image")).toHaveAttribute(
+      "title",
+      "Ctrl+wheel to zoom · drag to pan · double-click to fit",
+    );
+  });
 });
