@@ -292,7 +292,11 @@ export function ImageView({
             // 自然尺寸未知（首帧）先用约束适配显示（同时触发 onLoad），已知后切显式布局
             className={
               natSize.w > 0
-                ? "select-none"
+                ? // max-w-none / max-h-none 必须显式解除：Tailwind Preflight 对 img
+                  // 设了 max-width:100%，会覆盖不了内联 width 却把放大后的宽度压回
+                  // 容器宽，而内联 height 仍是 layout.h → 图片被纵向拉伸。
+                  // shrink-0 同理防止 flex 容器把宽度压缩而高度不变。
+                  "shrink-0 select-none max-h-none max-w-none"
                 : "max-h-full max-w-full object-contain select-none"
             }
             style={

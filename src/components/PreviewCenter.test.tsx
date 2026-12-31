@@ -169,6 +169,25 @@ describe("PreviewCenter（v0.54 居中大窗）", () => {
     expect(screen.getAllByTestId("preview-center")[1]).toHaveStyle({ width: "501px", height: "792px" });
   });
 
+  it("图片显式布局态解除 Preflight max-width 约束（放大不被压回容器宽而纵向拉伸）", async () => {
+    vi.mocked(previewData).mockResolvedValue(PNG_1X1);
+    setup({ entry: entry() });
+    const box = screen.getByTestId("preview-image");
+    const img = await vi.waitFor(() => {
+      const el = box.querySelector("img");
+      if (!el) throw new Error("img not mounted yet");
+      return el;
+    });
+    Object.defineProperty(img!, "naturalWidth", { value: 1600, configurable: true });
+    Object.defineProperty(img!, "naturalHeight", { value: 900, configurable: true });
+    fireEvent.load(img!);
+    expect(img!.style.width).not.toBe("");
+    expect(img!.style.height).not.toBe("");
+    expect(img!.className).toContain("max-w-none");
+    expect(img!.className).toContain("max-h-none");
+    expect(img!.className).toContain("shrink-0");
+  });
+
   it("v0.63 全屏：wrapper 固定定位 z-48，面板铺满量测容器（1200×900）", () => {
     setup({
       entry: entry({ name: "settings.yaml", path: "/mock/home/settings.yaml", extension: "yaml" }),
